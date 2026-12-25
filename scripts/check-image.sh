@@ -1,0 +1,22 @@
+#!/bin/bash
+set -euo pipefail
+image="${1:?请提供 DMG 文件}"
+mount_point=$(mktemp -d "${TMPDIR:-/tmp}/mowen-check.XXXXXXXX")
+mounted=0
+cleanup() {
+    if ((mounted)); then hdiutil detach "$mount_point" -quiet; fi
+    rmdir "$mount_point"
+}
+trap cleanup EXIT
+hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mount_point" "$image"
+mounted=1
+app="$mount_point/Mowen.app"
+test "$(readlink "$mount_point/Applications")" = /Applications
+test -s "$mount_point/安装说明.txt"
+test -x "$app/Contents/MacOS/Mowen"
+codesign --verify --strict "$app"
+lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/Mowen"
+for file in Mowen.icns Brand/IconClayLight.png Brand/MarkClayDark.png Pi/package.json Pi/package-lock.json Pi/PI-LICENSE; do
+    test -s "$app/Contents/Resources/$file"
+done
+test "$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")" = 14.0

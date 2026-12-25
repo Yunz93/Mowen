@@ -1,0 +1,4 @@
+module CMowen {
+    header "mowen.h"
+    export *
+}

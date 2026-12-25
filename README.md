@@ -1,157 +1,68 @@
-# 墨问 / Mowen
+# 墨问 · SwiftUI 纯对话版
 
-墨问是本机运行的 Pi 编程助手。你可以与模型对话，也可以在项目里把需求推进到设计、实施和验收。改文件和运行命令遵循当前会话的审批策略。[Pi 项目](https://pi.dev)
+macOS 14 及以上的原生聊天客户端。SwiftUI 负责界面与钥匙串，Rust 负责会话、数据存储、模型调用和流式回复。后端静态链接进应用，无需单独启动服务。会话列表支持搜索、置顶、重命名和删除。可发送文字和图片、切换模型、停止流式生成、复制回复和重新生成。没有工作区选择、项目看板、终端、文件工具或后台代理。
 
-免费开源（MIT）。没有 Apple 开发者证书，也没有公证。**macOS 请用下面的安装脚本**，不要双击 GitHub 上的 `.dmg`——系统会提示无法验证开发者。
+## 安装与首次使用
 
-## 安装
+正式包文件名为 `Mowen-universal.dmg`，适用于 Apple 芯片和 Intel Mac。请区分此分支的源码、内部测试包和正式版。此仓库快照未附已公证的安装包。
 
-**macOS（推荐）**
+1. 打开经过公证的正式 DMG，将 Mowen 拖入 Applications，推出磁盘映像。在「应用程序」里打开墨问。日常聊天无需开发工具、Node.js 或 Pi。
+2. 选择 DeepSeek、OpenAI 或 Google Gemini。点「获取密钥」前往服务商网站，登录并获取自己的 API 密钥。服务商可能要求单独开通 API 计费。自定义服务需填写完整的 HTTPS Chat Completions 地址和模型名。
+3. 粘贴密钥，点「验证并开始」。验证只向当前服务发送「只回复 OK」，不发送聊天记录，不写入会话，可能产生少量费用。收到非空流式文字后才保存密钥。30 秒内未收到结果可重试或切换服务。
+4. 选择「稍后设置」可直接进入聊天窗口。点击「连接模型后即可发送」可继续。若写好问题后才连接，点「验证并发送」会在验证后发送当前内容。取消则保留草稿。下次打开会恢复本地会话。
+5. 若系统无法验证应用，请停止安装并核对正式包来源。不要在终端解除隔离。若认证失败，请确认使用的是所选服务的 API 密钥。余额与模型权限需在服务商处核对。
 
-支持 Apple 芯片（arm64）和 Intel（x64）。GitHub Release 同时提供两种 macOS 包；也可用 `--build` 在本机打包。
+## 可选的 Pi 安装
 
-打开「终端」，粘贴后回车：
+在欢迎页点「安装 Pi」，或在「设置 → Pi 命令行工具」中操作。Pi 是独立的命令行编程助手，墨问不会把聊天内容和钥匙串密钥交给 Pi，也不在聊天中开放项目、文件或终端操作。
 
-```bash
-curl -fsSL https://github.com/Yunz93/Qingzhou/releases/latest/download/install-macos.sh | bash
-```
+- 向导检查常见安装位置和可见的 PATH。若已找到可执行文件，则显示路径并保留原安装，不自动运行它。若已有独立安装但应用未检测到，请先检查原来安装的位置。
+- 点「安装 Pi」后从 nodejs.org 下载对应架构的 Node.js 24.24.0，校验 SHA-256，再从 npm 按锁文件安装 Pi 1.6.0。安装禁用依赖脚本，验证版本后放入 `~/Library/Application Support/MowenChat/Pi`。无需管理员权限，不更改全局 Node.js 或 PATH。
+- 可以取消、重试或重新检测。独立安装完成后可点「在终端启动 Pi」，也可以点「复制启动命令」并在可信目录中粘贴运行。首次使用时通过 `/login` 单独连接 Pi。请仅启动来源可信的程序。卸载独立副本时只移除上述 Pi 子目录，保留旁边的聊天文件。
+- 如果出现网络错误，确认网络可以访问 nodejs.org 和 registry.npmjs.org。校验失败不会运行下载内容。已有目录缺失启动文件时，安装器会保留该目录并停止，请先检查备份。
 
-脚本会下载应用、拷到 `/Applications`、去掉隔离属性、在本机做 ad-hoc 签名，然后打开墨问。
+## 开发者在 Mac 上构建
 
-若仍无法打开：系统设置 → 隐私与安全性 → 仍要打开。或再跑一次：
-
-```bash
-bash <(curl -fsSL https://github.com/Yunz93/Qingzhou/releases/latest/download/install-macos.sh) --trust-only /Applications/Mowen.app
-```
-
-**Windows（PowerShell）**
-
-```powershell
-irm https://github.com/Yunz93/Qingzhou/releases/latest/download/install-windows.ps1 | iex
-```
-
-装好后打开墨问，粘贴 API Key，选一个工作文件夹。密钥保存在 `~/.pi/agent/auth.json`，界面里不会再显示完整密钥。对话会发给你选择的 AI 服务商，不会经过墨问的服务器。
-
-Windows 便携版会提示新版本。更新时退出墨问，将新版便携 ZIP 解压到正在使用的目录。
-
-### 连接 Google Gemini
-
-1. 打开墨问的首次配置，或从「设置 → 账号与认证」选择 API Key 和 Google Gemini。可从界面打开 [Google AI Studio](https://aistudio.google.com/apikey) 创建密钥。
-2. 粘贴密钥。点击「测试连接」会向 Google 读取模型目录。保存密钥并选好工作文件夹后即可进入对话。
-3. 在输入框下方的模型选择器选中 Google 的 Gemini 模型，然后发送消息。生成请求使用你自己的 Google 项目和配额。
-
-如果 Pi 已通过环境变量 `GEMINI_API_KEY` 配置凭据，墨问会标出来源，可直接使用现有连接。[Google 密钥说明](https://aistudio.google.com/docs/api-key)
-
-如果 Pi 的 `models.json` 配置了自定义 Google 服务，先核对界面列出的接收地址，再保存该服务的密钥。对话会按模型配置发往相应地址。官方模型目录的连接测试仅在使用 Google 官方地址时提供。
-
-### 发布稳定版
-
-先同步所有 `package.json`、Tauri 配置和 Cargo 的版本号并更新 `CHANGELOG.md`，再创建对应的正式版本标签：
+推荐 Xcode 26 或更新版本、Rust stable 和 Cargo。原生液态玻璃需要使用 macOS 26 SDK 构建并在 macOS 26 或更新版本上运行。使用 Xcode 16 构建或运行于 macOS 14、15 时使用兼容材质。在仓库根目录运行以下命令，构建脚本会先编译 Rust 静态库，首次构建需联网下载依赖。下列本机构建使用临时签名。正式包的签名和公证流程见[打包说明](docs/requirements/swiftui-chat/DISTRIBUTION.md)。
 
 ```bash
-git tag v0.1.29
-git push origin v0.1.29
+bash scripts/build-macos.sh
+open dist/Mowen.app
 ```
 
-这会跑 `.github/workflows/release.yml`，上传安装包、安装脚本、`SHA256SUMS.txt`、旧版升级清单 `latest.json` 和 Tauri 签名更新清单 `tauri-update.json`。正式版本会设为 GitHub `latest`。更新签名使用仓库变量 `QINGZHOU_TAURI_UPDATE_PUBKEY` 及发布环境中的 `TAURI_SIGNING_PRIVATE_KEY`。`main` 推送只运行 CI。安装脚本会校验清单（旧版本没有清单时只警告）。
+用 Xcode 调试时，先执行 `bash scripts/build-backend.sh`，再打开 `Package.swift`，选择 **Mowen → My Mac**。修改 Rust 后需重新构建静态库并重新链接 Swift 应用。
 
-合入前可手动运行 Release 工作流并勾选 `verify_only`。两个 macOS 架构运行 lint、类型检查、单元和集成测试及 Rust 编译检查。Windows 运行归档和原生单测，并使用临时更新密钥验证安装、便携启动、旧版升级、WebView2 和应用内签名更新。正式标签构建另需配置更新签名密钥。macOS 正式包还会检查内置 fd 和 rg 的架构。
-
-## 项目与 Agent 协作
-
-业务和技术文档从 [docs/README.md](docs/README.md) 开始；目录标准见 [项目标准结构](docs/standards/project-layout.md)，Agent 规则见 [AGENTS.md](AGENTS.md)。需求按范围确认、PRD 确认、实施迭代、验收固化推进，模块文档关联各次子需求。
-
-## 开发者
-
-从仓库本地安装：
+## 验证
 
 ```bash
-bash scripts/install-macos.sh             # 下载 latest 正式版
-bash scripts/install-macos.sh --local --user  # 安装本地候选到 ~/Applications
-bash scripts/install-macos.sh --build     # 本机打包再安装
-bash scripts/install-macos.sh --user      # ~/Applications，不需要管理员
-bash scripts/install-macos.sh --trust-only /Applications/Mowen.app
+cargo test --release --locked --manifest-path backend/Cargo.toml
+bash scripts/build-backend.sh
+swift test
 ```
 
-Windows 本地候选位于 `apps/desktop/release`。运行 `Qingzhou-win-x64-setup.exe` 安装；要试用便携版，解压同目录的 `Qingzhou-win-x64-portable.zip`。该目录的 `SHA256SUMS.txt` 列出各候选包摘要。
+## 窗口与外观
 
-本机开发和打包需要 Node.js 22.19 或以上与 Rust 工具链。
+- 标题、品牌名和正文使用 macOS 系统无衬线字体，代码块使用等宽字体。标准窗口的阅读区保留实色背景。
+- 按 ⌘, 打开「设置」，可跟随系统或指定深浅色，选择陶土、海蓝、松绿或鸢紫，切换玻璃效果和迷你窗口置顶。关闭玻璃或开启系统「降低透明度」时，应用自绘的悬浮控件和侧栏使用实色。
+- 墨问对话气泡标识与运行中的 Dock 图标随明暗外观与强调色切换。Finder 以及应用未运行时使用默认暖白底图标。
+- 侧栏按置顶和日期分组，可收起。按 ⌘K 搜索标题与正文。点击当前标题切换会话，右上角「更多」管理对话。
 
-```bash
-corepack enable
-pnpm install
-pnpm desktop:pack:tauri  # → apps/desktop/release 下的本机架构安装包
-```
+## 开始聊天
 
-桌面包自带 Node、Pi 和搜索工具。运行界面使用 macOS WKWebView 或 Windows WebView2。
+1. 在「设置」中打开「模型与密钥」，也可从输入框旁的模型菜单进入。选择 DeepSeek、OpenAI、Google Gemini 或自定义服务，核对模型名称和 HTTPS 接口。预设模型名可改成服务商当前开放的名称。
+2. 填入 API 密钥并选择「验证并保存」。自定义接口需支持 OpenAI Chat Completions 流式协议，填写完整请求地址。密钥按完整接口地址保存在 macOS 钥匙串。
+3. 输入消息，点击箭头或按 ⌘↩ 发送。点加号选择文件或粘贴图片，也可将图片文件拖入输入框，每条消息最多 4 张，需使用支持图片的模型。⌘N 新建对话，右键会话管理历史。重新生成会替换上一次回复。
+4. 输入框下方可切换模型。后续请求会把该会话已完成的历史和图片发给所选服务，切换服务商前请核对地址。要从空白上下文开始，请新建对话。
+5. 标准窗口中，最新回复下方的「再短一点」「换个更轻松的语气」会直接发送新的追问，使用当前模型和额度，保留未发送的草稿。
 
-分发包中的 `runtime` 目录包含项目与 Node 的许可证、`pi/LICENSE`、搜索工具的 `tools/licenses`，以及原生宿主和本地服务的第三方声明。前端依赖声明位于 `runtime/web/THIRD-PARTY-LICENSES.md`。macOS 上的 `runtime` 位于应用包的 `Contents/Resources` 下。
+## 桌面迷你窗口
 
-macOS 可用 `QINGZHOU_CROSS_WINDOWS=1 pnpm desktop:pack:win` 生成 Windows x64 候选。交叉构建需要 `x86_64-pc-windows-msvc` Rust 目标、`cargo-xwin`、Clang、LLD 和 NSIS。安装、便携启动及 WebView2 联调在 Windows 上验证。
+点击工具栏的双箭头或按 **⇧⌘M** 切换。首次进入时窗口为 400 × 540 点，默认浮在普通窗口上方。点图钉取消或重新置顶，偏好会保留。全屏时请先退出全屏。
 
-浏览器开发模式：
+点迷你窗口顶部的对话标题切换会话，或按 ⌘N 新建对话。图文草稿和正在生成的回复随当前会话保留。可拖动标题栏移动窗口，拖动边缘调整大小。在同一次打开期间，两种布局分别记住位置和大小。再次按 ⇧⌘M 恢复标准窗口，窗口置顶随之解除。
 
-```bash
-pnpm install
-cp .env.example .env
-pnpm dev                 # http://127.0.0.1:5173
-pnpm dev:stable          # 关闭热重载；用本仓库当工作区跑任务时用这个
-pnpm desktop:dev         # Tauri 宿主与本机服务，默认使用工作区内的 .qingzhou 资料
-```
+## 数据与兼容性
 
-服务端口被占用时，可用 `PORT=4378 pnpm dev` 同时调整本机服务和 Vite 的代理目标。
-
-不要把「正在 `pnpm dev` 的墨问源码目录」同时设成任务工作区：改文件会触发 Vite / `tsx watch` 重启，正在跑的会话会被打断。要么换一个工作文件夹，要么用 `pnpm dev:stable`。
-
-可选：不走桌面包时，把 Pi 装到 PATH。浏览器开发模式的设置向导也可以点「安装 Pi」，直接运行官方脚本：
-
-```bash
-curl -fsSL https://pi.dev/install.sh | sh
-```
-
-或：
-
-```bash
-npm install -g --ignore-scripts @earendil-works/pi-coding-agent
-pi --version
-```
-
-生产 web 服务：
-
-```bash
-pnpm build
-NODE_ENV=production pnpm start   # http://127.0.0.1:4310
-```
-
-### 环境变量
-
-| 变量 | 默认 | 含义 |
-|------|------|------|
-| `HOST` / `PORT` | `127.0.0.1` / `4310` | 服务监听地址（默认本机；环回会话 cookie 约 12 小时滑动过期） |
-| `PI_BIN` | `pi` | PATH 上的 Pi |
-| `QINGZHOU_PI_ENTRY` | （桌面版会设置） | 用独立 Node 运行的 Pi CLI |
-| `QINGZHOU_DATA_DIR` | `~/.qingzhou` | 会话和设置 |
-| `QINGZHOU_ALLOWED_ROOTS` | 家目录或向导所选文件夹 | 允许访问的根目录 |
-| `QINGZHOU_MUTATIONS` | `approval` | `approval` 或 `disabled` |
-| `QINGZHOU_MAX_PROCESSES` | `5` | 同时运行的 Pi 进程数 |
-| `QINGZHOU_REPO` | `Yunz93/Qingzhou` | 安装脚本下载用的仓库 |
-
-仍识别旧的 `MOWEN_*` / `OHMYPI_*` 变量，以及 `~/.mowen`、`~/.ohmypi` 数据目录。`.env` 会自动加载。真正的环境变量优先于 `.env`。
-
-### 常用命令
-
-```bash
-pnpm test
-pnpm test:integration
-pnpm doctor
-pnpm desktop:install:mac
-```
-
-## 安全
-
-- 默认只监听本机
-- 禁止写入 `.env`、`.ssh` 和 Pi 的 `auth.json`
-- 默认开启「自动审核」：改文件和普通命令自动放行，高危命令（`sudo`、`rm -rf`、磁盘格式化、`curl | sh`、强制推送等）仍需你确认
-- 界面里可随时切换审批策略：只读 / 每次确认 / 自动审核 / 自动通过；自动通过也会放行高危命令，已有「自动改文件」配置保持原行为
-- `QINGZHOU_MUTATIONS=disabled` 时拒绝所有改动
-- macOS 安装包目前**没有** Apple 公证；信任由安装脚本在本机完成
+- 对话、图片和模型配置以未加密 JSON 保存在 `~/Library/Application Support/MowenChat/chats.json`。草稿仅在当前窗口保留。密钥不写入对话文件。
+- 基于 [a52bd9b](https://github.com/Yunz93/Mowen/tree/a52bd9b5ecb5a0b61a53bd2f57bd97e48824e088) 重写。与旧版 Pi/Tauri 的数据分开，不自动迁移会话、登录和密钥。此版本仅支持 macOS，不提供旧版更新器或 Windows 包。
+- [源码结构与验证](docs/requirements/swiftui-chat/IMPLEMENTATION.md) · [验证记录](docs/requirements/swiftui-chat/VERIFICATION.md) · [MIT 许可证](LICENSE)
