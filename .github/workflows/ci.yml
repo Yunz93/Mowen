@@ -7,33 +7,26 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-15
-            package: false
-          - os: ${{ startsWith(github.ref, 'refs/heads/codex/mowen-macos-test-') && 'macos-15' || 'macos-26' }}
-            package: true
+        os: [macos-15, macos-26-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Select the macOS 26 SDK on the fallback runner
-        if: matrix.package && matrix.os == 'macos-15'
-        run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
       - run: xcodebuild -version && swift --version
       - run: rustup update stable --no-self-update && rustup default stable
       - run: cargo test --release --locked --manifest-path backend/Cargo.toml
       - run: bash scripts/build-backend.sh
       - run: swift test
       - name: Verify clean Pi installation
-        if: github.event_name == 'workflow_dispatch' && matrix.package
+        if: github.event_name == 'workflow_dispatch' && matrix.os == 'macos-26-intel'
         run: MOWEN_TEST_PI=1 swift test --filter testMacPiFreshInstall
       - run: bash scripts/build-macos.sh
       - name: Build universal test image
-        if: matrix.package
+        if: matrix.os == 'macos-26-intel'
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           bash scripts/package-macos.sh --test
       - uses: actions/upload-artifact@v4
-        if: matrix.package
+        if: matrix.os == 'macos-26-intel'
         with:
           name: Mowen-macOS-test
           path: dist/Mowen-test-universal.dmg*
