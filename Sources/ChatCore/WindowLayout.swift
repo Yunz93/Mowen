@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// AppKit uses screen coordinates with the origin at the lower left.
 package struct WindowLayout {
