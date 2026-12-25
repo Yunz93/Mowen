@@ -1,0 +1,26 @@
+// swift-tools-version: 5.10
+import PackageDescription
+import Foundation
+
+let native = ProcessInfo.processInfo.environment["MOWEN_NATIVE_DIR"] ?? URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .appendingPathComponent("backend/target/release").path
+
+let package = Package(
+    name: "Mowen",
+    defaultLocalization: "zh-Hans",
+    platforms: [.macOS(.v14)],
+    targets: [
+        .systemLibrary(name: "CMowen"),
+        .target(name: "ChatCore", dependencies: ["CMowen"], resources: [.copy("Brand"), .copy("Pi")], linkerSettings: [
+            .unsafeFlags(["-L", native]),
+            .linkedLibrary("mowen_backend"),
+            .linkedFramework("Security", .when(platforms: [.macOS])),
+            .linkedFramework("CoreFoundation", .when(platforms: [.macOS])),
+            .linkedFramework("SystemConfiguration", .when(platforms: [.macOS]))
+        ]),
+        .testTarget(name: "ChatCoreTests", dependencies: ["ChatCore"])
+    ]
+)
+#if os(macOS)
+package.targets.append(.executableTarget(name: "Mowen", dependencies: ["ChatCore"]))
+#endif
