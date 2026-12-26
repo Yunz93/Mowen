@@ -1,105 +1,66 @@
-# 墨问 · Pi 原生 Mac 客户端
+# Mowen · 墨问
 
-macOS 14 及以上的原生聊天客户端。SwiftUI 负责聊天、附件、审批和钥匙串。Rust 管理会话、存储和子进程。每轮对话由 Pi SDK 加载模型、上下文、技能、插件和工具。标准窗口与迷你窗口共享会话。每条 AI 回复直接显示正文。
+**A native macOS client for [Pi](https://github.com/earendil-works/pi).** Work on a local project, review a diff, run tests and preview the result alongside your conversation.
 
-## 安装与首次使用
+[简体中文](README.zh-CN.md) · [Development](docs/README.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
 
-正式包文件名为 `Mowen-universal.dmg`，适用于 Apple 芯片和 Intel Mac。请区分此分支的源码、内部测试包和正式版。此仓库快照未附已公证的安装包。
+[![SwiftUI and Rust CI](https://github.com/Yunz93/Mowen/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Yunz93/Mowen/actions/workflows/ci.yml)
+![macOS 14 and later](https://img.shields.io/badge/macOS-14%2B-252525)
+![Apple silicon and Intel](https://img.shields.io/badge/Mac-Apple_silicon_%C2%B7_Intel-226e63)
 
-1. 打开经过公证的正式 DMG，将 Mowen 拖入 Applications，推出磁盘映像。在「应用程序」里打开墨问。应用自带 Pi，首次启动即可连接模型。
-2. 在「浏览 Pi 模型目录与账号登录」中搜索模型，按服务商提供的方式使用 API 密钥或浏览器登录。也可以选择 DeepSeek、OpenAI 或 Google Gemini。点「获取密钥」前往服务商网站，登录并获取自己的 API 密钥。服务商可能要求单独开通 API 计费。自定义服务需填写完整的 HTTPS Chat Completions 地址和模型名。
-3. 粘贴密钥，点「验证并开始」。验证只向当前服务发送「只回复 OK」，不发送聊天记录，不写入会话，可能产生少量费用。收到非空流式文字后才保存密钥。30 秒内未收到结果可重试或切换服务。
-4. 选择「稍后设置」可直接进入聊天窗口。点击「连接模型后即可发送」可继续。若写好问题后才连接，点「验证并发送」会在验证后发送当前内容。取消则保留草稿。下次打开会恢复本地会话。
-5. 若系统无法验证应用，请停止安装并核对正式包来源。不要在终端解除隔离。若认证失败，请确认使用的是所选服务的 API 密钥。余额与模型权限需在服务商处核对。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/workspace-dark.jpg">
+  <img src="docs/images/workspace-light.jpg" alt="A Mowen project with three conversations, a Pi response about API tests and a live task board in the browser sidebar" width="100%">
+</picture>
 
-## Pi 引擎与扩展
+Mowen uses SwiftUI for the interface and Rust for session management and local processes. The app bundles one pinned version of Pi and Node.js. You can keep your existing command-line setup. The interface is currently in Simplified Chinese.
 
-- 「Pi 引擎与扩展」显示内置版本。构建时校验 Node.js 24.24.0 的 SHA-256，按锁文件安装 Pi 1.11.0。两者随应用更新。运行时只使用应用包中的引擎，无需全局安装。旧版下载的引擎不会加载或自动删除。
-- 在「发现」中搜索 npm 上标记为 pi-package 的包，通过 Git HTTPS 地址添加包，或导入单个 SKILL.md、JS、TS 文件。含依赖的技能或插件请使用 npm 包。在「已安装」中用开关启停，点「…」更新或移除。更新本地资源会从原路径重新读取。更改从下一轮起生效。移除会取消加载，保留源文件和已下载副本。
-- **仅安装可信扩展。** 插件在 Pi 进程中运行，可访问凭据、对话和本机文件。工具审批无法限制插件自身的代码。收到工具请求时请核对名称与完整参数，尤其是命令、文件路径和写入内容。独立对话的初始工作目录为 `MowenChat/Sessions/<会话 ID>`，工具可访问该目录以外的文件。停止生成无法撤销已执行的操作。
-- 点击输入框下方的模型名称，可在同一面板切换模型、调整思考强度和开启 Fast。仅显示当前模型可用的选项。Fast 请求优先处理，可能增加用量，切换模型时自动关闭。「更多模型」可进入模型与密钥设置。点加号或拖入图片、UTF-8 文本、可提取文字的 PDF 或 Word 文件。单次最多 4 张图片和 4 份文档，每个源文件上限 20 MB，每份文档提取的正文上限 128 KiB。文档按正文发送，图片转为 JPEG。请确认所选服务支持图片。
-- 验证使用独立的短请求。每个活跃对话复用 Pi 会话，空闲十分钟后释放进程。重启后恢复已完成的上下文，包含工具结果。切换模型或服务商时请注意发送范围。使用「更多」查看用量，按需让模型总结早期消息。用量与预估费用取决于模型返回的数据和目录价格。
-- 在回复的「…」菜单里选「从这里创建分支」，从该回复继续独立对话。点加号引用另一对话的文字，最多取最近 40 条有正文且未中断的消息、末尾 8000 字，不会附上原文件。
-- 盾牌菜单可选纯聊天、只读、默认工具、完整工具。纯聊天不加载扩展，默认工具提供文件读写、编辑和命令，完整工具另含搜索。MCP 页支持配置本机命令或 HTTPS 地址，保存后会在启用默认或完整工具的后续请求中加载。只添加可信服务器，服务启动本身可执行代码。
+## Quick start
 
-## 项目与工具审批
+**Build the native app from source.** Earlier Qingzhou releases use a different desktop client and data directory. Mowen does not automatically migrate their conversations or credentials.
 
-在左栏选择「新建项目」并关联本地文件夹。点击项目旁的「＋」即可在同一目录开始新对话。项目默认不信任文件夹。勾选信任后，项目内所有对话的普通文件读取、编辑、写入和检索可自动执行。只读、纯聊天和禁用工具的限制仍然有效。可在项目的「…」菜单撤销信任。
-
-标准窗口和迷你窗口都可以从输入栏的审批图标调整当前对话。新项目默认选择「替我批准」，独立新对话默认「请求批准」。生成期间不可切换。
-
-| 策略 | 执行方式 |
-| --- | --- |
-| 请求批准 | 除已信任的普通文件操作外，逐次询问。拒绝后本次调用不会执行。 |
-| 替我批准 | 使用当前模型的独立请求审核符合条件的操作，可能额外计费。删除、越界、外发或无法判断时由你确认。 |
-| 按风险询问 | 在已信任的操作之外，允许 Pi 内置 read 自动读取会话目录内符合条件的普通文件。读取的内容也会发送给当前模型。 |
-| 禁用工具 | Pi 不向模型提供工具，也会拦截已信任的工具调用。已启用的插件仍会加载。 |
-
-扩展可通过 Pi 的 confirm 和 select 单独请求确认或选择。取消会返回否或未选择，超时请求自动撤销。即使确认了扩展请求，后续的工具调用仍须遵守当前策略。
-
-## 开发者在 Mac 上构建
-
-推荐 Xcode 26 或更新版本、Rust stable 和 Cargo。原生液态玻璃需要使用 macOS 26 SDK 构建并在 macOS 26 或更新版本上运行。使用 Xcode 16 构建或运行于 macOS 14、15 时使用兼容材质。在仓库根目录运行以下命令，构建脚本会先编译 Rust 静态库，首次构建需联网下载依赖。下列本机构建使用临时签名。正式包的签名和公证流程见[打包说明](docs/requirements/swiftui-chat/DISTRIBUTION.md)。
+On a Mac running macOS 14 or later, install Xcode (26 recommended), Git and stable Rust with Cargo. The first build downloads dependencies.
 
 ```bash
+git clone https://github.com/Yunz93/Mowen.git
+cd Mowen
 bash scripts/build-macos.sh
 open dist/Mowen.app
 ```
 
-验证聊天请启动包含运行资源的 .app。修改 Rust 或内嵌脚本后需重新构建静态库并重新链接 Swift 应用。
+1. **Connect a model.** Choose a provider from the Pi catalog and use its supported sign-in method or your own API key. You can also enter a full HTTPS endpoint compatible with OpenAI Chat Completions. Verification sends a short request that may incur a charge.
+2. **Open a project.** Choose **新建项目** and select a local folder. Leave folder trust off while you explore. Use the **+** beside the project to start another conversation in the same folder.
+3. **Try a read-only task.** Select **只读** in the tool menu and ask Pi to find the test entry point and explain how to run one test. Press **⌘ Return** to send. Use **⇧⌘I** to inspect the files it mentions.
 
-## 验证
+## Working with Pi
 
-```bash
-cargo test --release --locked --manifest-path backend/Cargo.toml
-bash scripts/build-macos.sh
-export MOWEN_PI_RUNTIME="$PWD/dist/Mowen.app/Contents/Resources/Pi"
-"$MOWEN_PI_RUNTIME/bin/node" --test backend/fixtures/tool-policy.test.mjs
-swift test
-cargo test --release --locked --manifest-path backend/Cargo.toml -- --ignored
-```
+| In Mowen | What you can do |
+| --- | --- |
+| Conversations | Search history, branch from a reply, queue a follow-up or add guidance while Pi works. Attach images, text, PDFs and Word documents. |
+| Model controls | Choose the model, thinking level and Fast mode in one panel. Available options depend on the provider and model. Fast may cost more. |
+| Project sidebar | Reference files with `@`, review staged and unstaged changes side by side, and send line comments back to Pi. Run zsh sessions or preview a local server. |
+| Resources | Manage skills, extensions, prompt templates and MCP servers. Inspect project instructions before adding them to a message. |
+| Mini window | Press **⇧⌘M** to keep a compact window above other apps. Switch back without losing your draft or interrupting the response. |
 
-## 窗口与外观
+Use **⌘N** for a new conversation, **⌘K** to search and **⌘,** for settings.
 
-- 标题、品牌名和正文使用 macOS 系统无衬线字体，代码块使用等宽字体。标准窗口的阅读区保留实色背景。
-- 按 ⌘, 打开「设置」，可跟随系统或指定深浅色，选择陶土、海蓝、松绿或鸢紫，切换玻璃效果和迷你窗口置顶。关闭玻璃或开启系统「降低透明度」时，应用自绘的悬浮控件和侧栏使用实色。
-- 墨问对话气泡标识与运行中的 Dock 图标随明暗外观与强调色切换。Finder 以及应用未运行时使用默认暖白底图标。
-- 左栏按置顶和日期分组，可收起。按 ⌘K 搜索标题与正文，命中正文时可查看匹配片段。点击当前标题切换会话，右上角「更多」管理对话。
-- 标准窗口右上角的侧栏按钮或 ⇧⌘I 可开关工作工具。宽窗时可点图钉，退出时展开的右栏会在下次启动时恢复。窄窗时改为抽屉，按 Esc 或点击外侧返回输入框。
+## Trust, approvals and local data
 
-## 右侧工具栏
+Folder trust is opt-in. It lets Pi read, search, edit and write ordinary files within that folder across the project's conversations, subject to the selected tool mode. You can revoke trust from the project menu.
 
-项目对话使用项目关联的文件夹。独立对话可点击文件夹名称选择工作目录。切换后文件、Git、终端与 Pi 共用新目录，原终端会结束。选择工作目录本身不会授予文件夹信任。
+| Approval policy | Behavior |
+| --- | --- |
+| Ask me · 请求批准 | The default for standalone chats. Asks before tool calls except for trusted file operations. |
+| AI review · 替我批准 | The default for new projects. A separate request to the current model reviews eligible actions and may incur charges. Deletions, operations outside the folder, external transfers and uncertain decisions still require confirmation. |
+| Ask by risk · 按风险询问 | Also allows eligible in-folder reads by Pi's built-in read tool. |
+| Disable tools · 禁用工具 | Blocks model tool calls, including trusted operations. Enabled extensions can still load. |
 
-- 文件树可展开多个文件夹，支持跨目录搜索、显示隐藏文件、预览和引用。引用目录只发送当前层的可见文件名，最多 200 项。大文件可转到访达打开。
-- Git 在仓库根目录查看分支、远端和差异。展开文件可左右对比修改前后，点击放大按钮可宽屏查看。同时有已暂存和未暂存改动时，可切换比较范围。点击行号添加评论，检查文件、版本和原文后批量加入输入框。文件右侧的圆圈可标记已查看，刷新后清除。初始化、撤销、提交和推送前均需确认。提交包含全部修改和未跟踪文件，先检查是否含敏感内容。推送使用 origin。
-- 终端运行本机交互式 zsh。手动命令直接使用本机权限。点击 ＋ 新建，用左侧终端名称切换。切换标签与对话时保留后台命令，关闭终端、换目录或退出应用将结束对应会话。
-- 浏览器支持 HTTP、HTTPS 和本机服务地址。可前进、后退、刷新或交给系统浏览器打开。
-- 资源页可创建或编辑工作目录中的 AGENTS.md，按需添加到输入框发送。模板可加入草稿，MCP 列出服务名称和配置入口。技能和插件共用应用内的 Pi 管理器，启停与更新会影响其他会话。
+**Approvals apply to model tool calls.** Extensions, local MCP servers and terminal commands can run with your account's permissions. Only install code you trust. Check the full change list before committing, including untracked files.
 
-## 开始聊天
+API keys are stored in macOS Keychain. Pi manages OAuth credentials in the app's agent directory. Mowen stores chats, attachments and tool results in local files under `~/Library/Application Support/MowenChat/` without app-level encryption. Requests can send conversation history, attachments and tool output to the selected provider. Review that context before switching providers or sharing logs.
 
-1. 在「设置」中打开「模型与密钥」，也可从输入框旁的模型菜单进入。选择 DeepSeek、OpenAI、Google Gemini 或自定义服务，核对模型名称和 HTTPS 接口。预设模型名可改成服务商当前开放的名称。
-2. 填入 API 密钥并选择「验证并保存」。自定义接口需支持 OpenAI Chat Completions 流式协议，填写完整请求地址。密钥按完整接口地址保存在 macOS 钥匙串。
-3. 输入消息，点击箭头或按 ⌘↩ 发送。点加号选择文件或粘贴图片，也可将图片文件拖入输入框，每条消息最多 4 张，需使用支持图片的模型。⌘N 新建对话，右键会话管理历史。重新生成会替换上一次回复。
-4. 输入框下方可切换模型。后续请求会把该会话已完成的历史和图片发给所选服务，切换服务商前请核对地址。要从空白上下文开始，请新建对话。
-5. 标准窗口中，最新回复下方「…」菜单中的「再短一点」「换个更轻松的语气」会直接发送新的追问，使用当前模型和额度，保留未发送的草稿。
+## Contributing
 
-## 持续工作
+See the [development guide](docs/README.md) for the source layout, tests and universal builds. For a bug report, include your macOS version, chip, steps to reproduce and a redacted example.
 
-- 在空白处输入 @ 并搜索文件、目录或启用的技能，点击候选项或回车选择首项。引用会把文本加入草稿，发送前请核对敏感内容。输入 / 可选提示词模板或打开文件、Git、终端以及压缩上下文。
-- 生成时输入文字并按回车可排队，附件也可排队。输入框旁的追加菜单可将纯文字补充到本轮。Pi 在下一步接收，错过本轮时优先进入下一轮。摘要可展开查看工具和执行时长。
-- 点击「待发送」可取消或移回空白输入框编辑。停止、出错或重启后队列暂停，手动点「继续发送」恢复。工具已经接收的补充无法撤回。
-- 历史可按工作目录分组，顶部「更多」可在此项目中新建对话，或启动只读子任务。子任务独立运行，仅接收任务说明，不继承聊天历史。可从「更多」返回主对话或将结果加入主对话草稿。子任务会独立调用模型，可能计费。
-
-## 桌面迷你窗口
-
-点击工具栏的双箭头或按 **⇧⌘M** 切换。首次进入时窗口为 400 × 540 点，默认浮在普通窗口上方。在右上角「更多 → 窗口置顶」取消或重新置顶，偏好会保留。全屏时请先退出全屏。
-
-点迷你窗口顶部的对话标题切换或新建对话，也可按 ⌘N 新建。点输入框左侧的「＋」添加附件。右侧的滑杆图标打开模型配置，开启 Fast 后显示为闪电。旁边的审批图标可调整工具权限。鼠标移到回复上时，点右侧「…」复制、创建分支或重新生成。图文草稿和正在生成的回复随当前会话保留。可拖动标题栏移动窗口，拖动边缘调整大小。在同一次打开期间，两种布局分别记住位置和大小。再次按 ⇧⌘M 恢复标准窗口，窗口置顶随之解除。
-
-## 数据与兼容性
-
-- 对话、工具步骤、待发消息、图片、文档正文、思考强度和模型配置以未加密 JSON 保存在 `~/Library/Application Support/MowenChat/chats.json`。草稿仅在当前窗口保留。密钥不写入对话文件。Pi 原生记录保存在相邻的 Agent/sessions 目录，含工具结果和分支历史，按本地明文数据保护。删除会话不会清除独立分支及工具写入的文件。OAuth 凭据由 Pi 在应用专用 Agent 目录管理，目录模型的 API 密钥按服务商保存在钥匙串。
-- 基于 [a52bd9b](https://github.com/Yunz93/Mowen/tree/a52bd9b5ecb5a0b61a53bd2f57bd97e48824e088) 重写。与旧版 Pi/Tauri 的数据分开，不自动迁移会话、登录和密钥。此版本仅支持 macOS，不提供旧版更新器或 Windows 包。
-- [源码结构与验证](docs/requirements/swiftui-chat/IMPLEMENTATION.md) · [验证记录](docs/requirements/swiftui-chat/VERIFICATION.md) · [MIT 许可证](LICENSE)
+Mowen is distributed under the [MIT license](LICENSE). [Pi](Sources/ChatCore/Pi/PI-LICENSE), [xterm.js](Sources/Mowen/TerminalKit/LICENSE-xterm) and its [fit addon](Sources/Mowen/TerminalKit/LICENSE-addon-fit) retain their own licenses.

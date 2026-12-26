@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Mowen now runs as a native SwiftUI app for macOS 14 and later, with a Rust backend and an embedded Pi runtime.
+- Projects group conversations by folder. Folder trust and tool approval policies control how Pi handles file operations and commands.
+- Review changes in a split diff, run a terminal and preview a local site alongside the conversation.
+- Git restores check for recreated paths. Related conversations refresh the same workspace when a run finishes.
+- Standard and mini windows share drafts, model settings and approval controls. Switching conversations now preserves the active chat’s follow state.
+
+## Earlier desktop versions
+
+The entries below describe the previous desktop app and its release process. The SwiftUI app stores data separately.
+
 ## 0.1.29
 
 - 轻舟更名为墨问（Mowen）。首次启动可直接连接 Gemini，测试密钥、选择工作文件夹和模型；已有对话可切换到新连接，服务商错误可在原对话重试。

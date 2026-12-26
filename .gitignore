@@ -26,3 +26,37 @@ node_modules/
 /apps/desktop/out/
 /apps/desktop/release/
 /apps/desktop/vendor/
+
+# Local credentials, signing material and app data
+*.p8
+*.p12
+*.pfx
+*.pem
+*.key
+*.keychain
+*.keychain-db
+*.mobileprovision
+*.provisionprofile
+*.dmg
+*.dSYM/
+*.xcarchive/
+*.xcresult/
+.npmrc
+/auth.json
+/chats.json
+/MowenChat/
+/.pi/
+
+# Local audits and planning records from the previous desktop workspace
+/audit/
+/AGENTS.md
+/docs/agents/
+/docs/decisions/
+/docs/modules/
+/docs/prd/
+/docs/project-workflow.md
+/docs/project/
+/docs/qingzhou/
+/docs/requirements/
+/docs/standards/
+/docs/templates/
