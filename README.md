@@ -23,10 +23,10 @@ The app and disk image are signed with Developer ID but **have not been notarize
 Review the [installer](scripts/install-macos.sh) before running it in Terminal. It verifies the checksum and signatures, removes the download quarantine flag only from the verified DMG copy and app, then installs Mowen in `~/Applications` and opens it. No sudo is needed. Existing copies are left untouched.
 
 ```bash
-curl -fsSL https://mowen.yunz93.dev/install.sh | bash
+(s=$(curl -qfsL -m 12 https://mowen.yunz93.dev/install.sh) || s=$(curl -qfsSL -m 30 https://raw.githubusercontent.com/Yunz93/Mowen/v1.0.2/scripts/install-macos.sh) || exit 1; /bin/bash -c "$s")
 ```
 
-To install without opening Mowen, replace `| bash` with `| OPEN_APP=0 bash`. If macOS only warns that it cannot verify Mowen, confirm the source before selecting **System Settings → Privacy & Security → Open Anyway**.
+If the website returns HTTP 403 or times out, the command retries from the GitHub release tag. To skip launch, replace `/bin/bash -c` with `OPEN_APP=0 /bin/bash -c`. If macOS only warns that it cannot verify Mowen, confirm the source before selecting **System Settings → Privacy & Security → Open Anyway**.
 
 Mowen does not automatically migrate conversations or credentials from the earlier Qingzhou desktop client.
 

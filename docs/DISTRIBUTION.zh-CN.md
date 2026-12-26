@@ -2,7 +2,7 @@
 
 ## v1.0.2 临时安装脚本
 
-[安装脚本](../scripts/install-macos.sh)仅适用于 v1.0.2 的 LZMA 通用包。脚本默认从 GitHub 下载。已下载对应 DMG 时，可在仓库根目录运行以下命令。
+[安装脚本](../scripts/install-macos.sh)仅适用于 v1.0.2 的 LZMA 通用包。一键安装命令先从官网下载脚本。请求失败（包括 403 或超时）时，改从 GitHub 对应版本标签获取，两个来源均失败时停止。脚本启动后默认从 GitHub 下载 DMG。已下载对应 DMG 时，可在仓库根目录运行以下命令。
 
 ```bash
 bash scripts/install-macos.sh --dmg "$HOME/Downloads/Mowen-1.0.2-universal.dmg"

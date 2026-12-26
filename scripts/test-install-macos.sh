@@ -8,6 +8,40 @@ trap 'rm -R -- "$home"' EXIT
 apps="$home/Applications"
 app="$apps/Mowen.app"
 
+# Test the published bootstrap separately from installation. A failed transfer
+# may have written partial output. Never run it or retry an installer failure.
+version=$(sed -n 's/^version=//p' "$installer")
+primary=https://mowen.yunz93.dev/install.sh
+mirror="https://raw.githubusercontent.com/Yunz93/Mowen/v$version/scripts/install-macos.sh"
+bootstrap="(s=\$(curl -qfsL -m 12 $primary) || s=\$(curl -qfsSL -m 30 $mirror) || exit 1; /bin/bash -c \"\$s\")"
+for readme in README.md README.zh-CN.md; do grep -Fqx "$bootstrap" "$readme"; done
+cat > "$home/curl" <<'EOF'
+#!/bin/bash
+echo "${!#}" >> "$HOME/requests"
+case "$scenario:${!#}" in
+    failed:*|fallback:https://mowen.yunz93.dev/*) echo 'echo partial'; exit 22 ;;
+    rejected:*) echo 'exit 7' ;;
+    *) echo 'echo installed' ;;
+esac
+EOF
+chmod +x "$home/curl"
+for shell in /bin/bash /bin/zsh; do
+    for scenario in success fallback failed rejected; do
+        : > "$home/requests"
+        code=0
+        result=$(HOME="$home" PATH="$home:$PATH" scenario="$scenario" "$shell" -fc "$bootstrap") || code=$?
+        case "$scenario" in
+            success|fallback) test "$code:$result" = "0:installed" ;;
+            failed) test "$code:$result" = "1:" ;;
+            rejected) test "$code:$result" = "7:" ;;
+        esac
+        case "$scenario" in
+            success|rejected) printf '%s\n' "$primary" ;;
+            *) printf '%s\n' "$primary" "$mirror" ;;
+        esac | cmp - "$home/requests"
+    done
+done
+
 reject() {
     local expected="$1"
     shift
