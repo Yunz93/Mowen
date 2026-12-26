@@ -5,6 +5,23 @@ import ChatCore
 final class ReviewSession: ObservableObject {
     @Published var notes: [ReviewNote] = []
     @Published var viewed = Set<String>()
+    @Published var message = ""
+    @Published var expanded: GitChange?
+    @Published var busy = false
+    @Published var error: String?
+    @Published private(set) var summary: GitSummary?
+    @Published private(set) var diffVersion = UUID()
+    @Published private(set) var loaded = false
+
+    func update(_ next: GitSummary?) {
+        if summary != next {
+            if let path = expanded?.path { expanded = next?.changes.first { $0.path == path } }
+            viewed.removeAll()
+            diffVersion = UUID()
+        }
+        summary = next
+        loaded = true
+    }
 }
 
 struct ReviewPanel: View {

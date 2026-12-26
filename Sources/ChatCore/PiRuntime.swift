@@ -9,7 +9,6 @@ package struct PiCatalog: Decodable {
     package struct Vendor: Decodable, Identifiable {
         package let id, name: String
         package let oauth, apiKey, signed: Bool
-        package let models: [Entry]
     }
     package let providers: [Vendor]
 }
@@ -50,10 +49,18 @@ package struct PiRuntime {
         return p
     }
 
-    func run(_ operation: String, _ value: String = "", directory: URL? = nil) async throws -> Data {
+    func run(_ operation: String, _ value: String = "", directory: URL? = nil, input: Data? = nil) async throws -> Data {
         let p = try process(operation, value, directory: directory)
         let pipe = Pipe()
         p.standardOutput = pipe
+        if let input {
+            // Bound the write to fit an empty pipe. Never put keys in argv or the environment.
+            guard input.count <= 8192 else { throw SetupError("接口或密钥过长。") }
+            let stdin = Pipe()
+            try stdin.fileHandleForWriting.write(contentsOf: input)
+            try stdin.fileHandleForWriting.close()
+            p.standardInput = stdin
+        }
         try Task.checkCancellation()
         try p.run()
         let reader = Task.detached { pipe.fileHandleForReading.readDataToEndOfFile() }
@@ -74,6 +81,17 @@ package struct PiRuntime {
 
     package func catalog() async throws -> PiCatalog {
         try JSONDecoder().decode(PiCatalog.self, from: await run("catalog"))
+    }
+
+    package func availableModels(provider: String, oauth: Bool, key: String, endpoint: String? = nil) async throws -> [PiCatalog.Entry] {
+        struct Input: Encodable { let key: String; let oauth: Bool; let endpoint: String? }
+        struct Result: Decodable { let error: String?; let models: [PiCatalog.Entry]? }
+        let input = try JSONEncoder().encode(Input(key: oauth ? "" : key, oauth: oauth, endpoint: endpoint))
+        let data = try await run("available", provider, input: input)
+        let result = try JSONDecoder().decode(Result.self, from: data)
+        if result.error == "credentials" { throw SetupError("鉴权失败，请检查密钥或重新登录。") }
+        guard let models = result.models else { throw SetupError("无法加载模型，请检查网络及服务商的模型列表接口。") }
+        return models
     }
 
     package func logout(_ id: String) async throws {

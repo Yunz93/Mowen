@@ -8,7 +8,17 @@ struct ModelConfiguration: View {
     let configure: (Service) -> Void
     @Environment(\.inkPalette) private var palette
     @Environment(\.dismiss) private var dismiss
-    @State private var choices: [Service] = []
+    @State private var choices: [Service]
+
+    @MainActor
+    init(store: ChatStore, compact: Bool, more: @escaping () -> Void, configure: @escaping (Service) -> Void) {
+        self.store = store
+        self.compact = compact
+        self.more = more
+        self.configure = configure
+        // Size the menu using the initial snapshot, then keep its rows in place.
+        _choices = State(initialValue: store.library.current.service.modelChoices(from: store.library.services))
+    }
 
     private var chat: Conversation { store.library.current }
     private var rowHeight: CGFloat { compact ? 30 : 38 }
@@ -28,10 +38,6 @@ struct ModelConfiguration: View {
         .padding(InkLayout.panelInset(compact))
         .frame(width: compact ? ChatLayout.compactWidth : 454)
         .background(palette.canvas)
-        .onAppear {
-            // Keep rows in place while the user compares models in this sheet.
-            choices = chat.service.modelChoices(from: store.library.services)
-        }
     }
 
     private var modelList: some View {

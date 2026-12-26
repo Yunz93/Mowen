@@ -2,19 +2,25 @@ import ChatCore
 import SwiftUI
 import Quartz
 
+@MainActor @Observable
+final class FileNavigation {
+    var expanded = Set<URL>()
+    var selection: URL?
+    var filter = ""
+    var hidden = false
+}
+
 struct InspectorFiles: View {
     let root: URL
     let revision: UUID
+    @Bindable var navigation: FileNavigation
     @Environment(\.inkPalette) private var palette
     let attach: (Attachment) -> Void
-    @State private var expanded = Set<URL>()
+    @State private var loading = true
     @State private var rows: [URL] = []
-    @State private var selection: URL?
     @State private var problem: String?
-    @State private var filter = ""
     @FocusState private var focusedReference: URL?
     @State private var hovered: URL?
-    @State private var hidden = false
     @State private var refresh = UUID()
 
     private struct Query: Equatable {
@@ -43,13 +49,14 @@ struct InspectorFiles: View {
     }
 
     var body: some View {
-        let query = Query(root: root, expanded: expanded, hidden: hidden, filter: filter, refresh: refresh)
+        let query = Query(root: root, expanded: navigation.expanded, hidden: navigation.hidden, filter: navigation.filter, refresh: refresh)
         VStack(spacing: 0) {
             HStack(spacing: 5) {
-                if let selection {
-                    IconControl(symbol: "chevron.left", title: tr("返回"), size: 26) { self.selection = nil }
+                if let selection = navigation.selection {
+                    IconControl(symbol: "chevron.left", title: tr("返回"), size: 26) { navigation.selection = nil }
                     Text(selection.lastPathComponent).lineLimit(1).truncationMode(.middle)
                     Spacer()
+                    IconControl(symbol: "arrow.clockwise", title: tr("刷新"), size: 26) { refresh = UUID() }
                     IconControl(symbol: "text.badge.plus", title: tr("引用到对话"), size: 26) { reference(selection) }
                     IconControl(symbol: "folder", title: tr("在访达中显示"), size: 26) {
                         NSWorkspace.shared.activateFileViewerSelecting([selection])
@@ -57,36 +64,40 @@ struct InspectorFiles: View {
                 } else {
                     HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass").foregroundStyle(palette.muted)
-                        TextField(tr("搜索工作目录"), text: $filter)
+                        TextField(tr("搜索工作目录"), text: $navigation.filter)
                     }.inkField()
-                    IconControl(symbol: hidden ? "eye.slash" : "eye", title: tr("切换隐藏文件"), size: 26) { hidden.toggle() }
+                    IconControl(symbol: navigation.hidden ? "eye.slash" : "eye", title: tr("切换隐藏文件"), size: 26) { navigation.hidden.toggle() }
                     IconControl(symbol: "arrow.clockwise", title: tr("刷新"), size: 26) { refresh = UUID() }
                 }
             }.inspectorBar()
             if let problem { Text(problem).font(.caption).foregroundStyle(.red).padding(8) }
-            if let selection {
-                FilePreview(root: root, file: selection).id(selection).id(revision)
+            if let selection = navigation.selection {
+                FilePreview(root: root, file: selection).id(selection).id(refresh)
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        if rows.isEmpty { Text(filter.isEmpty ? tr("文件夹为空") : tr("没有匹配的文件")).padding() }
-                        ForEach(rows, id: \.self) { url in
+                        if loading { ProgressView().controlSize(.small).padding() }
+                        else if rows.isEmpty && problem == nil { Text(navigation.filter.isEmpty ? tr("文件夹为空") : tr("没有匹配的文件")).padding() }
+                        ForEach(loading ? [] : rows, id: \.self) { url in
                             row(url)
                         }
-                        if !filter.isEmpty && rows.count >= 120 { Text(tr("只显示前 120 项")).font(.caption) }
+                        if !navigation.filter.isEmpty && rows.count >= 120 { Text(tr("只显示前 120 项")).font(.caption) }
                     }.padding(.horizontal, 10)
                 }
             }
         }
         .onChange(of: revision) { refresh = revision }
         .task(id: query) {
+            loading = rows.isEmpty || !query.filter.isEmpty
+            problem = nil
+            defer { if !Task.isCancelled { loading = false } }
             if !query.filter.isEmpty { try? await Task.sleep(for: .milliseconds(150)) }
             guard !Task.isCancelled else { return }
             let task = Task.detached(priority: .userInitiated) { try query.entries() }
             do {
                 let results = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
                 if !Task.isCancelled { rows = results; problem = nil }
-            } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+            } catch { if !Task.isCancelled { rows = []; problem = error.localizedDescription } }
         }
     }
 
@@ -102,21 +113,21 @@ struct InspectorFiles: View {
         return HStack(spacing: 4) {
             Button {
                 if folder {
-                    if !filter.isEmpty {
+                    if !navigation.filter.isEmpty {
                         var dir = url
                         while dir.resolvingSymlinksInPath().path != root.resolvingSymlinksInPath().path && dir.path != "/" {
-                            expanded.insert(dir)
+                            navigation.expanded.insert(dir)
                             dir = dir.deletingLastPathComponent()
                         }
-                        filter = ""
-                    } else if !expanded.insert(url).inserted { expanded.remove(url) }
-                } else { selection = url }
+                        navigation.filter = ""
+                    } else if !navigation.expanded.insert(url).inserted { navigation.expanded.remove(url) }
+                } else { navigation.selection = url }
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: expanded.contains(url) ? "chevron.down" : "chevron.right")
+                    Image(systemName: navigation.expanded.contains(url) ? "chevron.down" : "chevron.right")
                         .font(.caption2).frame(width: 10).opacity(folder ? 1 : 0)
                     Image(systemName: folder ? "folder" : "doc.text").foregroundStyle(folder ? palette.accent : palette.muted)
-                    Text(filter.isEmpty ? url.lastPathComponent : path).lineLimit(1).truncationMode(.middle)
+                    Text(navigation.filter.isEmpty ? url.lastPathComponent : path).lineLimit(1).truncationMode(.middle)
                     Spacer()
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).help(path)
@@ -124,7 +135,7 @@ struct InspectorFiles: View {
                 .foregroundStyle(palette.muted)
                 .focused($focusedReference, equals: url)
                 .opacity(hovered == url || focusedReference == url ? 1 : 0)
-        }.frame(height: 32).padding(.leading, filter.isEmpty ? CGFloat(min(10, depth)) * 13 : 0)
+        }.frame(height: 32).padding(.leading, navigation.filter.isEmpty ? CGFloat(min(10, depth)) * 13 : 0)
             .padding(.horizontal, 4)
             .inkRow(selected: false, hovered: hovered == url)
             .onHover { over in

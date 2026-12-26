@@ -10,9 +10,30 @@ package final class ChatStore {
     package private(set) var compactionFailures: [UUID: String] = [:]
     @ObservationIgnored private var compacting = Set<UUID>()
     package private(set) var storageError: String?
+    package private(set) var commandError: String?
+    package func dismissCommandError() { commandError = nil }
     package private(set) var locked = false
     package private(set) var fastAvailable = false
     package let installer: PiRuntime
+    // A saved model preference describes how to log in, not whether the login still exists.
+    private var oauthSessions: [String: Bool] = [:]
+
+    package func setSignedIn(_ signed: Bool, provider: String) {
+        oauthSessions[provider] = signed
+    }
+
+    package func signedIn(_ service: Service) -> Bool? {
+        guard let catalog = service.catalog, catalog.oauth else { return nil }
+        return oauthSessions[catalog.provider]
+    }
+
+    package func checkLogin(_ service: Service) async {
+        guard let catalog = service.catalog, catalog.oauth, oauthSessions[catalog.provider] == nil else { return }
+        guard let list = try? await installer.catalog(), !Task.isCancelled,
+              oauthSessions[catalog.provider] == nil else { return }
+        oauthSessions[catalog.provider] = list.providers.contains { $0.id == catalog.provider && $0.signed }
+    }
+
     package private(set) var approvals: [UUID: ToolRequest] = [:]
     package private(set) var tools: [UUID: String] = [:]
     package private(set) var steering: Set<UUID> = []
@@ -119,7 +140,8 @@ package final class ChatStore {
         guard !locked else { return false }
         do {
             let response = try backend.call(command)
-            if let error = response.error { storageError = error; return false }
+            if let error = response.error { commandError = error; return false }
+            if command.op != "poll" { commandError = nil }
             guard let running = response.active, let errors = response.failures, let updates = response.updates else {
                 storageError = response.fatal ?? tr("后端返回异常，请重新打开墨问。")
                 locked = true

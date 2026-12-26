@@ -121,27 +121,45 @@ function guard(pi, policy, mode, context) {
         if (mode === "read" && (!readTools.includes(event.toolName) || !builtin))
             return {block:true, reason:"只读模式下仅允许内置读取工具。"};
         if (policy === "disabled") return {block:true, reason:"此对话已禁用工具。"};
-        const approved = label => { context.decisions.set(event.toolCallId, label); };
+        const shell = event.toolName === "bash" && context.grants && tool?.sourceInfo?.source === "sdk";
+        const approved = (label, outside = false) => {
+            context.decisions.set(event.toolCallId, label);
+            if (shell) context.grants.set(event.toolCallId, {command:event.input.command, outside});
+        };
         const local = () => builtin && localCandidate(cwd,event,context.identity);
         if (context.identity && event.toolName !== "bash" && local()) return approved("项目已信任");
         if (policy === "risk" && isLocalRead(pi, event) && local()) return approved("低风险读取");
         const detail = JSON.stringify(event.input, null, 2);
         if (detail.length > 32000) return {block:true, reason:"工具参数过长，已拒绝。"};
-        let reason = "";
+        let reason = "", outside = false;
         if (policy === "ai") {
-            if (local()) {
+            const classify = () => {
+                if (!shell) {
+                    if (context.project && event.toolName === "bash") return "ask";
+                    return local() ? "review" : "ask";
+                }
+                if (!localCandidate(cwd, {toolName:"ls",input:{}}, context.identity)) return "ask";
+                return projectCommand(cwd,event.input);
+            };
+            const action = classify();
+            outside = shell && action === "ask";
+            if (action === "sandbox") return approved("项目沙箱");
+            if (action === "review") {
                 send({type:"tool", name:"AI 正在审核 · " + event.toolName});
                 const allow = await reviewAction(context.runtime,context.model,context.intent,event);
                 send({type:"tool", name:""});
-                if (allow && local() && detail === JSON.stringify(event.input,null,2)) return approved("AI 已批准");
+                if (allow && classify() === "review" && detail === JSON.stringify(event.input,null,2)) return approved("AI 已批准");
                 reason = context.english ? "AI could not confirm this action is safe. Please review it." : "AI 未确认安全，请人工核对。";
             } else {
                 reason = context.english ? "This action needs manual review." : "操作超出自动审批范围，请人工核对。";
             }
         }
+        if (outside) reason = context.english ? "Allow this command to run outside the project sandbox?"
+            : "允许此命令在项目沙箱外执行吗？";
         if (!await ask({name:event.toolName, detail:reason ? reason + "\n" + detail : detail}))
             return {block:true, reason:"用户拒绝执行该工具。"};
-        approved("手动批准");
+        if (detail !== JSON.stringify(event.input,null,2)) return {block:true, reason:"工具参数已变更，请重新申请执行。"};
+        approved("手动批准", outside);
     });
 }
 
@@ -244,7 +262,7 @@ async function restore({parent, completed, messages, language}, model) {
     return manager;
 }
 
-function systemPrompt({language, trustedFolder, policy}, disabled) {
+function systemPrompt({language, project, trustedFolder, policy}, disabled, searchTools) {
     const en = language === "en";
     const parts = [en
         ? "You are Mowen. Reply concisely in English unless the user requests a different language."
@@ -252,8 +270,16 @@ function systemPrompt({language, trustedFolder, policy}, disabled) {
     if (disabled) {
         parts.push(en ? "Tools are disabled." : "此对话已禁用工具。");
     } else {
+        if (trustedFolder || policy === "ai") {
+            parts.push(en ? "Prefer the built-in file tools over shell commands. Keep inspections separate from changes."
+                : "优先使用内置文件工具，不用终端代替读写和编辑。把检查与修改分开执行。");
+            if (searchTools) parts.push(en ? "Use ls, find and grep to explore the project."
+                : "浏览项目和检索代码时优先使用 ls、find、grep 工具。");
+        }
         if (trustedFolder) parts.push(en ? "Ordinary project file operations are trusted." : "项目内普通文件操作已获信任。");
         if (policy === "ai") {
+            if (project) parts.push(en ? "Routine project commands run in a sandbox without network access. Use project-relative paths."
+                : "常规项目命令在沙箱中执行，无法联网。优先使用项目相对路径。");
             parts.push(en ? "Other tools need independent review or user approval. Risky actions need explicit user approval."
                 : "其余工具由独立审核或用户批准，危险操作须手动确认。");
         } else if (policy === "risk") {
@@ -271,18 +297,25 @@ async function start(request, signature, paths) {
     const {model, modelRuntime} = await connect(request);
     const chatOnly = mode === "chat";
     const disabled = chatOnly || policy === "disabled";
+    const searchTools = mode === "full" || mode === "read" ||
+        (request.project && (policy === "ai" || !!request.trustedFolder));
     const tools = disabled ? {tools:[], excludeTools:["*"]} : mode === "read" ? {tools:readTools} :
-        mode === "full" ? {tools:["+grep","+find","+ls"]} : {};
+        searchTools ? {tools:["+grep","+find","+ls"]} : {};
     const settingsManager = SettingsManager.inMemory({retry:{enabled:false}, providerRetry:{maxRetries:0},
         defaultProjectTrust:"never", compaction:{enabled:true}});
-    const review = {identity:request.trustedFolder, english:request.language === "en", runtime:modelRuntime, model, fast:request.fast, decisions:new Map()};
+    const review = {project:request.project, identity:request.trustedFolder, english:request.language === "en", runtime:modelRuntime, model, fast:request.fast, decisions:new Map()};
+    const customTools = [];
+    if (request.project && policy === "ai" && !disabled && mode !== "read" && projectShellAvailable(cwd)) {
+        review.grants = new Map();
+        customTools.push(projectBash(sdk, cwd, agentDir, review.grants));
+    }
     const factories = [];
     if (!disabled && mode !== "read" && config("mcp.json")) factories.push(createMcpExtension());
     factories.push(pi => guard(pi,disabled ? "disabled" : policy,mode,review));
     const resourceLoader = new DefaultResourceLoader({
         cwd, agentDir, settingsManager, noContextFiles:true, noThemes:true, noPromptTemplates:true,
         noExtensions:true, noSkills:true, additionalExtensionPaths:paths, extensionFactories:factories,
-        appendSystemPrompt:[systemPrompt(request, disabled)]
+        appendSystemPrompt:[systemPrompt(request, disabled, searchTools)]
     });
     await resourceLoader.reload();
     if (resourceLoader.getExtensions().errors.length) fail("resources");
@@ -290,7 +323,7 @@ async function start(request, signature, paths) {
     try { sessionManager = await restore(request,model); } catch { fail("session"); }
     const {session} = await createAgentSession({
         cwd, agentDir, model, modelRuntime, sessionManager, settingsManager, resourceLoader,
-        thinkingLevel:thinking, ...tools
+        thinkingLevel:thinking, customTools, ...tools
     });
     await session.bindExtensions({mode:"rpc", uiContext:approvalUI(session)});
     // A resumed transcript may have ended with tools disabled. Restore this chat's
@@ -299,7 +332,7 @@ async function start(request, signature, paths) {
         const coding = ["read","bash","edit","write"];
         const extra = ["grep","find","ls"];
         const active = session.getActiveToolNames().filter(n => !coding.includes(n) && !extra.includes(n));
-        session.setActiveToolsByName([...coding,...(mode === "full" ? extra : []),...active]);
+        session.setActiveToolsByName([...coding,...(searchTools ? extra : []),...active]);
     }
     return {session, modelRuntime, review, key, signature, last:request.completed.at(-1)};
 }
@@ -317,7 +350,7 @@ async function run(request) {
     }
     const {endpoint,model,catalog,thinking,mode,policy,completed,key,compact} = request;
     const paths = mode === "chat" ? [] : resources();
-    const signature = JSON.stringify([endpoint,model,catalog,mode,policy,request.language,request.fast,request.trustedFolder,paths,config("mcp.json"),catalog?.oauth ? config("auth.json") : null]);
+    const signature = JSON.stringify([endpoint,model,catalog,mode,policy,request.language,request.fast,request.project,request.trustedFolder,paths,config("mcp.json"),catalog?.oauth ? config("auth.json") : null]);
     if (!live || live.signature !== signature || live.last !== completed.at(-1) || live.key !== key) {
         if (live) { live.session.dispose(); await live.modelRuntime.dispose(); }
         live = await start(request, signature, paths);
@@ -325,6 +358,7 @@ async function run(request) {
     const {session, review} = live;
     review.intent = request.messages.at(-1)?.text;
     review.decisions.clear();
+    review.grants?.clear();
     if (session.thinkingLevel !== thinking) session.setThinkingLevel(thinking);
     if (compact) {
         try {

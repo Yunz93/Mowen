@@ -105,6 +105,12 @@ final class PiAgentTests: XCTestCase {
         let catalog = try await installer.catalog()
         XCTAssertTrue(catalog.providers.contains { $0.id == "openai-codex" && $0.oauth })
         XCTAssertTrue(catalog.providers.contains { $0.id == "openai" && $0.apiKey })
+        do {
+            _ = try await installer.availableModels(provider: "openai", oauth: true, key: "")
+            XCTFail("An isolated account cannot load OAuth models before login")
+        } catch let error as SetupError {
+            XCTAssertEqual(error.localizedDescription, tr("鉴权失败，请检查密钥或重新登录。"))
+        }
         // Opt in with an older published test version. Never start an agent with this package.
         let env = ProcessInfo.processInfo.environment
         if let name = env["MOWEN_TEST_PLUGIN"], let version = env["MOWEN_TEST_PLUGIN_VERSION"] {

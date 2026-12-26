@@ -16,7 +16,7 @@ Mowen uses SwiftUI for the interface and Rust for session management and local p
 
 [Download the universal DMG](https://github.com/Yunz93/Mowen/releases/latest) · [Watch the demo](https://mowen.yunz93.dev/?lang=en) · [Download the video (1080p)](https://github.com/Yunz93/Mowen/releases/download/v1.0.1/Mowen-Pi-Agent-Mac-v1.0.1.mp4)
 
-### Install v1.0.1 on macOS 14 or later
+### Install v1.0.2 on macOS 14 or later
 
 The app and disk image are signed with Developer ID but **have not been notarized by Apple**. If macOS reports malware or damage, or automatically moves Mowen to the Trash, stop and [check the warning](https://support.apple.com/en-us/102445).
 
@@ -41,7 +41,7 @@ bash scripts/build-macos.sh
 open dist/Mowen.app
 ```
 
-1. **Connect a model.** Choose a provider from the Pi catalog and use its supported sign-in method or your own API key. You can also enter a full HTTPS endpoint compatible with OpenAI Chat Completions. Verification sends a short request that may incur a charge.
+1. **Connect a model.** Choose a provider from the Pi catalog and use its supported sign-in method or your own API key. OpenAI and OpenAI Codex browser sign-in opens the authorization page automatically. You can also open the link and paste the full callback URL when prompted. Saved credentials load the model list automatically. For a new API key, click **Load models** and choose a model. Custom HTTPS services must support Chat Completions and a matching models endpoint. Verification sends a short request that may incur a charge.
 2. **Open a project.** Choose **New project** and select a local folder. Leave folder trust off while you explore. Use the **+** beside the project to start another conversation in the same folder.
 3. **Try a read-only task.** Select **Read only** in the tool menu and ask Pi to find the test entry point and explain how to run one test. Press **⌘ Return** to send. Use **⇧⌘I** to inspect the files it mentions.
 
@@ -70,7 +70,7 @@ Folder trust is opt-in. It lets Pi read, search, edit and write ordinary files w
 | Approval policy | Behavior |
 | --- | --- |
 | Ask me · 请求批准 | The default for standalone chats. Asks before tool calls except for trusted file operations. |
-| AI review · 替我批准 | The default for new projects. A separate request to the current model reviews eligible actions and may incur charges. Deletions, operations outside the folder, external transfers and uncertain decisions still require confirmation. |
+| AI review · 替我批准 | The default for new projects. Routine project searches, builds and tests run in a macOS sandbox. The model reviews other eligible actions separately and may incur charges. Deletions, access outside the project, external transfers, privilege changes and uncertain actions require confirmation. |
 | Ask by risk · 按风险询问 | Also allows eligible in-folder reads by Pi's built-in read tool. |
 | Disable tools · 禁用工具 | Blocks model tool calls, including trusted operations. Enabled extensions can still load. |
 

@@ -18,13 +18,22 @@ enum InspectorTab: String, CaseIterable {
 @MainActor
 final class WorkspaceSessions {
     private var terminals: [UUID: TerminalTabs] = [:]
-    private var reviews: [UUID: ReviewSession] = [:]
-    func review(_ id: UUID) -> ReviewSession {
-        if let item = reviews[id] { return item }
-        let item = ReviewSession()
-        reviews[id] = item
-        return item
+    // Views are recreated when the sidebar closes. Keep drafts scoped to
+    // the originating conversation and folder, never to the visible tab.
+    @MainActor final class Context {
+        let files = FileNavigation()
+        let rules = RulesDraft()
+        let review = ReviewSession()
     }
+    private var contexts: [UUID: [URL: Context]] = [:]
+
+    func context(_ id: UUID, root: URL) -> Context {
+        if let existing = contexts[id]?[root] { return existing }
+        let context = Context()
+        contexts[id, default: [:]][root] = context
+        return context
+    }
+
     private var browsers: [UUID: BrowserSession] = [:]
 
     func terminal(_ id: UUID, root: URL) -> TerminalTabs {
@@ -42,12 +51,12 @@ final class WorkspaceSessions {
         return session
     }
 
-    func stop(_ id: UUID) { reviews[id] = nil; terminals.removeValue(forKey: id)?.stop() }
+    func stop(_ id: UUID) { terminals.removeValue(forKey: id)?.stop() }
 
     func prune(_ chats: [Conversation]) {
         let ids = Set(chats.map(\.id))
         for id in Set(terminals.keys).subtracting(ids) { stop(id) }
-        reviews = reviews.filter { ids.contains($0.key) }
+        contexts = contexts.filter { ids.contains($0.key) }
         browsers = browsers.filter { ids.contains($0.key) }
     }
 }
@@ -161,12 +170,13 @@ struct ChatInspector: View {
     }
 
     @ViewBuilder private func tools(_ root: URL) -> some View {
+        let context = sessions.context(chat.id, root: root)
         switch tab {
-        case .files: InspectorFiles(root: root, revision: revision, attach: attach)
-        case .git: InspectorGit(git: WorkspaceGit(root: root), revision: revision, review: sessions.review(chat.id), insert: insert)
+        case .files: InspectorFiles(root: root, revision: revision, navigation: context.files, attach: attach)
+        case .git: InspectorGit(git: WorkspaceGit(root: root), revision: revision, review: context.review, insert: insert)
         case .terminal: TerminalPanel(tabs: sessions.terminal(chat.id, root: root))
         case .resources:
-            InspectorResources(root: root, installer: store.installer, panelPresented: panelPresented,
+            InspectorResources(root: root, draft: context.rules, installer: store.installer, panelPresented: panelPresented,
                                manage: manage, attach: attach, insert: insert)
         case .browser: EmptyView()
         }
@@ -186,8 +196,11 @@ struct ChatInspector: View {
 
     private func changeFolder(_ url: URL?) {
         guard !store.running(chat.id) else { return }
-        sessions.stop(chat.id)
+        let id = chat.id
+        let previous = chat.workspace
+        guard previous != url?.resolvingSymlinksInPath().path else { return }
         store.setWorkspace(url)
+        if chat.id == id, chat.workspace != previous { sessions.stop(id) }
     }
 }
 

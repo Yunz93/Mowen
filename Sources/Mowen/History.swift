@@ -169,7 +169,7 @@ struct HistorySearch: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.inkPalette) private var palette
     @State private var query = ""
-    @State private var hovered: UUID?
+    @State private var cursor = ChoiceCursor()
     @FocusState private var focused: Bool
 
     private var matches: [Conversation] {
@@ -178,39 +178,53 @@ struct HistorySearch: View {
     }
 
     var body: some View {
+        let results = matches
         VStack(spacing: 12) {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .medium)).foregroundStyle(palette.accent)
                 TextField(tr("搜索标题或正文"), text: $query).textFieldStyle(.plain).focused($focused)
                     .font(.system(size: 15))
-                    .onSubmit { if let chat = matches.first { choose(chat.id) } }
+                    .onChange(of: query) { cursor = ChoiceCursor() }
+                    .onKeyPress(keys: [.upArrow, .downArrow]) { key in
+                        guard !ChoiceCursor.composing else { return .ignored }
+                        return cursor.move(key.key, count: results.count) ? .handled : .ignored
+                    }
+                    .onSubmit {
+                        if !ChoiceCursor.composing, results.indices.contains(cursor.index) { choose(results[cursor.index].id) }
+                    }
                 IconControl(symbol: "xmark", title: tr("关闭")) { dismiss() }.keyboardShortcut(.cancelAction)
             }.padding(.leading, 12).padding(.trailing, 4).padding(.vertical, 4).inkSurface()
-            ScrollView {
-                LazyVStack(spacing: 2) {
-                    ForEach(matches) { chat in
-                        Button { choose(chat.id) } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: chat.pinned ? "pin.fill" : "bubble.left")
-                                    .foregroundStyle(chat.pinned ? palette.accent : palette.muted).frame(width: 18)
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(chat.title).lineLimit(1).fontWeight(.medium)
-                                    if let snippet = chat.searchPreview(query) {
-                                        Text(verbatim: snippet).lineLimit(1).font(.callout)
-                                            .foregroundStyle(palette.muted)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(Array(results.enumerated()), id: \.element.id) { index, chat in
+                            Button { choose(chat.id) } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: chat.pinned ? "pin.fill" : "bubble.left")
+                                        .foregroundStyle(chat.pinned ? palette.accent : palette.muted).frame(width: 18)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(chat.title).lineLimit(1).fontWeight(.medium)
+                                        if let snippet = chat.searchPreview(query) {
+                                            Text(verbatim: snippet).lineLimit(1).font(.callout)
+                                                .foregroundStyle(palette.muted)
+                                        }
                                     }
+                                    Spacer(minLength: 0)
+                                    Text(chat.updated, format: .dateTime.month().day())
+                                        .font(.caption).foregroundStyle(palette.muted).fixedSize()
                                 }
-                                Spacer(minLength: 0)
-                                Text(chat.updated, format: .dateTime.month().day())
-                                    .font(.caption).foregroundStyle(palette.muted).fixedSize()
-                            }
-                            .padding(10).contentShape(Rectangle())
-                            .inkRow(selected: hovered == chat.id)
-                        }.buttonStyle(.plain)
-                            .onHover { if $0 { hovered = chat.id } else if hovered == chat.id { hovered = nil } }
+                                .padding(10).contentShape(Rectangle())
+                                .inkRow(selected: cursor.index == index)
+                            }.buttonStyle(.plain)
+                                .onHover { if $0 { cursor.index = index } }.id(chat.id)
+                        }
                     }
                 }
-            }.overlay { if matches.isEmpty { Text(tr("没有匹配的对话")).foregroundStyle(palette.muted) } }
+                .onChange(of: cursor.index) {
+                    if results.indices.contains(cursor.index) { proxy.scrollTo(results[cursor.index].id) }
+                }
+                .id(query)
+            }.overlay { if results.isEmpty { Text(tr("没有匹配的对话")).foregroundStyle(palette.muted) } }
         }
         .padding(16).frame(width: compact ? ChatLayout.compactWidth : ChatLayout.panelWidth,
                            height: compact ? 296 : 370)

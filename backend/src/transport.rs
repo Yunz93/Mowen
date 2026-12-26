@@ -57,6 +57,8 @@ const MISSING: &str = "内置 Pi 引擎缺失，请重新安装墨问。";
 const WORKER: &str = concat!(
     include_str!("tool-policy.mjs"),
     "\n",
+    include_str!("project-shell.mjs"),
+    "\n",
     include_str!("pi-agent.mjs")
 );
 
@@ -75,7 +77,7 @@ pub fn body(chat: &Chat, compact: bool) -> Value {
             messages.push(json!({"role":m.role,"text":m.text,"images":m.images,"files":m.files}));
         }
     }
-    json!({"workspace":chat.workspace,"endpoint":chat.service.endpoint,"model":chat.service.model,
+    json!({"workspace":chat.workspace,"project":chat.project.is_some(),"endpoint":chat.service.endpoint,"model":chat.service.model,
            "fast":chat.fast && chat.service.supports_fast(),"thinking":chat.thinking,"policy":chat.policy,"mode":chat.mode,"catalog":chat.service.catalog,
            "compact":compact,"completed":completed,"parent":chat.parent,"reply":chat.messages.last().map(|m|m.id),"messages":messages})
 }

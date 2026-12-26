@@ -57,7 +57,7 @@ struct ModelSettings: View {
     @State private var showingPi = false
     @State private var showingCatalog = false
     @State private var endpoint: String
-    @State private var model: String
+    @State private var directory = ModelDirectory()
     @State private var key = ""
     @State private var hasKey: Bool
     @State private var advanced = false
@@ -76,18 +76,17 @@ struct ModelSettings: View {
         _choosing = State(initialValue: welcome)
         _showingCatalog = State(initialValue: current.catalog != nil)
         _endpoint = State(initialValue: current.catalog == nil ? current.endpoint : Service.presets[0].endpoint)
-        _model = State(initialValue: current.catalog == nil ? current.model : Service.presets[0].model)
         _hasKey = State(initialValue: Keychain.contains(current.catalog == nil ? current.endpoint : Service.presets[0].endpoint))
     }
 
-    private var service: Service { Service(endpoint: endpoint, model: model) }
+    private var service: Service { Service(endpoint: endpoint, model: directory.selected) }
     private var provider: Provider { .matching(service) }
     private var busy: Bool { verification != nil }
 
     var body: some View {
         Group {
             if showingCatalog {
-                PiCatalogView(store: store, compact: compact, back: { showingCatalog = false }, finish: finish)
+                PiCatalogView(store: store, compact: compact, back: { showingCatalog = false }, finish: finish, resume: resume)
             } else if showingPi {
                 PiSetup(store: store, compact: compact, done: { showingPi = false })
             } else if choosing {
@@ -138,10 +137,11 @@ struct ModelSettings: View {
     }
 
     private func choose(_ item: Provider) {
+        guard choosing || item != provider else { return }
         key = ""
         error = ""
         endpoint = item.service.endpoint
-        model = item.service.model
+        directory.reset()
         hasKey = Keychain.contains(endpoint)
         advanced = item == .custom
     }
@@ -171,10 +171,21 @@ struct ModelSettings: View {
                             Link(tr("获取密钥 ↗"), destination: url)
                         }
                     }
-                    SecureField(tr("API 密钥"), text: $key,
+                    SecureField(tr("API 密钥"), text: Binding(get: { key }, set: { key = $0; directory.reset(); error = "" }),
                                 prompt: Text(hasKey ? tr("留空使用已保存的密钥") : tr("粘贴服务商提供的密钥")))
                         .labelsHidden().inkField().focused($enteringKey)
-                        .onSubmit { verify() }
+                        .onSubmit { loadModels() }
+                    HStack {
+                        if directory.phase == .ready {
+                            Picker(tr("模型"), selection: $directory.selected) {
+                                ForEach(directory.entries) { Text(verbatim: $0.id).tag($0.id) }
+                            }.lineLimit(1).truncationMode(.middle)
+                        } else {
+                            DirectoryStatus(phase: directory.phase)
+                        }
+                        Button(directory.phase == .waiting ? tr("加载模型") : tr("刷新"), action: loadModels)
+                            .disabled(directory.phase == .loading || service.url == nil || (!hasKey && key.isEmpty))
+                    }
                     if hasKey {
                         Button(tr("移除此接口的密钥"), role: .destructive) { confirmDelete = true }
                             .inkConfirmation(tr("移除接口密钥"), isPresented: $confirmDelete, symbol: "key",
@@ -182,7 +193,7 @@ struct ModelSettings: View {
                                              detail: service.url?.host, message: tr("移除后，使用此接口的所有模型都需要重新连接。")) {
                                 do {
                                     try Keychain.remove(service.endpoint)
-                                    key = ""; hasKey = false; error = ""
+                                    directory.reset(); key = ""; hasKey = false; error = ""
                                 } catch { self.error = error.localizedDescription }
                             }
                     }
@@ -206,15 +217,22 @@ struct ModelSettings: View {
                     Text(tr("正在验证…"))
                 } else {
                     Button(resume ? tr("验证并发送") : (welcome ? tr("验证并开始") : tr("验证并保存"))) { verify() }
-                        .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+                        .keyboardShortcut(resume ? nil : .defaultAction).buttonStyle(.borderedProminent)
+                        .disabled(directory.selection == nil || store.running(store.library.selected))
                 }
             }
         }
         .padding(InkLayout.panelInset(compact))
         .frame(width: compact ? ChatLayout.compactWidth : ChatLayout.panelWidth, height: compact ? 345 : 448)
-        .onAppear { enteringKey = provider != .custom }
+        .onAppear {
+            enteringKey = provider != .custom && !hasKey
+            if hasKey && key.isEmpty { loadModels() }
+        }
+        .onDisappear { directory.reset(); key = "" }
         .onChange(of: endpoint) {
-            key = ""; error = ""; hasKey = Keychain.contains(service.endpoint)
+            directory.reset()
+            key = ""; error = ""; hasKey = service.url != nil && Keychain.contains(service.endpoint)
+            if hasKey { loadModels() }
         }
     }
 
@@ -222,20 +240,22 @@ struct ModelSettings: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(tr("完整 HTTPS 接口")).font(.caption)
             TextField("https://…/v1/chat/completions", text: $endpoint).inkField()
-            Text(tr("模型名称")).font(.caption)
-            TextField(tr("模型名称"), text: $model).inkField()
         }
     }
 
+    private func loadModels() {
+        guard !busy, service.url != nil, hasKey || !key.isEmpty else { return }
+        let current = store.library.current.service
+        let preferred = directory.selection?.id ?? (current.endpoint == service.endpoint ? current.model : provider.service.model)
+        error = ""
+        directory.request(store.installer, account: service.endpoint, input: key, preferred: preferred)
+    }
+
     private func verify() {
-        guard !busy else { return }
+        guard !busy, !store.running(store.library.selected) else { return }
         guard store.installer.ready else { showingPi = true; return }
         let target = service
-        guard target.url != nil, !target.model.isEmpty else {
-            advanced = true
-            error = tr("请填写完整的 HTTPS 接口和模型名称。")
-            return
-        }
+        guard target.url != nil, directory.selection != nil else { return }
         error = ""
         let input = key.trimmingCharacters(in: .whitespacesAndNewlines)
         verification = Task { @MainActor in
@@ -247,7 +267,7 @@ struct ModelSettings: View {
                 try Task.checkCancellation()
                 if !input.isEmpty { try Keychain.save(token, for: target.endpoint); hasKey = true }
                 guard store.configure(target) else {
-                    error = store.storageError ?? tr("模型设置未保存，请重试。")
+                    error = (store.commandError ?? store.storageError).map { tr($0) } ?? tr("模型设置未保存，请重试。")
                     return
                 }
                 key = ""

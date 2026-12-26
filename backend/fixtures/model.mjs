@@ -11,8 +11,18 @@ globalThis.fetch = async (url, init) => {
     const result = last.role === "tool";
     const text = JSON.stringify(last);
     const read = text.includes("request-read");
-    const call = !result && (read || text.includes("request-write"));
-    const tool = read
+    const shell = text.includes("request-bash");
+    const list = text.includes("request-list");
+    const call = !result && (read || shell || list || text.includes("request-write"));
+    const command = text.includes("external") ? "cat ../external"
+        : text.includes("danger") ? "ls && rm sample.txt"
+        : text.includes("build") ? "npm run build"
+        : text.includes("review") ? "node -p '1 + 1'"
+        : "pwd && ls -lah && cat sample.txt";
+    const tool = shell
+        ? {name:"bash", arguments:JSON.stringify({command})}
+        : list ? {name:"ls",arguments:JSON.stringify({path:"."})}
+        : read
         ? {name:"read", arguments:JSON.stringify({path:text.includes("linked") ? "linked.txt" : "sample.txt"})}
         : {name:"write", arguments:JSON.stringify({path:"sample.txt",content:"allowed"})};
     const stream = new ReadableStream({start(controller) {

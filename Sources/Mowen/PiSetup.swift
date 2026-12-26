@@ -14,6 +14,9 @@ struct PiSetup: View {
     @State private var task: Task<Void, Never>?
     @State private var status = ""
     @State private var mcp = ""
+    @State private var originalMCP: String?
+    @State private var discarding = false
+    private var modified: Bool { originalMCP.map { $0 != mcp } ?? false }
     @State private var git = ""
     @State private var version: String?
     @State private var resources: [PiResource] = []
@@ -58,7 +61,11 @@ struct PiSetup: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             PanelHeader(title: tr("Pi 引擎与扩展"), symbol: "puzzlepiece.extension", compact: compact) {
-                Button(tr("返回"), action: done).disabled(task != nil)
+                Button(task == nil ? tr("返回") : tr("取消")) {
+                    if let task { task.cancel() }
+                    else if modified { discarding = true }
+                    else { done() }
+                }.keyboardShortcut(.cancelAction)
             }
             Picker(tr("功能"), selection: Binding(get: { page }, set: { page = $0; status = "" })) {
                 Text(tr("引擎")).tag(0)
@@ -81,14 +88,25 @@ struct PiSetup: View {
                     if task != nil { ProgressView().controlSize(.small) }
                     Text(status).font(.callout).lineLimit(3)
                     Spacer()
-                    if task != nil { Button(tr("取消")) { task?.cancel() } }
+
                 }
             }
         }
         .padding(InkLayout.panelInset(compact))
         .frame(width: compact ? ChatLayout.compactWidth : ChatLayout.panelWidth, height: compact ? 345 : 438)
-        .interactiveDismissDisabled(task != nil)
-        .onAppear { if openMCP { page = 3 }; reload(); mcp = (try? installer.mcpText()) ?? "" }
+        .interactiveDismissDisabled(task != nil || modified)
+        .onAppear {
+            if openMCP { page = 3 }
+            reload()
+            if originalMCP == nil {
+                originalMCP = try? installer.mcpText()
+                mcp = originalMCP ?? ""
+            }
+        }
+        .inkConfirmation(tr("放弃未保存的修改？"), isPresented: $discarding, symbol: "exclamationmark.triangle",
+                         confirm: tr("放弃修改"), destructive: true, compact: compact,
+                         message: tr("关闭后将丢弃未保存的 MCP 配置。"), action: done)
+        .onChange(of: query) { results = []; status = "" }
         .onDisappear { task?.cancel() }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
             if case let .success(url) = result { pending = .local(url) }
@@ -138,7 +156,7 @@ struct PiSetup: View {
         }
         VStack(alignment: .leading, spacing: 8) {
             Label(tr("工具与审批"), systemImage: "checkmark.shield").font(.headline)
-            Text(compact ? tr("点输入框左侧「＋」调整工具和审批方式。") : tr("在输入框的盾牌菜单里调整工具和审批方式。"))
+            Text(tr("在输入框的盾牌菜单里调整工具和审批方式。"))
             Text(tr("纯聊天不加载技能、插件或 MCP。"))
         }.font(.callout).foregroundStyle(palette.muted).padding(.horizontal, 8)
     }
@@ -146,12 +164,13 @@ struct PiSetup: View {
     @ViewBuilder private var mcpEditor: some View {
         Text(tr("使用 Pi 的 mcpServers 配置。支持本机命令和 HTTPS 服务，工具直接提供给模型。"))
             .font(.callout)
-        LiteralTextEditor(text: $mcp).padding(8)
+        if originalMCP == nil { Text(tr("无法读取 MCP 服务。")).foregroundStyle(.red) }
+        LiteralTextEditor(text: $mcp).padding(8).disabled(originalMCP == nil)
             .inkSurface()
             .frame(height: compact ? 95 : 160)
         Text(tr("配置明文保存在本机，请勿粘贴密钥。保存后从下一轮生效。"))
             .font(.caption).foregroundStyle(.secondary)
-        Button(tr("保存并启用配置")) { pending = .mcp }.buttonStyle(.borderedProminent)
+        Button(tr("保存并启用配置")) { pending = .mcp }.buttonStyle(.borderedProminent).disabled(!modified)
     }
 
     @ViewBuilder private var installed: some View {
@@ -193,7 +212,7 @@ struct PiSetup: View {
         Text(tr("在线安装")).font(.headline)
         HStack {
             TextField(tr("搜索 npm 技能和插件"), text: $query).inkField().onSubmit(search)
-            Button(tr("搜索"), action: search)
+            Button(tr("搜索"), action: search).disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         HStack {
             TextField(tr("Git 仓库 HTTPS 地址"), text: $git).inkField()
@@ -214,6 +233,7 @@ struct PiSetup: View {
     }
 
     private func search() {
+        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         perform {
             results = try await PackageInfo.search(query)
             return results.isEmpty ? tr("未找到匹配的 Pi 包。") : tr("找到 %@ 个包，请核对来源。", String(results.count))
@@ -224,8 +244,12 @@ struct PiSetup: View {
         perform {
             switch action {
             case .mcp:
+                guard try installer.mcpText() == originalMCP else {
+                    throw SetupError("MCP 配置已在外部更改，未覆盖原文件。")
+                }
                 try installer.saveMCP(mcp)
                 mcp = try installer.mcpText()
+                originalMCP = mcp
                 return tr("已保存 MCP 配置。")
             case .git(let url): try await installer.add(git: url)
             case .local(let url):

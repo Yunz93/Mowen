@@ -172,9 +172,12 @@ final class TerminalTabs: ObservableObject {
         selected = serial
     }
     func close(_ session: TerminalSession) {
+        guard let index = sessions.firstIndex(where: { $0 === session }) else { return }
         session.stop()
-        sessions.removeAll { $0 === session }
-        if let last = sessions.last { selected = last.number }
+        sessions.remove(at: index)
+        if selected == session.number, !sessions.isEmpty {
+            selected = sessions[min(index, sessions.count - 1)].number
+        }
     }
     func stop() { sessions.forEach { $0.stop() } }
 }

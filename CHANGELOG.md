@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.2
+
+- Fixed OpenAI browser sign-in and kept saved models in sync when you sign out of a provider.
+- Choose a provider to load models with your credentials. The catalog keeps its size while loading and clears stale selections when credentials change.
+- With automatic approval enabled, routine project searches, builds and tests run in a macOS sandbox. Higher-risk or uncertain actions still require confirmation.
+- Removed the conversation title menu in both windows. Use the sidebar or ⌘K to switch chats. Press ⌘Return while a response is running to queue a message.
+- Preserved file selections, Git review state and unsaved project instructions when switching tabs. Improved mini-window approvals and browser address editing.
+
 ## 1.0.1
 
 - The Pi model catalog now shows just the model ID and input type. Choose a model to adjust its available thinking levels and Fast mode in Model settings.

@@ -1,13 +1,13 @@
 #!/bin/bash
-# Temporary installer for the signed, unnotarized Mowen 1.0.1 universal release.
+# Temporary installer for the signed, unnotarized Mowen 1.0.2 universal release.
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 umask 077
 
-version=1.0.1
+version=1.0.2
 file="Mowen-$version-universal.dmg"
 url="https://github.com/Yunz93/Mowen/releases/download/v$version/$file"
-sha256=15d8cd43fea20410124f188203fa159f111f65efae21cf304ed0d3393579d071
+sha256=8d17a09a6fb33557dbc5e0834a2704ae3c3c9cd85d3c443e5b730e16a4afad71
 signer='anchor apple generic and certificate leaf[subject.OU] = "NJJXASUWWK" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
 
 message() {

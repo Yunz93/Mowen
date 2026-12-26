@@ -98,6 +98,13 @@ struct ChatWindow: View {
     @State private var assignment = ""
     @AppStorage("didSeeConnectionGuide") private var seenGuide = false
     @State private var hasKey = false
+    private var connected: Bool {
+        chat.service.oauth ? store.signedIn(chat.service) != false : hasKey
+    }
+    private func credential() throws -> String {
+        if chat.service.oauth { return connected ? "oauth" : "" }
+        return try Keychain.read(chat.service.account)
+    }
     @State private var pending: (chat: UUID, retry: Bool, suggestion: String?)?
     @FocusState private var typing: Bool
 
@@ -181,7 +188,11 @@ struct ChatWindow: View {
             sessions.prune([])
         }
         .onChange(of: pinned) { if mini { desktop.window?.level = pinned ? .floating : .normal } }
-        .onChange(of: chat.id, initial: true) { warning = nil; typing = !drawerOpen }
+        .onChange(of: chat.id, initial: true) {
+            warning = nil
+            if !drawerOpen && panel == nil { focusComposer() }
+        }
+        .task(id: chat.service) { await store.checkLogin(chat.service) }
         .onChange(of: chat.service, initial: true) {
             hasKey = (chat.service.oauth || Keychain.contains(chat.service.account))
         }
@@ -212,7 +223,7 @@ struct ChatWindow: View {
                          destructive: true, compact: mini, action: {
                 deleting = nil
                 store.delete(item.id)
-                drafts[item.id] = nil
+                if !store.library.chats.contains(where: { $0.id == item.id }) { drafts[item.id] = nil }
             }) {
                 Text(verbatim: item.title).font(.inkTitle(14))
                 Text(tr("本机上的消息和附件将被删除。工具已写入的文件会保留。"))
@@ -241,6 +252,12 @@ struct ChatWindow: View {
                         Text(tr(error)).foregroundStyle(.red)
                         if !store.locked { Button(tr("重新保存")) { store.save() } }
                     }.padding(10)
+                }
+                if let error = store.commandError {
+                    HStack {
+                        Text(tr(error)).font(.callout).foregroundStyle(.red)
+                        IconControl(symbol: "xmark", title: tr("关闭"), size: 24, action: store.dismissCommandError)
+                    }.padding(.horizontal, 12)
                 }
                 let starting = !mini && chat.messages.isEmpty
                 if starting { Spacer(minLength: 0) }
@@ -336,6 +353,7 @@ struct ChatWindow: View {
                          compact: mini, defaultAction: true, action: startDelegate) {
                 Text(tr("使用当前模型和审批策略，单独运行。仅发送任务说明，完成后可将结果带回主对话。"))
                 TextField(tr("说明要独立检查的内容"), text: $assignment).inkField().onSubmit(startDelegate)
+                if let error = store.commandError { Text(tr(error)).foregroundStyle(.red) }
             }
         case .search:
             HistorySearch(chats: ordered, compact: mini, select: store.select)
@@ -365,15 +383,12 @@ struct ChatWindow: View {
         if mini {
             ZStack {
                 WindowDragArea()
-                // A borderless macOS menu expands to the available width and
-                // aligns its label left. Measure the title plus disclosure mark.
                 Text(verbatim: chat.title)
                     .font(.system(size: 13, weight: .medium))
-                    .lineLimit(1)
-                    .padding(.horizontal, 13)
-                    .hidden()
-                    .overlay { conversationMenu.tint(palette.ink) }
-                    .padding(.horizontal, 96)
+                    .lineLimit(1).truncationMode(.middle)
+                    .padding(.horizontal, 122)
+                    .help(chat.title)
+                    .allowsHitTesting(false)
                 HStack(spacing: 0) {
                     Spacer()
                     tools.fixedSize().foregroundStyle(palette.muted).tint(palette.muted)
@@ -395,7 +410,9 @@ struct ChatWindow: View {
                         .foregroundStyle(palette.muted).help(project.directory)
                     Image(systemName: "chevron.right").font(.caption2).foregroundStyle(palette.muted)
                 }
-                conversationMenu.frame(maxWidth: 370, alignment: .leading).tint(palette.ink)
+                Text(verbatim: chat.title)
+                    .font(.inkTitle(16)).lineLimit(1).truncationMode(.middle)
+                    .help(chat.title).allowsHitTesting(false)
                 Spacer(minLength: 18)
                 tools.fixedSize().foregroundStyle(palette.muted).tint(palette.muted)
             }
@@ -409,33 +426,13 @@ struct ChatWindow: View {
         }
     }
 
-    private var conversationMenu: some View {
-        Menu {
-            Button(tr("新对话"), action: store.newConversation)
-            if chat.project != nil { Button(tr("新建独立对话"), action: store.create) }
-            Button(tr("搜索对话…")) { panel = .search }
-            Divider()
-            ForEach(ordered) { item in
-                Button { store.select(item.id) } label: {
-                    if item.id == chat.id { Label(item.title, systemImage: "checkmark") }
-                    else { Text(item.title) }
-                }
-            }
-        } label: {
-            HStack(spacing: 7) {
-                Text(chat.title).font(mini ? .system(size: 13, weight: .medium) : .inkTitle(16)).lineLimit(1)
-                Image(systemName: "chevron.down").font(.caption).foregroundStyle(palette.muted)
-            }
-        }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden)
-        .fixedSize(horizontal: false, vertical: true)
-        .help(tr("切换对话"))
-    }
-
     private var tools: some View {
         HStack(spacing: 1) {
             if !mini && folded {
                 IconControl(symbol: "square.and.pencil", title: tr("新对话"), size: buttonSize, action: store.newConversation)
+            }
+            if mini || folded {
+                IconControl(symbol: "magnifyingglass", title: tr("搜索对话"), size: buttonSize) { panel = .search }
             }
             if mini {
                 IconControl(symbol: pinned ? "pin.fill" : "pin", title: pinned ? tr("取消置顶") : tr("窗口置顶"),
@@ -461,7 +458,10 @@ struct ChatWindow: View {
                     Button(tr("压缩上下文…")) { panel = .compactContext }.disabled(store.running(chat.id))
                     Divider()
                 }
-                if chat.workspace != nil {
+                if mini { Button(tr("新对话"), action: store.newConversation) }
+                if chat.project != nil {
+                    Button(tr("新建独立对话"), action: store.create)
+                } else if chat.workspace != nil {
                     Button(tr("在此项目中新建对话"), action: store.createInProject)
                 }
                 if let parent = chat.supervisor {
@@ -477,7 +477,7 @@ struct ChatWindow: View {
                 ConversationActions(store: store, chat: chat, rename: rename, delete: { deleting = $0 })
                 Divider()
                 Button(tr("设置…")) { panel = .appearance }
-                Button(tr("模型与密钥…")) { panel = .models }
+                Button(tr("模型与密钥…")) { panel = .models }.disabled(store.running(chat.id))
             } label: {
                 Image(systemName: "ellipsis").frame(width: buttonSize, height: buttonSize).contentShape(Rectangle())
             }.menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: buttonSize)
@@ -502,44 +502,47 @@ struct ChatWindow: View {
     }
 
     private func composer(for item: Conversation) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let condensed = mini && store.approvals[item.id] != nil
+        return VStack(alignment: .leading, spacing: 8) {
             if let request = store.approvals[item.id] {
                 ToolApproval(request: request, compact: mini) { allow, choice in
                     store.decide(chat: item.id, request: request.id, allow: allow, choice: choice)
                 }.id(request.id)
             } else if let tool = store.tools[item.id] {
-                let reviewing = "AI 正在审核 "
+                let reviewing = "AI 正在审核 · "
                 let name = tool == "压缩上下文" ? tr("压缩上下文") : tool
                 let status = tool.hasPrefix(reviewing)
                     ? tr("AI 正在审核 %@", String(tool.dropFirst(reviewing.count)))
                     : tr("正在执行 ") + name
                 Label(status, systemImage: "wrench.and.screwdriver").font(.callout)
             }
-            if !store.installer.ready && !store.locked {
-                Button(tr("内置引擎异常，查看详情")) { panel = .pi }.buttonStyle(.link)
-            } else if !hasKey && !store.locked {
-                Button { panel = .models } label: {
-                    Label(tr("连接模型后即可发送"), systemImage: "key")
-                }.buttonStyle(.link)
-            }
-            QueueBar(store: store, chat: item, edit: { message in
-                let current = drafts[item.id] ?? Draft()
-                guard current.text.isEmpty && current.images.isEmpty && current.files.isEmpty else {
-                    warning = tr("请先处理输入框里的草稿。"); return
+            if !condensed {
+                if !store.installer.ready && !store.locked {
+                    Button(tr("内置引擎异常，查看详情")) { panel = .pi }.buttonStyle(.link)
+                } else if !connected && !store.locked {
+                    Button { panel = .models } label: {
+                        Label(tr("连接模型后即可发送"), systemImage: "key")
+                    }.buttonStyle(.link)
                 }
-                if store.unqueue(message.id) {
-                    drafts[item.id] = Draft(text: message.text, images: message.images, files: message.files ?? [])
-                    typing = true
+                QueueBar(store: store, chat: item, edit: { message in
+                    let current = drafts[item.id] ?? Draft()
+                    guard current.text.isEmpty && current.images.isEmpty && current.files.isEmpty else {
+                        warning = tr("请先处理输入框里的草稿。"); return
+                    }
+                    if store.unqueue(message.id) {
+                        drafts[item.id] = Draft(text: message.text, images: message.images, files: message.files ?? [])
+                        typing = true
+                    }
+                }, resume: { withKey { store.resume(key: $0) } })
+                if let notice = store.compactionFailures[chat.id] {
+                    Text(tr(notice)).font(.callout).foregroundStyle(palette.muted)
                 }
-            }, resume: { withKey { store.resume(key: $0) } })
-            if let notice = store.compactionFailures[chat.id] {
-                Text(tr(notice)).font(.callout).foregroundStyle(palette.muted)
+                if let warning { Text(warning).foregroundStyle(.red) }
             }
-            if let warning { Text(warning).foregroundStyle(.red) }
             Composer(draft: Binding(
                 get: { drafts[item.id] ?? Draft() },
                 set: { drafts[item.id] = $0 }
-            ), importing: $importing, typing: $typing, compact: mini,
+            ), importing: $importing, typing: $typing, compact: mini, condensed: condensed,
                      fastAvailable: store.fastAvailable, project: store.library.currentProject,
                      mode: item.mode, setMode: store.setMode,
                      references: ordered.filter { $0.id != item.id && !$0.messages.isEmpty },
@@ -579,14 +582,13 @@ struct ChatWindow: View {
     private func startDelegate() {
         guard panel == .delegate, !assignment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         withKey { key in
-            if store.delegate(assignment, key: key) { assignment = "" }
+            if store.delegate(assignment, key: key) { assignment = ""; panel = nil }
         }
-        if panel == .delegate { panel = nil }
     }
 
     private func withKey(_ body: (String) -> Void) {
         do {
-            let key = try chat.service.oauth ? "oauth" : Keychain.read(chat.service.account)
+            let key = try credential()
             if key.isEmpty { panel = .models } else { body(key) }
         } catch { warning = tr("无法读取凭据。") }
     }
@@ -605,7 +607,7 @@ struct ChatWindow: View {
         guard !store.running(chat.id) else { return }
         guard store.installer.ready else { panel = .pi; return }
         do {
-            let key = try chat.service.oauth ? "oauth" : Keychain.read(chat.service.account)
+            let key = try credential()
             guard !key.isEmpty else {
                 hasKey = false
                 pending = (chat.id, retry, suggestion)

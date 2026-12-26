@@ -19,20 +19,95 @@ async function install() {
     send({path});
 }
 
+// Only the selected provider receives credentials. Never follow a redirect with a key.
+const directories = new Map([
+    ["openai", "https://api.openai.com/v1/models"],
+    ["deepseek", "https://api.deepseek.com/models"],
+    ["google", "https://generativelanguage.googleapis.com/v1beta/models"],
+    ["anthropic", "https://api.anthropic.com/v1/models"]
+]);
+
+function compatibleDirectory(endpoint) {
+    const url = new URL(endpoint);
+    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash)
+        throw Error("endpoint");
+    url.pathname = url.pathname.replace(/\/chat\/completions\/?$/, "/");
+    return new URL("models",url).href;
+}
+
+async function listIDs(address, key, signal) {
+    const url = new URL(address);
+    const google = address === directories.get("google");
+    const anthropic = address === directories.get("anthropic");
+    const headers = google ? {"x-goog-api-key":key} :
+        anthropic ? {"x-api-key":key, "anthropic-version":"2023-06-01"} : {Authorization:"Bearer " + key};
+    const ids = new Set();
+    for (let page = 0; page < 20; page++) {
+        const response = await fetch(url, {headers, signal, redirect:"error"});
+        if ([401,403].includes(response.status)) throw Error("credentials");
+        if (!response.ok) throw Error("directory");
+        const data = await response.json();
+        const rows = google ? data.models : data.data;
+        if (!Array.isArray(rows)) throw Error("directory");
+        for (const row of rows) {
+            if (google && !row.supportedGenerationMethods?.includes("generateContent")) continue;
+            const id = google ? row.name?.replace(/^models\//,"") : row.id;
+            if (typeof id === "string" && id.trim() && id.length <= 256 && !/[\x00-\x1f]/.test(id)) ids.add(id);
+        }
+        if (google && data.nextPageToken) url.searchParams.set("pageToken",data.nextPageToken);
+        else if (anthropic && data.has_more && data.last_id) url.searchParams.set("after_id",data.last_id);
+        else return ids;
+    }
+    throw Error("directory");
+}
+
+async function available(runtime) {
+    let input = "";
+    process.stdin.setEncoding("utf8");
+    for await (const chunk of process.stdin) input += chunk;
+    const {key,endpoint,oauth} = JSON.parse(input);
+    const signal = AbortSignal.timeout(15000);
+    if (!oauth && !key) throw Error("credentials");
+    if (endpoint) {
+        const address = endpoint === "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+            ? directories.get("google") : compatibleDirectory(endpoint);
+        const ids = await listIDs(address,key,signal);
+        return [...ids].filter(id => !/(?:^|[-/])(?:embedding|embeddings|tts|whisper|moderation|dall-e|realtime|transcribe|imagen|veo|sora|image)(?:-|$)/i.test(id))
+            .map(id => ({id,name:id,endpoint,levels:[],images:false}));
+    }
+    const provider = runtime.getProvider(value);
+    if (!provider || !(oauth ? provider.auth?.oauth : provider.auth?.apiKey)) throw Error("credentials");
+    if (!oauth) await runtime.setRuntimeApiKey(value,key);
+    const auth = await runtime.checkAuth(value,{signal});
+    if (auth?.type !== (oauth ? "oauth" : "api_key")) throw Error("credentials");
+    // Use the same model definitions as the chat worker. The public Pi catalog
+    // describes capabilities, not account entitlements.
+    const refresh = await runtime.refresh({providers:[value], allowNetwork:false, signal});
+    if (refresh.aborted || refresh.errors.has(value)) throw Error("directory");
+    const models = await runtime.getAvailable(value,{signal});
+    const ids = !oauth && directories.has(value) ? await listIDs(directories.get(value),key,signal) : null;
+    return models.filter(m => m.baseUrl?.startsWith("https://") && (!ids || ids.has(m.id))).map(m=>({
+        id:m.id, name:m.name ?? m.id, endpoint:m.baseUrl, levels:getSupportedThinkingLevels(m),
+        images:m.input.includes("image")
+    }));
+}
+
 async function models() {
     const runtime = await ModelRuntime.create({modelsPath:null,refreshOnCreate:false});
     if (op === "catalog") {
         const signed = new Set((await runtime.listCredentials()).filter(c=>c.type === "oauth").map(c=>c.providerId));
-        const providers = runtime.getProviders().map(p=>({
-            id:p.id, name:p.name ?? p.id, oauth:!!p.auth?.oauth, apiKey:!!p.auth?.apiKey,
-            signed:signed.has(p.id),
-            models:runtime.getModels(p.id).filter(m=>m.baseUrl?.startsWith("https://")).map(m=>({
-                id:m.id,name:m.name ?? m.id,endpoint:m.baseUrl,levels:getSupportedThinkingLevels(m),
-                images:m.input.includes("image")
-            }))
-        })).filter(p=>p.models.length && (p.apiKey || p.oauth));
+        const providers = runtime.getProviders().filter(p => (p.auth?.apiKey || p.auth?.oauth) &&
+            runtime.getModels(p.id).some(m => m.baseUrl?.startsWith("https://"))).map(p=>({
+            id:p.id, name:p.name ?? p.id, oauth:!!p.auth?.oauth, apiKey:!!p.auth?.apiKey, signed:signed.has(p.id)
+        }));
         send({providers});
+    } else if (op === "available") {
+        try { send({models:await available(runtime)}); }
+        catch (error) { send({error:error?.message === "credentials" ? "credentials" : "directory"}); }
     } else if (op === "login") {
+        // Pi's ChatGPT registration requires a stable per-installation UUID. Use
+        // the same settings store as Pi's CLI, never the current project's settings.
+        const settings = SettingsManager.create(agentDir, agentDir, {projectTrusted:false});
         const lines = createInterface({input:process.stdin})[Symbol.asyncIterator]();
         await runtime.login(value,"oauth",{
             notify(e) {
@@ -46,7 +121,8 @@ async function models() {
                 const reply = JSON.parse(line.value);
                 return p.type === "select" ? p.options[reply.index].id : reply.text;
             }
-        });
+        }, {getDeviceId: () => settings.getOrCreateDeviceId()});
+        await settings.flush();
         send({done:true});
     } else if (op === "logout") {
         await runtime.logout(value);
@@ -58,7 +134,14 @@ async function models() {
 try {
     await (op === "install" ? install() : models());
     process.stdout.write("",()=>process.exit(0));
-} catch {
+} catch (error) {
+    // Token exchange errors can include the server response. Only emit fixed codes.
+    if (op === "login") {
+        const reason = String(error?.message ?? "");
+        if (error?.code === "EADDRINUSE" || reason.startsWith("Port 1455 is in use")) send({error:"callback_busy"});
+        else if (/state mismatch|missing oauth state|paste the full callback|pasted callback URL/i.test(reason)) send({error:"callback_invalid"});
+        else if (/token (request|exchange) failed|fetch failed/i.test(reason)) send({error:"token_exchange"});
+    }
     process.exitCode = 1;
     process.stdout.write("",()=>process.exit(1));
 }

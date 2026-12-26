@@ -34,7 +34,7 @@ After building the bundle for the current Mac, point the integration tests at it
 ```bash
 export MOWEN_PI_RUNTIME="$PWD/dist/Mowen.app/Contents/Resources/Pi"
 cargo test --release --locked --manifest-path backend/Cargo.toml
-"$MOWEN_PI_RUNTIME/bin/node" --test backend/fixtures/tool-policy.test.mjs
+"$MOWEN_PI_RUNTIME/bin/node" --test backend/fixtures/tool-policy.test.mjs backend/fixtures/oauth.test.mjs backend/fixtures/catalog.test.mjs
 swift test
 cargo test --release --locked --manifest-path backend/Cargo.toml -- --ignored
 ```

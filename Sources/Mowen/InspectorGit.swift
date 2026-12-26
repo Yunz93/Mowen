@@ -7,26 +7,21 @@ struct InspectorGit: View {
     @ObservedObject var review: ReviewSession
     let insert: (String) -> Void
     @Environment(\.inkPalette) private var palette
-    @State private var summary: GitSummary?
-    @State private var loaded = false
-    @State private var busy = false
-    @State private var error: String?
-    @State private var expanded: GitChange?
     @State private var pending: WorkspaceGit.Action?
-    @State private var message = ""
     @State private var needsRefresh = false
 
     var body: some View {
+        let summary = review.summary
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Label(summary?.displayBranch ?? "Git", systemImage: "arrow.triangle.branch")
                         .font(.inkTitle(13)).lineLimit(1).truncationMode(.middle)
                     Spacer()
-                    if busy { ProgressView().controlSize(.small) }
+                    if review.busy { ProgressView().controlSize(.small) }
                     IconControl(symbol: "arrow.clockwise", title: tr("刷新 Git 状态"), size: 26) { refresh() }
                 }
-                if let error { Text(error).font(.callout).foregroundStyle(.red) }
+                if let error = review.error { Text(error).font(.callout).foregroundStyle(.red) }
                 ReviewPanel(review: review, insert: insert)
                 if let summary {
                     Text(summary.remote.isEmpty ? tr("尚未设置 origin") : summary.remote)
@@ -44,10 +39,10 @@ struct InspectorGit: View {
                             ForEach(summary.changes) { change in
                                 HStack {
                                     Button {
-                                        expanded = expanded == change ? nil : change
+                                        review.expanded = review.expanded == change ? nil : change
                                     } label: {
                                         HStack(spacing: 7) {
-                                            Image(systemName: expanded == change ? "chevron.down" : "chevron.right").font(.caption)
+                                            Image(systemName: review.expanded == change ? "chevron.down" : "chevron.right").font(.caption)
                                             Text(change.recreated ? tr("重建") : change.untracked ? tr("新") : change.status.trimmingCharacters(in: .whitespaces))
                                                 .font(.caption.bold()).foregroundStyle(palette.accent)
                                             Text(verbatim: change.path).lineLimit(1).truncationMode(.middle)
@@ -63,30 +58,30 @@ struct InspectorGit: View {
                                         pending = .restore([change])
                                     }
                                 }
-                                if expanded == change { GitDiffView(git: git, change: change, review: review) }
+                                if review.expanded == change { GitDiffView(git: git, change: change, review: review).id(review.diffVersion) }
                                 InkRule()
                             }
                         }
-                        TextField(tr("提交说明"), text: $message, axis: .vertical).lineLimit(2...5).inkField()
+                        TextField(tr("提交说明"), text: $review.message, axis: .vertical).lineLimit(2...5).inkField()
                         HStack {
-                            Button(tr("提交…")) { pending = .commit(message, push: false) }.buttonStyle(.borderedProminent)
+                            Button(tr("提交…")) { pending = .commit(review.message, push: false) }.buttonStyle(.borderedProminent)
                             if !summary.remote.isEmpty {
-                                Button(tr("提交并推送…")) { pending = .commit(message, push: true) }
+                                Button(tr("提交并推送…")) { pending = .commit(review.message, push: true) }
                             }
-                        }.disabled(message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }.disabled(review.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
-                } else if loaded && error == nil {
+                } else if review.loaded && review.error == nil {
                     Text(tr("当前文件夹没有 Git 仓库。")).foregroundStyle(palette.muted)
                     Button(tr("初始化仓库…")) { pending = .initialize }
                 }
-            }.padding(InkLayout.inset).disabled(busy)
+            }.padding(InkLayout.inset).disabled(review.busy)
         }
         .onAppear { refresh() }
         .onChange(of: revision) {
             needsRefresh = true
             refreshIfReady()
         }
-        .onChange(of: busy || pending != nil) { refreshIfReady() }
+        .onChange(of: review.busy || pending != nil) { refreshIfReady() }
         .inkSheet(isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
             if let action = pending {
                 GitConfirmation(action: action, root: git.root, summary: summary) {
@@ -99,17 +94,17 @@ struct InspectorGit: View {
 
     // A confirmation must continue to refer to the exact summary the user saw.
     private func refreshIfReady() {
-        guard needsRefresh, !busy, pending == nil else { return }
+        guard needsRefresh, !review.busy, pending == nil else { return }
         needsRefresh = false
-        refresh(automatic: true)
+        refresh()
     }
 
-    private func refresh(_ action: WorkspaceGit.Action? = nil, automatic: Bool = false) {
-        guard !busy else { return }
-        busy = true
-        error = nil
+    private func refresh(_ action: WorkspaceGit.Action? = nil) {
+        guard !review.busy else { return }
+        review.busy = true
+        review.error = nil
         Task {
-            let previous = summary
+            let previous = review.summary
             let result = await Task.detached { [git] in
                 var failure: String?
                 if let action {
@@ -119,15 +114,12 @@ struct InspectorGit: View {
                 do { return (try git.summary(), failure) }
                 catch { return (nil, error.localizedDescription) }
             }.value
-            if !automatic || previous != result.0 {
-                expanded = nil
-                if loaded { review.viewed.removeAll() }
+            review.update(result.0)
+            review.error = result.1
+            if case .commit(let submitted, _) = action, review.error == nil, review.message == submitted {
+                review.message = ""
             }
-            summary = result.0
-            error = result.1
-            if case .commit = action, error == nil { message = "" }
-            loaded = true
-            busy = false
+            review.busy = false
         }
     }
 }

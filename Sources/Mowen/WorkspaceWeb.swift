@@ -11,7 +11,22 @@ struct WebSurface: NSViewRepresentable {
 @MainActor
 final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate {
     let view: WKWebView
-    @Published var address = ""
+    @Published private(set) var address = ""
+    @Published private(set) var loading = false
+    private var editing = false
+    private var active: WKNavigation?
+
+    func edit(_ text: String) {
+        address = text
+        editing = true
+        failure = nil
+    }
+
+    func revert() {
+        editing = false
+        address = current?.absoluteString ?? ""
+        failure = nil
+    }
     @Published var failure: String?
     @Published var current: URL?
     @Published var back = false
@@ -33,7 +48,23 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate {
         }
         failure = nil
         current = target
-        view.load(URLRequest(url: target))
+        revert()
+        active = view.load(URLRequest(url: target))
+        loading = active != nil
+    }
+
+    func stop() {
+        view.stopLoading()
+        loading = false
+        active = nil
+        current = view.url
+        if !editing { revert() }
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        active = navigation
+        loading = true
+        failure = nil
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
@@ -47,15 +78,20 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        failure = nil
+        guard active === navigation else { return }
+        active = nil
+        loading = false
         current = webView.url
-        address = current?.absoluteString ?? ""
+        if !editing { revert() }
         back = webView.canGoBack
         forward = webView.canGoForward
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        if (error as NSError).code != NSURLErrorCancelled { failure = tr("无法打开网页，请检查地址或服务状态。") }
+        guard active === navigation else { return }
+        active = nil
+        loading = false
+        if !editing, (error as NSError).code != NSURLErrorCancelled { failure = tr("无法打开网页，请检查地址或服务状态。") }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -74,11 +110,16 @@ struct InspectorBrowser: View {
                     .disabled(!session.back)
                 IconControl(symbol: "chevron.right", title: tr("前进"), size: 26) { session.view.goForward() }
                     .disabled(!session.forward)
-                IconControl(symbol: "arrow.clockwise", title: tr("重新载入"), size: 26) {
-                    if session.failure != nil { session.navigate() } else { session.view.reload() }
-                }.disabled(session.current == nil)
-                TextField(tr("输入网址或 localhost:端口"), text: $session.address)
-                    .inkField().onSubmit(session.navigate)
+                if session.loading {
+                    IconControl(symbol: "xmark", title: tr("停止加载"), size: 26, action: session.stop)
+                } else {
+                    IconControl(symbol: "arrow.clockwise", title: tr("重新载入"), size: 26) {
+                        if session.failure != nil { session.navigate() } else { session.view.reload() }
+                    }.disabled(session.current == nil)
+                }
+                TextField(tr("输入网址或 localhost:端口"),
+                          text: Binding(get: { session.address }, set: { session.edit($0) }))
+                    .inkField().onSubmit(session.navigate).onExitCommand(perform: session.revert)
                 IconControl(symbol: "arrow.up.right.square", title: tr("用默认浏览器打开"), size: 28) {
                     if let url = session.current { NSWorkspace.shared.open(url) }
                 }.disabled(session.current == nil)

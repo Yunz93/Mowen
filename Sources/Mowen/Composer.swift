@@ -3,11 +3,24 @@ import UniformTypeIdentifiers
 import ChatCore
 import PDFKit
 
+enum ComposerIntent: Equatable {
+    case send, queue, choose(Int), wait
+
+    static func submit(running: Bool, explicit: Bool, loading: Bool, count: Int, index: Int) -> Self {
+        if !explicit {
+            if loading { return .wait }
+            if (0..<count).contains(index) { return .choose(index) }
+        }
+        return running ? .queue : .send
+    }
+}
+
 struct Composer: View {
     @Binding var draft: Draft
     @Binding var importing: Bool
     var typing: FocusState<Bool>.Binding
     let compact: Bool
+    let condensed: Bool
     let fastAvailable: Bool
     let project: LocalProject?
     let mode: ToolMode
@@ -28,9 +41,11 @@ struct Composer: View {
     @State private var showingApproval = false
     @State private var choices: [QuickAction] = []
     @State private var matched = ""
+    @State private var cursor = ChoiceCursor()
+    @State private var dismissedToken: String?
     @State private var loadingChoices = false
-    private var token: String? { QuickPrompt.token(in: draft.text) }
-    private var suggestions: [QuickAction] { matched == token ? choices : [] }
+    private var token: String? { condensed ? nil : QuickPrompt.token(in: draft.text) }
+    private var suggestions: [QuickAction] { matched == token && token != dismissedToken ? choices : [] }
     private var supplemental: Bool { canSteer && draft.images.isEmpty && draft.files.isEmpty }
     @State private var error: String?
     @State private var targeted = false
@@ -41,20 +56,15 @@ struct Composer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? 6 : 8) {
-            if compact {
-                if !draft.files.isEmpty || !draft.images.isEmpty {
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 8) { attachments }.padding(.horizontal, 4)
-                    }
-                    .scrollIndicators(.hidden)
-                    .fixedSize(horizontal: false, vertical: true)
+            if !draft.files.isEmpty || !draft.images.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) { attachments }.padding(.horizontal, 4)
                 }
-            } else {
-                attachments
+                .fixedSize(horizontal: false, vertical: true)
             }
-            if let error { Text(error).foregroundStyle(.red) }
+            if let error { Text(error).font(.callout).foregroundStyle(.red).lineLimit(condensed ? 1 : 3).help(error) }
             if !suggestions.isEmpty && typing.wrappedValue {
-                QuickChoices(actions: suggestions, compact: compact, select: choose)
+                QuickChoices(actions: suggestions, compact: compact, cursor: $cursor, select: choose)
             }
             if !compact { messageField }
             HStack(spacing: compact ? 6 : 10) {
@@ -84,14 +94,22 @@ struct Composer: View {
                         Image(systemName: "text.badge.plus").frame(width: 22)
                     }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help(tr("补充或排队"))
                 }
-                Button(action: running ? stop : submit) {
+                Button(action: running ? stop : send) {
                     Image(systemName: running ? "stop.fill" : "arrow.up")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(width: compact ? 30 : 34, height: compact ? 30 : 34)
                         .background(empty && !running ? palette.ink.opacity(0.25) : palette.fill, in: Circle())
                 }
-                .keyboardShortcut(.return, modifiers: .command)
+                .background {
+                    if typing.wrappedValue && !empty {
+                        Button(running ? tr("排队发送") : tr("发送消息")) {
+                            guard !ChoiceCursor.composing else { return }
+                            submit(explicit: true)
+                        }.keyboardShortcut(.return, modifiers: .command)
+                            .frame(width: 0, height: 0).clipped().accessibilityHidden(true)
+                    }
+                }
                 .disabled(!running && empty)
                 .accessibilityLabel(running ? tr("停止生成") : tr("发送消息"))
                 .help(running ? tr("停止生成") : tr("发送（⌘ ↩）"))
@@ -105,6 +123,8 @@ struct Composer: View {
         }
         .task(id: token) {
             choices = []
+            cursor = ChoiceCursor()
+            dismissedToken = nil
             loadingChoices = token != nil
             guard let token else { return }
             do {
@@ -139,15 +159,15 @@ struct Composer: View {
                     Image(systemName: "xmark.circle")
                 }.buttonStyle(.plain).accessibilityLabel(tr("移除文件"))
             }.font(.callout)
-            .frame(maxWidth: compact ? 154 : nil)
+            .frame(maxWidth: compact ? 154 : 220)
             .padding(.horizontal, compact ? 8 : 0)
-            .padding(.vertical, compact ? 6 : 0)
+            .padding(.vertical, condensed ? 2 : compact ? 6 : 0)
             .background(compact ? palette.bubble : Color.clear, in: RoundedRectangle(cornerRadius: 9))
         }
         if !draft.images.isEmpty {
             HStack {
                 ForEach(draft.images.indices, id: \.self) { index in
-                    Thumbnail(data: draft.images[index], size: compact ? 38 : 62)
+                    Thumbnail(data: draft.images[index], size: condensed ? 22 : compact ? 38 : 62)
                         .overlay(alignment: .topTrailing) {
                             Button {
                                 draft.images.remove(at: index)
@@ -165,17 +185,30 @@ struct Composer: View {
     private var messageField: some View {
         TextField(tr("发消息"), text: $draft.text,
                   prompt: Text(compact ? tr("发消息…") : tr("输入消息，@ 引用文件，/ 使用指令")).foregroundColor(palette.muted), axis: .vertical)
-            .font(.system(size: compact ? 14 : 15)).textFieldStyle(.plain).lineLimit(compact ? 1...4 : 2...8)
+            .font(.system(size: compact ? 14 : 15)).textFieldStyle(.plain).lineLimit(condensed ? 1...1 : compact ? 1...4 : 2...8)
             .padding(.horizontal, compact ? 0 : 5)
             .focused(typing)
-            .onSubmit { if !empty { submit() } }
+            .onKeyPress(keys: [.upArrow, .downArrow, .escape]) { key in
+                guard typing.wrappedValue, key.modifiers.intersection([.command,.option,.control,.shift]).isEmpty,
+                      !ChoiceCursor.composing, token != nil, dismissedToken == nil else { return .ignored }
+                if key.key == .escape {
+                    dismissedToken = token
+                    return .handled
+                }
+                return cursor.move(key.key, count: suggestions.count) ? .handled : .ignored
+            }
+            .onSubmit { if !empty && !ChoiceCursor.composing { submit() } }
     }
 
-    private func submit() {
-        if token != nil && loadingChoices { return }
-        if let first = suggestions.first { choose(first) }
-        else if running { append(false) }
-        else { send() }
+    private func submit(explicit: Bool = false) {
+        let waiting = token != nil && dismissedToken == nil && loadingChoices
+        switch ComposerIntent.submit(running: running, explicit: explicit, loading: waiting,
+                                     count: suggestions.count, index: cursor.index) {
+        case .send: send()
+        case .queue: append(false)
+        case .choose(let index): choose(suggestions[index])
+        case .wait: break
+        }
     }
 
     private func choose(_ item: QuickAction) {
@@ -201,6 +234,8 @@ struct Composer: View {
             choices = []
             draft.text = text
             error = nil
+            if case .command = item { return }
+            typing.wrappedValue = true
         } catch { self.error = error.localizedDescription }
     }
 
@@ -208,7 +243,7 @@ struct Composer: View {
         Menu {
             Button(tr("引用文件或技能  @")) { draft.text += draft.text.isEmpty ? "@" : " @"; typing.wrappedValue = true }
             Menu(tr("提示词模板")) {
-                ForEach(QuickPrompt.templates) { item in Button(item.title) { draft.text += item.body; typing.wrappedValue = true } }
+                ForEach(QuickPrompt.templates) { item in Button(item.title) { draft.text += (draft.text.isEmpty ? "" : "\n\n") + item.body; typing.wrappedValue = true } }
             }
             if !references.isEmpty {
                 Menu(tr("引用其他对话")) {

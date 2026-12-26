@@ -1001,12 +1001,48 @@ fn real_pi_trusted_project_and_independent_review() {
         "allowed"
     );
     assert!(!folder.join("review.json").exists());
+    assert_eq!(turn(&mut app, "request-list"), "项目已信任");
+    let request: Value =
+        serde_json::from_slice(&fs::read(folder.join("request.json")).unwrap()).unwrap();
+    let tools = request["tools"].to_string();
+    for name in ["ls", "grep", "find"] {
+        assert!(tools.contains(&format!("\"name\":\"{name}\"")));
+    }
+    assert_eq!(turn(&mut app, "request-bash"), "项目沙箱");
+    assert!(!folder.join("review.json").exists());
+    fs::write(
+        folder.join("package.json"),
+        r#"{"scripts":{"build":"cat sample.txt > artifact.txt"}}"#,
+    )
+    .unwrap();
+    assert_eq!(turn(&mut app, "request-bash build"), "项目沙箱");
+    let log: Value =
+        serde_json::from_slice(&fs::read(folder.join("request.json")).unwrap()).unwrap();
+    assert!(
+        log["messages"].as_array().unwrap().last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("artifact.txt")
+    );
+    assert_eq!(
+        fs::read_to_string(folder.join("artifact.txt")).unwrap(),
+        "allowed"
+    );
+    assert_eq!(turn(&mut app, "request-bash review"), "AI 已批准");
+    assert!(fs::read_to_string(folder.join("review.json"))
+        .unwrap()
+        .contains("node -p"));
+    assert_eq!(turn(&mut app, "request-bash review uncertain"), "manual");
+    assert_eq!(turn(&mut app, "request-bash danger"), "manual");
+    assert!(folder.join("sample.txt").exists());
+    assert_eq!(turn(&mut app, "request-bash external"), "manual");
     app.execute(Command::ProjectChat { id: project }).unwrap();
     app.execute(Command::Policy {
         policy: model::ApprovalPolicy::Always,
     })
     .unwrap();
     assert_eq!(turn(&mut app, "request-read"), "项目已信任");
+    assert_eq!(turn(&mut app, "request-bash"), "manual");
     app.execute(Command::TrustProject {
         id: project,
         trusted: false,
@@ -1018,6 +1054,7 @@ fn real_pi_trusted_project_and_independent_review() {
     })
     .unwrap();
     assert_eq!(turn(&mut app, "request-read"), "AI 已批准");
+    assert_eq!(turn(&mut app, "request-bash"), "项目沙箱");
     let review: Value =
         serde_json::from_slice(&fs::read(folder.join("review.json")).unwrap()).unwrap();
     assert!(review["tools"].as_array().is_none_or(Vec::is_empty));

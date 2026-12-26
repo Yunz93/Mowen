@@ -34,7 +34,7 @@ struct ProjectSetup: View {
                     .font(.system(size: 12)).foregroundStyle(palette.muted)
             }
             InkRule()
-            Label(tr("默认由 AI 审核低风险操作，可能增加用量。删除、越界访问和外发仍需你确认。"), systemImage: "checkmark.shield")
+            Label(tr("常规命令在项目沙箱内执行。AI 审核可能增加用量，删除、越界和外发需你确认。"), systemImage: "checkmark.shield")
                 .font(.system(size: 12)).foregroundStyle(palette.muted)
             if let error { Text(error).foregroundStyle(.red).font(.callout) }
         }
@@ -43,7 +43,10 @@ struct ProjectSetup: View {
     private func create() {
         guard let folder else { return }
         if store.addProject(folder, trusted: trusted) { dismiss() }
-        else { error = store.storageError }
+        else {
+            error = (store.commandError ?? store.storageError).map { tr($0) }
+            store.dismissCommandError()
+        }
     }
 
     private func chooseFolder() {

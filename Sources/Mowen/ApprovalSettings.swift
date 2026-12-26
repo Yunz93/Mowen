@@ -13,7 +13,9 @@ struct ApprovalSettings: View {
     private func explanation(_ policy: ApprovalPolicy) -> String {
         switch policy {
         case .always: return tr("已信任的文件操作除外，其余先询问。")
-        case .ai: return tr("AI 审核低风险操作，存疑时询问。")
+        case .ai:
+            return project == nil ? tr("AI 审核低风险操作，存疑时询问。")
+                : tr("常规命令在沙箱内执行，高风险或存疑时询问。")
         case .risk: return tr("会话目录内的普通文件可直接读取。")
         case .disabled: return tr("停用工具，包括已信任的文件操作。")
         }
