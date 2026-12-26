@@ -8,13 +8,13 @@
 ![macOS 14 and later](https://img.shields.io/badge/macOS-14%2B-252525)
 ![Apple silicon and Intel](https://img.shields.io/badge/Mac-Apple_silicon_%C2%B7_Intel-226e63)
 
-<img src="docs/images/mowen-cover-en.webp" alt="Mowen, a native Mac client for Pi Agent built with SwiftUI and Rust, showing the chat window and model settings" width="100%">
+<img src="docs/images/mowen-cover-en.webp" alt="Mowen, a native Mac client for Pi Agent built with SwiftUI and Rust, showing the main window and local Agent Skills" width="100%">
 
 Mowen uses SwiftUI for the interface and Rust for session management and local processes. The app includes Pi and Node.js. Go to **Settings → Software Updates** to check for Mowen releases and separately signed, compatible Pi updates. Restart to use the new version. Your global command-line setup stays unchanged. The interface is available in English and Simplified Chinese.
 
 ## Quick start
 
-[Download the universal DMG](https://github.com/Yunz93/Mowen/releases/latest) · [Watch the demo](https://mowen.yunz93.dev/?lang=en) · [Download the video (1080p)](https://github.com/Yunz93/Mowen/releases/download/v1.0.1/Mowen-Pi-Agent-Mac-v1.0.1.mp4)
+[Download the universal DMG](https://github.com/Yunz93/Mowen/releases/latest) · [Watch the demo](https://mowen.yunz93.dev/?lang=en) · [Download the video (1080p)](https://github.com/Yunz93/Mowen/releases/download/v1.2.0/Mowen-Pi-Agent-Mac-v1.2.0-Architecture.mp4)
 
 ### Install v1.2.0 on macOS 14 or later
 
