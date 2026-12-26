@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0
+
+- Connect a provider with OAuth or an API key and choose from models verified with the current credentials.
+- Read Markdown replies, adjust text size and steer a running task or queue the next message.
+- Preview and edit files in tabs, save project commands and review file changes after each task. Optional checkpoints let you restore one file at a time.
+- Run common Python and Node queries in a read-only sandbox in trusted projects with **Approve for me**. Temporary full access applies to one chat and resets on restart.
+- Check for signed app and Pi updates separately. The bundled Pi runtime remains available as a fallback.
+- Store conversation history in SQLite and load long transcripts in pages. The first import keeps the previous JSON file. Previously configured models may need verification.
+
 ## 1.0.2
 
 - Fixed OpenAI browser sign-in and kept saved models in sync when you sign out of a provider.
