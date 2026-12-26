@@ -15,7 +15,10 @@ test "$(readlink "$mount_point/Applications")" = /Applications
 test -s "$mount_point/安装说明.txt"
 test -x "$app/Contents/MacOS/Mowen"
 codesign --verify --strict "$app"
-lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/Mowen"
+for cpu in arm64 x86_64; do
+    lipo -verify_arch "$cpu" "$app/Contents/MacOS/Mowen"
+    lipo -verify_arch "$cpu" "$app/Contents/Resources/Pi/bin/node"
+done
 for file in Mowen.icns TerminalKit/{index.html,shell.js,xterm.js,xterm.css,addon-fit.js,LICENSE-xterm,LICENSE-addon-fit} Brand/IconClayLight.png Brand/MarkClayDark.png Pi/package.json Pi/package-lock.json Pi/PI-LICENSE Pi/pi-admin.mjs Pi/bin/node Pi/node_modules/@earendil-works/pi-coding-agent/dist/index.js; do
     test -s "$app/Contents/Resources/$file"
 done

@@ -24,7 +24,9 @@ case "${1:-}" in
         done
         binary="$MOWEN_NATIVE_DIR/Mowen"
         lipo -create "${bins[@]}" -output "$binary"
-        lipo -verify_arch arm64 x86_64 "$binary" ;;
+        for cpu in arm64 x86_64; do
+            lipo -verify_arch "$cpu" "$binary"
+        done ;;
     *) echo "用法：bash scripts/build-macos.sh [--universal]" >&2; exit 2 ;;
 esac
 mkdir -p dist
