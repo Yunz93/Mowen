@@ -11,3 +11,18 @@ dist/
 /.mowen/
 /.qingzhou/
 /backend/target/
+
+# Local test runs and exported conversations
+/.mowen-test/
+/.mypi-test/
+/.qingzhou-test/
+/.playwright-cli/
+/test-results/
+/pi-session-*.html
+
+# Dependencies and build output left by the desktop workspace
+node_modules/
+/.pnpm-store/
+/apps/desktop/out/
+/apps/desktop/release/
+/apps/desktop/vendor/
