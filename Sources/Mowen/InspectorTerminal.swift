@@ -1,0 +1,225 @@
+import SwiftUI
+import WebKit
+import CMowen
+import ChatCore
+
+extension Palette {
+    var terminalTheme: [String: String] {
+        func hex(_ color: Color) -> String {
+            let rgb = color.resolve(in: EnvironmentValues())
+            return "#" + [rgb.red, rgb.green, rgb.blue].map {
+                String(format: "%02x", Int(($0 * 255).rounded()))
+            }.joined()
+        }
+        let background = hex(canvas)
+        let cursor = hex(accent)
+        return [
+            "background": background, "foreground": hex(ink),
+            "cursor": cursor, "cursorAccent": background,
+            "selectionBackground": cursor + (dark ? "55" : "33"),
+            "selectionInactiveBackground": cursor + "26",
+            "scrollbarSliderBackground": hex(muted) + "55",
+            "red": dark ? "#f69c91" : "#aa3f36",
+            "green": hex(InkAccent.pine.color(dark: dark)),
+            "yellow": dark ? "#e9c17e" : "#835b13",
+            "blue": hex(InkAccent.ocean.color(dark: dark)),
+            "magenta": hex(InkAccent.violet.color(dark: dark)),
+            "cyan": dark ? "#80cccd" : "#226d72"
+        ]
+    }
+}
+
+// Only the local terminal document receives the message handler. Never share
+// its content controller, web view or navigation policy with the browser.
+private final class ShellBridge: NSObject, WKScriptMessageHandler {
+    weak var target: TerminalSession?
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let body = message.body as? [String: Any] else { return }
+        target?.receive(body)
+    }
+}
+
+@MainActor
+final class TerminalSession: NSObject, ObservableObject, WKNavigationDelegate {
+    let number: Int
+    let root: URL
+    let view: WKWebView
+    private let bridge = ShellBridge()
+    private let page: URL
+    private var pageReady = false
+    private var palette: Palette?
+    private let writer = DispatchQueue(label: "mowen.terminal.input")
+    private var handle: FileHandle?
+    private var pid: Int32 = 0
+    @Published private(set) var status = "正在打开终端…"
+
+    init(root: URL, number: Int) {
+        self.number = number
+        self.root = root
+        let kit = Bundle.main.url(forResource: "TerminalKit", withExtension: nil)
+            ?? Bundle.module.url(forResource: "TerminalKit", withExtension: nil)!
+        page = kit.appendingPathComponent("index.html")
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.userContentController.add(bridge, name: "shell")
+        view = WKWebView(frame: .zero, configuration: config)
+        super.init()
+        bridge.target = self
+        view.navigationDelegate = self
+        view.loadFileURL(page, allowingReadAccessTo: kit)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        decisionHandler(action.request.url?.standardizedFileURL == page.standardizedFileURL ? .allow : .cancel)
+    }
+
+    func updateTheme(_ palette: Palette) {
+        self.palette = palette
+        view.underPageBackgroundColor = NSColor(palette.canvas)
+        guard pageReady else { return }
+        view.callAsyncJavaScript("window.applyTheme(theme, dark)",
+                                 arguments: ["theme": palette.terminalTheme, "dark": palette.dark],
+                                 in: nil, in: .page, completionHandler: nil)
+    }
+
+    func receive(_ body: [String: Any]) {
+        if let input = body["input"] as? String { write(input); return }
+        guard let cols = body["cols"] as? UInt16, let rows = body["rows"] as? UInt16 else { return }
+        if body["ready"] as? Bool == true {
+            pageReady = true
+            if let palette { updateTheme(palette) }
+            if pid == 0 { start(cols: cols, rows: rows) }
+        } else if let handle {
+            mw_resize(handle.fileDescriptor, cols, rows)
+        }
+    }
+
+    func write(_ text: String) {
+        guard let handle else { return }
+        writer.async { try? handle.write(contentsOf: Data(text.utf8)) }
+    }
+
+    func start(cols: UInt16 = 80, rows: UInt16 = 24) {
+        guard pid == 0 else { return }
+        var fd: Int32 = -1
+        let child = mw_shell(root.path, &fd, cols, rows)
+        guard child > 0 else { status = "无法启动终端"; return }
+        pid = child
+        status = ""
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        handle = file
+        file.readabilityHandler = { [weak self] source in
+            // A PTY stays open between keystrokes. Read only what is available.
+            var bytes = [UInt8](repeating: 0, count: 16384)
+            let count = Darwin.read(source.fileDescriptor, &bytes, bytes.count)
+            if count < 0 && (errno == EINTR || errno == EAGAIN) { return }
+            guard count > 0 else { source.readabilityHandler = nil; return }
+            let payload = Data(bytes.prefix(count)).base64EncodedString()
+            DispatchQueue.main.async { [weak self] in
+                self?.view.evaluateJavaScript("window.output('\(payload)')", completionHandler: nil)
+            }
+        }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            var result: Int32 = 0
+            while waitpid(child, &result, 0) < 0 && errno == EINTR {}
+            let exitCode = (result & 127) == 0 ? (result >> 8) & 255 : 128 + (result & 127)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.pid == child else { return }
+                self.pid = 0
+                self.handle?.readabilityHandler = nil
+                self.handle = nil
+                self.status = "已退出 · \(exitCode)"
+            }
+        }
+    }
+
+    func clear() { view.evaluateJavaScript("window.resetScreen()", completionHandler: nil) }
+    func stop() {
+        bridge.target = nil
+        handle?.readabilityHandler = nil
+        try? handle?.close()
+        handle = nil
+        if pid > 0 { kill(pid, SIGHUP) }
+    }
+
+    deinit {
+        handle?.readabilityHandler = nil
+        try? handle?.close()
+    }
+}
+
+@MainActor
+final class TerminalTabs: ObservableObject {
+    let root: URL
+    @Published var selected = 1
+    @Published private(set) var sessions: [TerminalSession] = []
+    private var serial = 0
+
+    init(root: URL) { self.root = root; add() }
+    func add() {
+        serial += 1
+        sessions.append(TerminalSession(root: root, number: serial))
+        selected = serial
+    }
+    func close(_ session: TerminalSession) {
+        session.stop()
+        sessions.removeAll { $0 === session }
+        if let last = sessions.last { selected = last.number }
+    }
+    func stop() { sessions.forEach { $0.stop() } }
+}
+
+struct TerminalPanel: View {
+    @ObservedObject var tabs: TerminalTabs
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let session = tabs.sessions.first(where: { $0.number == tabs.selected }) {
+                InspectorTerminal(session: session, tabs: tabs).id(session.number)
+            } else {
+                Button("新建终端", action: tabs.add).padding()
+            }
+        }
+    }
+}
+
+struct InspectorTerminal: View {
+    @ObservedObject var session: TerminalSession
+    @ObservedObject var tabs: TerminalTabs
+    @State private var closing = false
+    @Environment(\.inkPalette) private var palette
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 5) {
+                Menu {
+                    Picker("终端", selection: $tabs.selected) {
+                        ForEach(tabs.sessions, id: \.number) { shell in
+                            Text("zsh · \(shell.number)  \(shell.status)").tag(shell.number)
+                        }
+                    }.pickerStyle(.inline)
+                } label: {
+                    Label("zsh · \(session.number)", systemImage: "terminal")
+                }.menuStyle(.borderlessButton).fixedSize().font(.callout).help("切换终端")
+                IconControl(symbol: "plus", title: "新建终端", size: 24, action: tabs.add)
+                Spacer()
+                if !session.status.isEmpty {
+                    Text(session.status).font(.caption)
+                    if !session.status.contains("正在") { Button("重启") { session.start() } }
+                } else {
+                    IconControl(symbol: "stop.circle", title: "中断（Ctrl C）", size: 26) { session.write("\u{03}") }
+                    IconControl(symbol: "clear", title: "清屏", size: 26, action: session.clear)
+                }
+                IconControl(symbol: "xmark", title: "关闭终端", size: 24) {
+                    if session.status.hasPrefix("已退出") { tabs.close(session) } else { closing = true }
+                }
+                .alert("关闭这个终端？", isPresented: $closing) {
+                    Button("取消", role: .cancel) {}
+                    Button("关闭", role: .destructive) { tabs.close(session) }
+                } message: { Text("此终端内正在运行的命令可能会中断。") }
+            }.foregroundStyle(palette.muted).inspectorBar()
+            WebSurface(view: session.view)
+                .onChange(of: palette.brand, initial: true) { session.updateTheme(palette) }
+        }
+    }
+}

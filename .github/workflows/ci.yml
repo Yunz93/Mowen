@@ -16,10 +16,13 @@ jobs:
       - run: cargo test --release --locked --manifest-path backend/Cargo.toml
       - run: bash scripts/build-backend.sh
       - run: swift test
-      - name: Verify clean Pi installation
-        if: github.event_name == 'workflow_dispatch' && matrix.os == 'macos-26-intel'
-        run: MOWEN_TEST_PI=1 swift test --filter testMacPiFreshInstall
       - run: bash scripts/build-macos.sh
+      - name: Verify embedded Pi
+        run: |
+          export MOWEN_PI_RUNTIME="$PWD/dist/Mowen.app/Contents/Resources/Pi"
+          "$MOWEN_PI_RUNTIME/bin/node" --test backend/fixtures/tool-policy.test.mjs
+          swift test --filter testEmbeddedCatalogAndPackages
+          cargo test --release --locked --manifest-path backend/Cargo.toml -- --ignored
       - name: Build universal test image
         if: matrix.os == 'macos-26-intel'
         run: |

@@ -1,0 +1,113 @@
+import Foundation
+
+package struct PiCatalog: Decodable {
+    package struct Entry: Decodable, Identifiable {
+        package let id, name, endpoint: String
+        package let levels: [Thinking]
+        package let images: Bool
+    }
+    package struct Vendor: Decodable, Identifiable {
+        package let id, name: String
+        package let oauth, apiKey, signed: Bool
+        package let models: [Entry]
+    }
+    package let providers: [Vendor]
+}
+
+package struct PiRuntime {
+    package static let version = "1.11.0"
+    let parent: URL
+    let destination: URL
+    package var agent: URL { parent.appendingPathComponent("Agent") }
+    package var ready: Bool {
+        FileManager.default.isExecutableFile(atPath: destination.appendingPathComponent("bin/node").path)
+            && installedVersion == Self.version
+    }
+    package var installedVersion: String? {
+        try? PackageInfo.load(destination.appendingPathComponent("node_modules/@earendil-works/pi-coding-agent")).version
+    }
+
+    init(parent: URL, runtime: URL? = nil) {
+        self.parent = parent
+        destination = runtime ?? Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Pi")
+    }
+
+    package func process(_ operation: String, _ value: String = "", directory: URL? = nil) throws -> Process {
+        guard ready else { throw SetupError("内置 Pi 不完整，请重新安装墨问。") }
+        let dir = directory ?? agent
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let p = Process()
+        p.executableURL = destination.appendingPathComponent("bin/node")
+        p.arguments = [destination.appendingPathComponent("pi-admin.mjs").path, operation, value]
+        p.currentDirectoryURL = dir
+        p.environment = ["HOME": dir.path, "PATH": destination.appendingPathComponent("bin").path + ":/usr/bin:/bin:/usr/sbin:/sbin",
+            "PI_CODING_AGENT_DIR": dir.path, "PI_SKIP_VERSION_CHECK": "1", "CI": "1",
+            "npm_config_ignore_scripts": "true", "npm_config_userconfig": "/dev/null",
+            "npm_config_cache": parent.appendingPathComponent("NpmCache").path,
+            "GIT_TERMINAL_PROMPT": "0", "GIT_ALLOW_PROTOCOL": "https"]
+        p.standardInput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        return p
+    }
+
+    func run(_ operation: String, _ value: String = "", directory: URL? = nil) async throws -> Data {
+        let p = try process(operation, value, directory: directory)
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        try Task.checkCancellation()
+        try p.run()
+        let reader = Task.detached { pipe.fileHandleForReading.readDataToEndOfFile() }
+        let deadline = ContinuousClock.now + .seconds(operation == "install" ? 240 : 30)
+        do {
+            while p.isRunning {
+                if ContinuousClock.now >= deadline { throw SetupError("Pi 操作超时。") }
+                try await Task.sleep(for: .milliseconds(80))
+            }
+            try Task.checkCancellation()
+        } catch {
+            if p.isRunning { p.terminate() }
+            throw error
+        }
+        guard p.terminationStatus == 0 else { throw SetupError("Pi 操作失败，请检查配置或来源。") }
+        return await reader.value
+    }
+
+    package func catalog() async throws -> PiCatalog {
+        try JSONDecoder().decode(PiCatalog.self, from: await run("catalog"))
+    }
+
+    package func logout(_ id: String) async throws {
+        _ = try await run("logout", id)
+    }
+
+    package var mcpFile: URL { agent.appendingPathComponent("mcp.json") }
+    package func mcpText() throws -> String {
+        if !FileManager.default.fileExists(atPath: mcpFile.path) { return "{\n  \"mcpServers\": {}\n}" }
+        return try String(contentsOf: mcpFile, encoding: .utf8)
+    }
+
+    package func saveMCP(_ text: String) throws {
+        guard var config = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
+              var servers = config["mcpServers"] as? [String: [String: Any]] else {
+            throw SetupError("请检查 JSON 格式，使用英文直引号，并提供 mcpServers 对象。")
+        }
+        for (name, var server) in servers {
+            let command = (server["command"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let url = (server["url"] as? String).flatMap(URL.init(string:))
+            guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  (server["command"] == nil) != (server["url"] == nil),
+                  command != nil || url != nil,
+                  command?.isEmpty != true, url == nil || (url?.scheme == "https" && url?.host != nil),
+                  server["args"] == nil || server["args"] is [String] else {
+                throw SetupError("请检查服务名称、命令、参数或 HTTPS 地址。")
+            }
+            // Mowen exposes direct tools only, keeping calls in the approval pipeline.
+            server["exposure"] = "direct"
+            servers[name] = server
+        }
+        config["mcpServers"] = servers
+        try FileManager.default.createDirectory(at: agent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted,.sortedKeys,.withoutEscapingSlashes])
+            .write(to: mcpFile, options: .atomic)
+    }
+}

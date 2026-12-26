@@ -1,112 +1,126 @@
 import SwiftUI
 import UniformTypeIdentifiers
 import ChatCore
+import PDFKit
 
 struct Composer: View {
     @Binding var draft: Draft
     @Binding var importing: Bool
     var typing: FocusState<Bool>.Binding
     let compact: Bool
-    let service: Service
-    let services: [Service]
+    let fastAvailable: Bool
+    let project: LocalProject?
+    let mode: ToolMode
+    let setMode: (ToolMode) -> Void
+    let references: [Conversation]
+    let policy: ApprovalPolicy
+    let setPolicy: (ApprovalPolicy) -> Void
     let running: Bool
     let palette: Palette
-    let configure: (Service) -> Void
-    let settings: () -> Void
+    let showConfiguration: () -> Void
     let send: () -> Void
     let stop: () -> Void
+    let chat: Conversation
+    let runtime: PiRuntime
+    let command: (String) -> Void
+    let append: (Bool) -> Void
+    let canSteer: Bool
+    @State private var showingApproval = false
+    @State private var choices: [QuickAction] = []
+    @State private var matched = ""
+    @State private var loadingChoices = false
+    private var token: String? { QuickPrompt.token(in: draft.text) }
+    private var suggestions: [QuickAction] { matched == token ? choices : [] }
+    private var supplemental: Bool { canSteer && draft.images.isEmpty && draft.files.isEmpty }
     @State private var error: String?
     @State private var targeted = false
 
     private var empty: Bool {
-        draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draft.images.isEmpty
+        draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draft.images.isEmpty && draft.files.isEmpty
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? 6 : 8) {
-            if !draft.images.isEmpty {
-                HStack {
-                    ForEach(draft.images.indices, id: \.self) { index in
-                        Thumbnail(data: draft.images[index], size: compact ? 50 : 62)
-                            .overlay(alignment: .topTrailing) {
-                                Button {
-                                    draft.images.remove(at: index)
-                                    error = nil
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
-                                        .foregroundStyle(.white, .black.opacity(0.7))
-                                }.buttonStyle(.plain).help("移除图片")
-                            }
+            if compact {
+                if !draft.files.isEmpty || !draft.images.isEmpty {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 8) { attachments }.padding(.horizontal, 4)
                     }
+                    .scrollIndicators(.hidden)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
+            } else {
+                attachments
             }
             if let error { Text(error).foregroundStyle(.red) }
-            TextField("给墨问发消息…", text: $draft.text, axis: .vertical)
-                .font(.system(size: compact ? 14 : 15)).textFieldStyle(.plain).lineLimit(compact ? 1...4 : 2...8)
-                .padding(.horizontal, 5)
-                .focused(typing)
-                .onSubmit { if !empty && !running { send() } }
-            HStack(spacing: 10) {
-                Menu {
-                    Button { importing = true } label: { Label("从电脑选择图片…", systemImage: "photo") }
-                    Button {
-                        add(NSPasteboard.general.readObjects(forClasses: [NSImage.self])?.first as? NSImage)
-                    } label: { Label("粘贴图片", systemImage: "doc.on.clipboard") }
-                } label: {
-                    Image(systemName: "plus").font(.system(size: 15))
-                        .frame(width: 32, height: 32).contentShape(Circle())
-                        .overlay(Circle().strokeBorder(palette.rule))
-                }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 34)
-                .accessibilityLabel("添加图片").help("选择或粘贴图片，最多 4 张")
-                .disabled(draft.images.count >= 4)
-                Menu {
-                    ForEach(services, id: \.self) { item in
-                        Button {
-                            configure(item)
-                        } label: {
-                            let title = "\(item.displayName) · \(item.url?.host ?? "")"
-                            if item == service { Label(title, systemImage: "checkmark") }
-                            else { Text(title) }
+            if !suggestions.isEmpty && typing.wrappedValue {
+                QuickChoices(actions: suggestions, compact: compact, select: choose)
+            }
+            if !compact { messageField }
+            HStack(spacing: compact ? 6 : 10) {
+                attachmentMenu
+                if compact {
+                    messageField.frame(maxWidth: .infinity)
+                    modelButton
+                    policyButton(iconOnly: true)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 16) {
+                            modelButton
+                            policyButton(iconOnly: false)
+                        }.fixedSize()
+                        HStack(spacing: 8) {
+                            modelButton
+                            policyButton(iconOnly: true)
                         }
                     }
-                    Divider()
-                    Button("模型设置…", action: settings)
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "sparkles")
-                        Text(service.displayName).lineLimit(1)
-                        Image(systemName: "chevron.down").font(.caption2)
-                    }.font(.system(size: compact ? 12 : 13)).foregroundStyle(palette.muted)
-                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: compact ? 176 : 230, alignment: .leading).disabled(running)
-                    .help(service.endpoint)
-                Spacer()
-                Button(action: running ? stop : send) {
+                    Spacer(minLength: 1)
+                }
+                if running && !empty {
+                    Menu {
+                        if supplemental { Button("补充到本轮") { append(true) } }
+                        Button("排队发送") { append(false) }
+                    } label: {
+                        Image(systemName: "text.badge.plus").frame(width: 22)
+                    }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("补充或排队")
+                }
+                Button(action: running ? stop : submit) {
                     Image(systemName: running ? "stop.fill" : "arrow.up")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: compact ? 32 : 37, height: compact ? 32 : 37)
-                        .background(palette.fill, in: Circle())
+                        .frame(width: compact ? 30 : 34, height: compact ? 30 : 34)
+                        .background(empty && !running ? palette.ink.opacity(0.25) : palette.fill, in: Circle())
                 }
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(!running && empty)
                 .accessibilityLabel(running ? "停止生成" : "发送消息")
                 .help(running ? "停止生成" : "发送（⌘ ↩）")
-            }.buttonStyle(.plain).font(.system(size: 15))
+            }.buttonStyle(.plain).font(.system(size: 15)).tint(palette.muted)
         }
-        .padding(compact ? 11 : 16)
-        .floatingSurface(compact ? 21 : 27)
-        .overlay {
-            RoundedRectangle(cornerRadius: compact ? 21 : 27, style: .continuous)
-                .strokeBorder(palette.accent.opacity(targeted ? 0.9 : (typing.wrappedValue ? 0.35 : 0)))
-                .allowsHitTesting(false)
+        .padding(compact ? 8 : 14)
+        .modifier(ComposerSurface(compact: compact, focused: typing.wrappedValue, targeted: targeted))
+        .sheet(isPresented: $showingApproval) {
+            ApprovalSettings(compact: compact, chat: chat, project: project, setMode: setMode, setPolicy: setPolicy)
+                .disabled(running)
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
+        .task(id: token) {
+            choices = []
+            loadingChoices = token != nil
+            guard let token else { return }
+            do {
+                if token.first == "@" { try await Task.sleep(for: .milliseconds(110)) }
+                let results = try await QuickAction.find(token, chat: chat, runtime: runtime)
+                guard !Task.isCancelled else { return }
+                loadingChoices = false
+                choices = results
+                matched = token
+            } catch { if !Task.isCancelled { loadingChoices = false; self.error = error.localizedDescription } }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.image, .text, .pdf, .json, .sourceCode] + ["md","doc","docx"].compactMap { UTType(filenameExtension: $0) }, allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls): addFiles(urls)
             case .failure(let failure):
-                if (failure as NSError).code != NSUserCancelledError { error = "无法打开图片。" }
+                if (failure as NSError).code != NSUserCancelledError { error = "无法打开附件。" }
             }
         }
         .dropDestination(for: URL.self) { urls, _ in
@@ -116,19 +130,194 @@ struct Composer: View {
         } isTargeted: { targeted = $0 }
     }
 
+    @ViewBuilder private var attachments: some View {
+        ForEach(draft.files.indices, id: \.self) { index in
+            HStack {
+                Label(draft.files[index].name, systemImage: "doc.text").lineLimit(1)
+                    .truncationMode(compact ? .middle : .tail).help(draft.files[index].name)
+                Button { draft.files.remove(at: index); error = nil } label: {
+                    Image(systemName: "xmark.circle")
+                }.buttonStyle(.plain).accessibilityLabel("移除文件")
+            }.font(.callout)
+            .frame(maxWidth: compact ? 154 : nil)
+            .padding(.horizontal, compact ? 8 : 0)
+            .padding(.vertical, compact ? 6 : 0)
+            .background(compact ? palette.bubble : Color.clear, in: RoundedRectangle(cornerRadius: 9))
+        }
+        if !draft.images.isEmpty {
+            HStack {
+                ForEach(draft.images.indices, id: \.self) { index in
+                    Thumbnail(data: draft.images[index], size: compact ? 38 : 62)
+                        .overlay(alignment: .topTrailing) {
+                            Button {
+                                draft.images.remove(at: index)
+                                error = nil
+                            } label: {
+                                Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
+                                    .foregroundStyle(.white, .black.opacity(0.7))
+                            }.buttonStyle(.plain).help("移除图片").accessibilityLabel("移除图片")
+                        }
+                }
+            }
+        }
+    }
+
+    private var messageField: some View {
+        TextField("发消息", text: $draft.text,
+                  prompt: Text(compact ? "发消息…" : "输入消息，@ 引用文件，/ 使用指令").foregroundColor(palette.muted), axis: .vertical)
+            .font(.system(size: compact ? 14 : 15)).textFieldStyle(.plain).lineLimit(compact ? 1...4 : 2...8)
+            .padding(.horizontal, compact ? 0 : 5)
+            .focused(typing)
+            .onSubmit { if !empty { submit() } }
+    }
+
+    private func submit() {
+        if token != nil && loadingChoices { return }
+        if let first = suggestions.first { choose(first) }
+        else if running { append(false) }
+        else { send() }
+    }
+
+    private func choose(_ item: QuickAction) {
+        guard let token, matched == token else { return }
+        do {
+            var text = String(draft.text.dropLast(token.count))
+            switch item {
+            case .file, .skill:
+                guard draft.files.count < 4 else { throw SetupError("每条消息最多添加 4 个文档。") }
+                if case let .file(file, root) = item {
+                    draft.files.append(try WorkspaceFiles.reference(file, root: root))
+                } else if case let .skill(file) = item {
+                    draft.files.append(try runtime.skillReference(file))
+                    text += "请使用附件中的技能，"
+                }
+            case let .prompt(template): text += template.body
+            case let .command(name, _):
+                if name == "compact" && (running || !chat.hasCompletedReply) {
+                    throw SetupError("请在有完整回复且生成结束后压缩。")
+                }
+                command(name)
+            }
+            choices = []
+            draft.text = text
+            error = nil
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private var attachmentMenu: some View {
+        Menu {
+            Button("引用文件或技能  @") { draft.text += draft.text.isEmpty ? "@" : " @"; typing.wrappedValue = true }
+            Menu("提示词模板") {
+                ForEach(QuickPrompt.templates) { item in Button(item.title) { draft.text += item.body; typing.wrappedValue = true } }
+            }
+            if !references.isEmpty {
+                Menu("引用其他对话") {
+                    ForEach(references) { item in
+                        Button(item.title) {
+                            do {
+                                guard draft.files.count < 4 else { throw SetupError("每条消息最多添加 4 个文档。") }
+                                draft.files.append(try item.reference())
+                                error = nil
+                                typing.wrappedValue = true
+                            } catch { self.error = "无法引用，请检查附件数量或对话内容。" }
+                        }
+                    }
+                }
+            }
+            Button { importing = true } label: { Label("选择图片或文档…", systemImage: "photo") }
+            Button {
+                add(NSPasteboard.general.readObjects(forClasses: [NSImage.self])?.first as? NSImage)
+            } label: { Label("粘贴图片", systemImage: "doc.on.clipboard") }
+        } label: {
+            Image(systemName: "plus").font(.system(size: 15))
+                .frame(width: 32, height: 32).contentShape(Circle())
+                .background(palette.ink.opacity(compact ? 0 : 0.045), in: Circle())
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 34)
+        .tint(palette.muted)
+        .accessibilityLabel("添加附件")
+        .help("最多 4 张图片和 4 个文档，文档按正文发送")
+    }
+
+    private var modelButton: some View {
+        let fast = fastAvailable && chat.fast
+        let level = chat.service.levels.count > 1 ? (chat.thinking ?? .off).label : nil
+        let summary = [chat.service.displayName, level, fast ? "Fast" : nil]
+            .compactMap { $0 }.joined(separator: " · ")
+        return Button(action: showConfiguration) {
+            HStack(spacing: 6) {
+                if compact {
+                    Image(systemName: fast ? "bolt.fill" : "slider.horizontal.3")
+                        .font(.system(size: 14)).foregroundStyle(fast ? palette.accent : palette.muted)
+                } else {
+                    Text(chat.service.displayName).fontWeight(.medium).foregroundStyle(palette.ink)
+                        .lineLimit(1).truncationMode(.middle).frame(maxWidth: 180, alignment: .leading)
+                    if let level { Text("·  " + level).fixedSize() }
+                    if fast {
+                        HStack(spacing: 3) {
+                            Image(systemName: "bolt.fill").font(.caption)
+                            Text("Fast")
+                        }.foregroundStyle(palette.accent).fixedSize()
+                    }
+                    Image(systemName: "chevron.down").font(.caption2)
+                }
+            }.font(.system(size: 13)).foregroundStyle(palette.muted)
+                .frame(minWidth: 24, minHeight: 28).contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(running)
+            .help("模型配置 · " + summary)
+            .accessibilityLabel("模型配置").accessibilityValue(summary)
+    }
+
+    private func policyButton(iconOnly: Bool) -> some View {
+        Button { showingApproval = true } label: {
+            HStack(spacing: 4) {
+                Image(systemName: policy.symbol)
+                if !iconOnly {
+                    Text(mode == .standard || policy == .disabled ? policy.label : mode.label)
+                    Image(systemName: "chevron.down").font(.caption2)
+                }
+            }.font(.system(size: 13)).foregroundStyle(palette.muted)
+                .frame(minWidth: 24, minHeight: 28).contentShape(Rectangle())
+        }.buttonStyle(.plain).fixedSize()
+            .disabled(running).help(mode.label + " · " + policy.label)
+            .accessibilityLabel("工具审批").accessibilityValue(mode.label + " · " + policy.label)
+    }
+
     private func addFiles(_ urls: [URL]) {
         error = nil
         for url in urls {
-            guard draft.images.count < 4 else { error = "每条消息最多添加 4 张图片。"; break }
+
             let access = url.startAccessingSecurityScopedResource()
             defer { if access { url.stopAccessingSecurityScopedResource() } }
-            add(NSImage(contentsOf: url))
+            do {
+                let info = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentTypeKey])
+                guard info.isRegularFile == true, (info.fileSize ?? .max) <= 20 * 1024 * 1024 else {
+                    throw SetupError("请选择不超过 20 MB 的文件。")
+                }
+                if info.contentType?.conforms(to: .image) == true {
+                    add(NSImage(contentsOf: url))
+                } else {
+                    guard draft.files.count < 4 else { throw SetupError("每条消息最多添加 4 个文档。") }
+                    let text: String
+                    switch url.pathExtension.lowercased() {
+                    case "pdf": text = PDFDocument(url: url)?.string ?? ""
+                    case "doc", "docx":
+                        let kind: NSAttributedString.DocumentType = url.pathExtension.lowercased() == "doc" ? .docFormat : .officeOpenXML
+                        text = try NSAttributedString(url: url, options: [.documentType: kind], documentAttributes: nil).string
+                    default:
+                        text = try String(contentsOf: url, encoding: .utf8)
+                        guard !text.contains("\0") else { throw SetupError("无法读取此文档，请选择文本文件。") }
+                    }
+                    draft.files.append(try Attachment(name: url.lastPathComponent, text: text))
+                }
+            } catch { self.error = (error as? SetupError)?.errorDescription ?? "无法读取附件，请检查文件格式。" }
             if error != nil { break }
         }
         typing.wrappedValue = true
     }
 
     private func add(_ image: NSImage?) {
+        guard draft.images.count < 4 else { error = "每条消息最多添加 4 张图片。"; return }
         guard let image, image.size.width > 0, image.size.height > 0 else {
             error = "未找到可用的图片。"
             return
@@ -149,6 +338,28 @@ struct Composer: View {
         }
         draft.images.append(data)
         error = nil
+    }
+}
+
+private struct ComposerSurface: ViewModifier {
+    let compact: Bool
+    let focused: Bool
+    let targeted: Bool
+    @Environment(\.inkPalette) private var palette
+
+    func body(content: Content) -> some View {
+        let border = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        content
+            .background {
+                border.fill(palette.paper)
+                    .shadow(color: .black.opacity(palette.dark ? 0.16 : 0.055),
+                            radius: compact ? 4 : 12, y: compact ? 1 : 4)
+            }
+            .overlay {
+                border.strokeBorder(targeted ? palette.accent : palette.ink.opacity(focused ? 0.18 : 0.10),
+                                    lineWidth: targeted ? 2 : 1)
+                    .allowsHitTesting(false)
+            }
     }
 }
 

@@ -3,7 +3,6 @@ import XCTest
 
 final class SetupTests: XCTestCase {
     private var temp: URL!
-    private var installer: PiInstaller { PiInstaller(parent: temp.appendingPathComponent("Application Support"), home: temp) }
 
     override func setUpWithError() throws {
         temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -44,72 +43,21 @@ final class SetupTests: XCTestCase {
         XCTAssertTrue(store.failures.isEmpty)
     }
 
-    func testPiIntegrityFailureAndCancellationCleanUp() async throws {
-        for shouldCancel in [false, true] {
-            do {
-                _ = try await installer.install(using: { tool, args, _, _ in
-                    if shouldCancel { throw CancellationError() }
-                    XCTAssertTrue(["/usr/bin/curl", "/usr/bin/shasum"].contains(tool))
-                    return "incorrect node.tgz"
-                }, progress: { _ in })
-                XCTFail("Installation unexpectedly succeeded")
-            } catch is CancellationError { XCTAssertTrue(shouldCancel) }
-            catch { XCTAssertTrue(error.localizedDescription.contains("校验失败")) }
-            XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: installer.parent.path).isEmpty)
+    func testPinnedEngineAndLocalMCP() throws {
+        let app = PiRuntime(parent: temp)
+        let lockURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/ChatCore/Pi/package-lock.json")
+        let lock = try JSONSerialization.jsonObject(with: Data(contentsOf: lockURL)) as! [String: Any]
+        let packages = lock["packages"] as! [String: [String: Any]]
+        XCTAssertEqual(packages["node_modules/@earendil-works/pi-coding-agent"]?["version"] as? String, PiRuntime.version)
+        for (name, value) in packages where !name.isEmpty {
+            XCTAssertTrue((value["integrity"] as? String)?.hasPrefix("sha512-") == true)
+            XCTAssertTrue((value["resolved"] as? String)?.hasPrefix("https://registry.npmjs.org/") == true)
         }
+        try app.saveMCP(#"{"mcpServers":{"demo":{"command":"node","args":["demo.js"]}}}"#)
+        let before = try app.mcpText()
+        XCTAssertTrue(before.contains("direct"))
+        XCTAssertThrowsError(try app.saveMCP(#"{"mcpServers":{"demo":{"url":"http://example.org"}}}"#))
+        XCTAssertEqual(try app.mcpText(), before)
     }
-
-    func testPiVersionAndExistingInstall() async throws {
-        let fm = FileManager.default
-        let target = installer
-        let url = try await target.install(using: { tool, args, stage, _ in
-            if tool == "/usr/bin/shasum" { return PiInstaller.node.checksum + "  node.tgz" }
-            if tool == "/usr/bin/curl" {
-                XCTAssertEqual(args.last, "https://nodejs.org/dist/v24.24.0/" + PiInstaller.node.archive)
-            }
-            if args.contains("ci") {
-                XCTAssertTrue(args.contains("--ignore-scripts"))
-                XCTAssertFalse(args.contains("-g"))
-                let data = try Data(contentsOf: stage.appendingPathComponent("runtime/package-lock.json"))
-                let lock = try JSONSerialization.jsonObject(with: data) as! [String: Any]
-                let packages = lock["packages"] as! [String: [String: Any]]
-                XCTAssertEqual(packages["node_modules/@earendil-works/pi-coding-agent"]?["version"] as? String, PiInstaller.version)
-                for (name, value) in packages where !name.isEmpty {
-                    XCTAssertTrue((value["integrity"] as? String)?.hasPrefix("sha512-") == true)
-                    XCTAssertTrue((value["resolved"] as? String)?.hasPrefix("https://registry.npmjs.org/") == true)
-                }
-            }
-            return args.contains("--version") ? PiInstaller.version : ""
-        }, progress: { _ in })
-        XCTAssertTrue(fm.isExecutableFile(atPath: url.path))
-        XCTAssertEqual(target.detect()?.path, url.path)
-        XCTAssertTrue(target.isManaged(url))
-        XCTAssertFalse(target.isManaged(temp.appendingPathComponent("bin/pi")))
-        let before = try Data(contentsOf: url)
-        do {
-            _ = try await target.install(using: { _,_,_,_ in XCTFail("Existing install should not run"); return "" }, progress: { _ in })
-            XCTFail("Should preserve existing install")
-        } catch { XCTAssertTrue(error.localizedDescription.contains("已有")) }
-        XCTAssertEqual(try Data(contentsOf: url), before)
-        _ = try await PiInstaller.run(tool: "/bin/sh", args: ["-n", url.path], cwd: temp, timeout: 5)
-    }
-
-    func testPiRejectsWrongVersion() async throws {
-        do {
-            _ = try await installer.install(using: { tool,_,_,_ in
-                tool == "/usr/bin/shasum" ? PiInstaller.node.checksum : "0.0.1"
-            }, progress: { _ in })
-            XCTFail("Expected version mismatch")
-        } catch { XCTAssertTrue(error.localizedDescription.contains("版本")) }
-        XCTAssertNil(installer.detect())
-    }
-
-    #if os(macOS)
-    func testMacPiFreshInstall() async throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["MOWEN_TEST_PI"] == "1")
-        let url = try await installer.install { print($0) }
-        let version = try await PiInstaller.run(tool: url.path, args: ["--version"], cwd: temp, timeout: 30)
-        XCTAssertEqual(version, PiInstaller.version)
-    }
-    #endif
 }

@@ -1,4 +1,5 @@
 module CMowen {
     header "mowen.h"
+    header "pty.h"
     export *
 }

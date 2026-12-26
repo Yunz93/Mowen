@@ -2,7 +2,21 @@ import Foundation
 
 package struct Service: Codable, Equatable, Hashable {
     package var endpoint: String
+    package struct Catalog: Codable, Hashable {
+        package let provider: String
+        package let oauth: Bool
+        package let levels: [Thinking]
+    }
     package var model: String
+    package var catalog: Catalog?
+    package var account: String { catalog.map { "pi:" + $0.provider } ?? endpoint }
+    package var oauth: Bool { catalog?.oauth == true }
+    package var levels: [Thinking] { catalog?.levels ?? [.off,.low,.medium,.high] }
+
+    package init(vendor: PiCatalog.Vendor, entry: PiCatalog.Entry, oauth: Bool) {
+        self.init(endpoint: entry.endpoint, model: entry.id)
+        catalog = Catalog(provider: vendor.id, oauth: oauth, levels: entry.levels)
+    }
 
     package init(endpoint: String, model: String) {
         self.endpoint = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -23,14 +37,91 @@ package struct Service: Codable, Equatable, Hashable {
     }
 }
 
+package struct Attachment: Codable, Equatable {
+    package let name: String
+    package let text: String
+    package init(name: String, text: String) throws {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw SetupError("未提取到文字，请选择有文本内容的文件。")
+        }
+        guard text.utf8.count <= 128 * 1024 else { throw SetupError("文档正文超过 128 KB，请分段发送。") }
+        self.name = name
+        self.text = text
+    }
+}
+
+package enum ApprovalPolicy: String, Codable, CaseIterable {
+    case always, ai, risk, disabled
+
+    package var label: String {
+        switch self {
+        case .always: return "请求批准"
+        case .ai: return "替我批准"
+        case .risk: return "按风险询问"
+        case .disabled: return "禁用工具"
+        }
+    }
+
+    package var symbol: String {
+        switch self {
+        case .always: return "hand.raised"
+        case .ai: return "checkmark.shield"
+        case .risk: return "shield.lefthalf.filled"
+        case .disabled: return "shield.slash"
+        }
+    }
+}
+
+package enum Thinking: String, Codable, CaseIterable {
+    case off, minimal, low, medium, high, xhigh, max
+    package var label: String {
+        switch self {
+        case .off: return "默认"
+        case .minimal: return "极低"
+        case .xhigh: return "极高"
+        case .max: return "最大"
+        case .low: return "低"
+        case .medium: return "中"
+        case .high: return "高"
+        }
+    }
+}
+
+package struct ToolStep: Codable, Equatable {
+    package let name: String
+    package let approval: String?
+    package let ms: UInt64
+    package let failed: Bool
+}
+
 package struct Message: Identifiable, Codable, Equatable {
     package enum Role: String, Codable { case user, assistant }
     package let id: UUID
     package let role: Role
     package var text: String
     package let images: [Data]
+    package var files: [Attachment]?
+    package var steps: [ToolStep]?
     package var interrupted: Bool
     package let model: String?
+}
+
+package enum ToolMode: String, CaseIterable, Codable {
+    case chat, read, standard, full
+    package var label: String {
+        switch self {
+        case .chat: return "纯聊天"
+        case .read: return "只读"
+        case .standard: return "默认工具"
+        case .full: return "完整工具"
+        }
+    }
+}
+
+package struct SessionUsage: Codable, Equatable {
+    package let tokens, window, calls, compactions: Int
+    package let context: Int?
+    package let cost: Double?
 }
 
 package struct Conversation: Identifiable, Codable, Equatable {
@@ -40,6 +131,16 @@ package struct Conversation: Identifiable, Codable, Equatable {
     package var updated = Date()
     package var messages: [Message] = []
     package var service: Service
+    package var thinking: Thinking?
+    package var workspace: String?
+    package var project: UUID?
+    package var fast = false
+    package var mode: ToolMode = .standard
+    package var usage: SessionUsage?
+    package var parent: UUID?
+    package var supervisor: UUID?
+    package var queued: [Message]?
+    package var policy: ApprovalPolicy = .always
 
     package init(service: Service = Service.presets[0]) {
         id = UUID()
@@ -49,7 +150,7 @@ package struct Conversation: Identifiable, Codable, Equatable {
     package var title: String {
         if !name.isEmpty { return name }
         guard let first = messages.first else { return "新对话" }
-        return first.text.isEmpty ? "图片对话" : String(first.text.prefix(30)).replacingOccurrences(of: "\n", with: " ")
+        return first.text.isEmpty ? (first.files?.first?.name ?? "图片对话") : String(first.text.prefix(30)).replacingOccurrences(of: "\n", with: " ")
     }
 
     package func matches(_ query: String) -> Bool {
@@ -58,7 +159,19 @@ package struct Conversation: Identifiable, Codable, Equatable {
     }
 }
 
+package struct LocalProject: Identifiable, Codable, Equatable {
+    package let id: UUID
+    package let directory: String
+    private let identity: String?
+    package var name: String { URL(fileURLWithPath: directory).lastPathComponent }
+    package var trusted: Bool { identity != nil }
+}
+
 package struct Library: Codable, Equatable {
+    package var projects: [LocalProject] = []
+    package var currentProject: LocalProject? {
+        projects.first { $0.id == current.project }
+    }
     package var chats: [Conversation]
     package var selected: UUID
     package var services = Service.presets
@@ -70,4 +183,20 @@ package struct Library: Codable, Equatable {
     }
 
     package var current: Conversation { chats.first { $0.id == selected } ?? chats[0] }
+}
+
+package extension Conversation {
+    // A freshly forked conversation already has history, but no usage snapshot.
+    var hasCompletedReply: Bool {
+        messages.contains { $0.role == .assistant && !$0.interrupted }
+    }
+
+    func reference() throws -> Attachment {
+        let entries = messages.filter { !$0.interrupted && !$0.text.isEmpty }
+        let content = entries.suffix(40).map {
+            ($0.role == .user ? "用户：" : "回复：") + $0.text
+        }.joined(separator: "\n")
+        return try Attachment(name: "对话引用 · " + String(title.prefix(40)),
+                              text: String(content.suffix(8000)))
+    }
 }

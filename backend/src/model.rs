@@ -11,15 +11,61 @@ const CORRUPT: &str = "历史记录损坏，已停止写入。请检查 chats.js
 const WRITE: &str = "无法保存对话，请检查磁盘空间和目录权限。";
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
+pub struct Catalog {
+    pub provider: String,
+    pub oauth: bool,
+    pub levels: Vec<Thinking>,
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub struct Service {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog: Option<Catalog>,
     pub endpoint: String,
     pub model: String,
 }
 
 impl Service {
+    pub fn thinking_levels(&self) -> &[Thinking] {
+        use Thinking::*;
+        match &self.catalog {
+            Some(catalog) if catalog.levels.is_empty() => &[Off],
+            Some(catalog) => &catalog.levels,
+            None => &[Off, Low, Medium, High],
+        }
+    }
+
+    // Pi's thinking levels describe reasoning effort, not provider speed tiers.
+    pub fn supports_fast(&self) -> bool {
+        let official = match self.catalog.as_ref().map(|c| c.provider.as_str()) {
+            Some("openai-codex") => self.endpoint == "https://chatgpt.com/backend-api",
+            Some("openai") => self.endpoint == "https://api.openai.com/v1",
+            None => self.endpoint == "https://api.openai.com/v1/chat/completions",
+            _ => false,
+        };
+        official
+            && matches!(
+                self.model.as_str(),
+                "gpt-5.4"
+                    | "gpt-5.4-mini"
+                    | "gpt-5.5"
+                    | "gpt-5.6-luna"
+                    | "gpt-5.6-terra"
+                    | "gpt-5.6-sol"
+                    | "gpt-6-astra"
+                    | "gpt-6-sol"
+                    | "gpt-6-luna"
+                    | "gpt-6.1-sol"
+                    | "gpt-6.1-terra"
+                    | "gpt-6.2-astra"
+                    | "gpt-6.2-sol"
+                    | "gpt-6.3-astra"
+            )
+    }
+
     pub fn validate(&self) -> Result<()> {
         let error = "请填写有效的 HTTPS 接口和模型名称。";
-        let url = reqwest::Url::parse(&self.endpoint).map_err(|_| error)?;
+        let url = url::Url::parse(&self.endpoint).map_err(|_| error)?;
         if url.scheme() != "https"
             || url.host().is_none()
             || !url.username().is_empty()
@@ -34,27 +80,55 @@ impl Service {
     }
 }
 
-#[derive(Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
     User,
     Assistant,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Attachment {
+    pub name: String,
+    pub text: String,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Step {
+    pub name: String,
+    pub ms: u64,
+    pub failed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Message {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<Step>,
     pub id: Uuid,
     pub role: Role,
     pub text: String,
     pub images: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<Attachment>,
     pub interrupted: bool,
     pub model: Option<String>,
 }
 
 impl Message {
-    pub fn prompt(text: String, images: Vec<String>) -> Result<Self> {
+    pub fn prompt(text: String, images: Vec<String>, files: Vec<Attachment>) -> Result<Self> {
         let text = text.trim().to_owned();
-        if text.is_empty() && images.is_empty() {
+        if files.len() > 4
+            || files.iter().any(|f| {
+                f.name.is_empty()
+                    || f.name.len() > 1024
+                    || f.text.trim().is_empty()
+                    || f.text.len() > 131072
+            })
+        {
+            return Err("每次最多 4 个文档，每个文档正文不超过 128 KB。");
+        }
+        if text.is_empty() && images.is_empty() && files.is_empty() {
             return Err("消息不能为空。");
         }
         if images.len() > 4
@@ -68,9 +142,11 @@ impl Message {
         }
         Ok(Self {
             id: Uuid::new_v4(),
+            steps: vec![],
             role: Role::User,
             text,
             images,
+            files,
             interrupted: false,
             model: None,
         })
@@ -79,9 +155,11 @@ impl Message {
     pub fn reply(model: String) -> Self {
         Self {
             id: Uuid::new_v4(),
+            steps: vec![],
             role: Role::Assistant,
             text: String::new(),
             images: vec![],
+            files: vec![],
             interrupted: true,
             model: Some(model),
         }
@@ -97,8 +175,68 @@ pub fn now() -> f64 {
         - 978307200.0
 }
 
+#[derive(Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Thinking {
+    #[default]
+    Off,
+    Minimal,
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+}
+#[derive(Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ApprovalPolicy {
+    #[default]
+    Always,
+    Ai,
+    Risk,
+    Disabled,
+}
+
+#[derive(Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum ToolMode {
+    Chat,
+    Read,
+    #[default]
+    Standard,
+    Full,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Usage {
+    pub tokens: u64,
+    pub context: Option<u64>,
+    pub window: u64,
+    pub cost: Option<f64>,
+    pub calls: u64,
+    pub compactions: u64,
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct Chat {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queued: Vec<Message>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supervisor: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+    #[serde(default)]
+    pub project: Option<Uuid>,
+    #[serde(default)]
+    pub mode: ToolMode,
+    pub parent: Option<Uuid>,
+    pub usage: Option<Usage>,
+    #[serde(default)]
+    pub policy: ApprovalPolicy,
+    #[serde(default)]
+    pub fast: bool,
+    #[serde(default, skip_serializing_if = "Thinking::is_default")]
+    pub thinking: Thinking,
     pub id: Uuid,
     pub name: String,
     pub pinned: bool,
@@ -113,6 +251,16 @@ impl Chat {
             id: Uuid::new_v4(),
             name: String::new(),
             pinned: false,
+            queued: vec![],
+            supervisor: None,
+            workspace: None,
+            project: None,
+            mode: ToolMode::Standard,
+            parent: None,
+            usage: None,
+            thinking: service.thinking_levels()[0].clone(),
+            policy: ApprovalPolicy::Always,
+            fast: false,
             updated: now(),
             messages: vec![],
             service,
@@ -121,7 +269,35 @@ impl Chat {
 }
 
 #[derive(Serialize, Deserialize)]
+pub struct Project {
+    pub id: Uuid,
+    pub directory: String,
+    pub identity: Option<String>,
+}
+
+impl Project {
+    pub fn fingerprint(directory: &str) -> Result<String> {
+        use std::os::unix::fs::MetadataExt;
+        let path = Path::new(directory);
+        let invalid = "项目文件夹已失效，请重新选择。";
+        if !path.is_absolute()
+            || path.parent().is_none()
+            || path.canonicalize().ok().as_deref() != Some(path)
+        {
+            return Err(invalid);
+        }
+        let meta = path.metadata().map_err(|_| invalid)?;
+        if !meta.is_dir() {
+            return Err(invalid);
+        }
+        Ok(format!("{}:{}", meta.dev(), meta.ino()))
+    }
+}
+
+#[derive(Serialize, Deserialize)]
 pub struct Library {
+    #[serde(default)]
+    pub projects: Vec<Project>,
     pub chats: Vec<Chat>,
     pub selected: Uuid,
     pub services: Vec<Service>,
@@ -136,12 +312,37 @@ impl Library {
             Err(e) if e.kind() == ErrorKind::NotFound => initial,
             Err(_) => return Err("无法打开对话文件，请检查权限。"),
         };
+        let mut projects = std::collections::HashMap::new();
+        let mut directories = HashSet::new();
+        for project in &library.projects {
+            if projects.insert(project.id, &project.directory).is_some()
+                || !directories.insert(&project.directory)
+                || !Path::new(&project.directory).is_absolute()
+            {
+                return Err(CORRUPT);
+            }
+        }
         let mut ids = HashSet::new();
         for chat in &library.chats {
+            if let Some(project) = chat.project {
+                if projects.get(&project).copied() != chat.workspace.as_ref()
+                    || chat.workspace.is_none()
+                {
+                    return Err(CORRUPT);
+                }
+            }
             if !ids.insert(chat.id) || chat.messages.len() % 2 != 0 {
                 return Err(CORRUPT);
             }
             let mut messages = HashSet::new();
+            for m in &chat.queued {
+                if m.role != Role::User
+                    || !messages.insert(m.id)
+                    || Message::prompt(m.text.clone(), m.images.clone(), m.files.clone()).is_err()
+                {
+                    return Err(CORRUPT);
+                }
+            }
             for (i, m) in chat.messages.iter().enumerate() {
                 if (m.role == Role::User) != (i % 2 == 0)
                     || !messages.insert(m.id)
@@ -183,5 +384,11 @@ impl Library {
         let chat = Chat::new(service);
         self.selected = chat.id;
         self.chats.insert(0, chat);
+    }
+}
+
+impl Thinking {
+    fn is_default(&self) -> bool {
+        matches!(self, Self::Off)
     }
 }

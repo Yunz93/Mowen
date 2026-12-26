@@ -1,0 +1,251 @@
+import SwiftUI
+import ChatCore
+
+enum InspectorTab: String, CaseIterable {
+    case files = "文件", git = "Git", terminal = "终端", browser = "浏览器", resources = "资源"
+
+    var symbol: String {
+        switch self {
+        case .files: "folder"
+        case .git: "arrow.triangle.branch"
+        case .terminal: "terminal"
+        case .browser: "globe"
+        case .resources: "puzzlepiece.extension"
+        }
+    }
+}
+
+@MainActor
+final class WorkspaceSessions {
+    private var terminals: [UUID: TerminalTabs] = [:]
+    private var reviews: [UUID: ReviewSession] = [:]
+    func review(_ id: UUID) -> ReviewSession {
+        if let item = reviews[id] { return item }
+        let item = ReviewSession()
+        reviews[id] = item
+        return item
+    }
+    private var browsers: [UUID: BrowserSession] = [:]
+
+    func terminal(_ id: UUID, root: URL) -> TerminalTabs {
+        if let existing = terminals[id], existing.root == root { return existing }
+        terminals.removeValue(forKey: id)?.stop()
+        let terminal = TerminalTabs(root: root)
+        terminals[id] = terminal
+        return terminal
+    }
+
+    func browser(_ id: UUID) -> BrowserSession {
+        if let session = browsers[id] { return session }
+        let session = BrowserSession()
+        browsers[id] = session
+        return session
+    }
+
+    func stop(_ id: UUID) { reviews[id] = nil; terminals.removeValue(forKey: id)?.stop() }
+
+    func prune(_ chats: [Conversation]) {
+        let ids = Set(chats.map(\.id))
+        for id in Set(terminals.keys).subtracting(ids) { stop(id) }
+        reviews = reviews.filter { ids.contains($0.key) }
+        browsers = browsers.filter { ids.contains($0.key) }
+    }
+}
+
+struct ChatInspector: View {
+    @Environment(\.inkPalette) private var palette
+    let store: ChatStore
+    let sessions: WorkspaceSessions
+    @Binding var tab: InspectorTab
+    @Binding var pinned: Bool
+    let drawer: Bool
+    let panelPresented: Bool
+    let close: () -> Void
+    let manage: (Bool) -> Void
+    let attach: (Attachment) -> Void
+    let insert: (String) -> Void
+
+    @State private var root: URL?
+    @State private var problem: String?
+    @State private var resetting = false
+    private var chat: Conversation { store.library.current }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 3) {
+                ForEach(InspectorTab.allCases, id: \.self) { item in
+                    Button { tab = item } label: {
+                        Image(systemName: item.symbol).font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(tab == item ? palette.accent : palette.muted)
+                            .frame(width: 36, height: 32)
+                            .navigationHighlight(selected: tab == item)
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain).help(item.rawValue).accessibilityLabel(item.rawValue)
+                        .accessibilityAddTraits(tab == item ? .isSelected : [])
+                }
+                Spacer()
+                if !drawer {
+                    IconControl(symbol: pinned ? "pin.fill" : "pin", title: pinned ? "取消固定右栏" : "固定右栏，下次启动保持展开") {
+                        pinned.toggle()
+                    }.foregroundStyle(pinned ? palette.accent : palette.muted)
+                }
+                IconControl(symbol: "xmark", title: "关闭右栏", action: close)
+                    .foregroundStyle(palette.muted).keyboardShortcut(.cancelAction)
+                    .background {
+                        if drawer {
+                            Button("收起右栏", action: close)
+                                .keyboardShortcut("i", modifiers: [.command, .shift])
+                                .frame(width: 0, height: 0).clipped().accessibilityHidden(true)
+                        }
+                    }
+            }
+            .padding(.horizontal, 10).frame(height: 56)
+            .background(WindowDragArea())
+            .overlay(alignment: .bottom) { InkRule() }
+            if tab != .browser {
+                HStack(spacing: 6) {
+                    if let project = store.library.currentProject {
+                        Label(project.name, systemImage: project.trusted ? "checkmark.shield" : "folder")
+                            .lineLimit(1).truncationMode(.middle).help(project.directory)
+                        if project.trusted { Text("已信任").foregroundStyle(palette.accent) }
+                    } else {
+                        Button { chooseFolder() } label: {
+                            HStack(spacing: 7) {
+                                Image(systemName: "folder")
+                                Text(chat.workspace == nil ? "会话文件夹" : root?.lastPathComponent ?? "重新选择文件夹")
+                                    .lineLimit(1).truncationMode(.middle)
+                                Image(systemName: "chevron.down").font(.caption2)
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(.plain).disabled(store.running(chat.id)).help(root?.path ?? "选择工作目录")
+                    }
+                    Spacer()
+                    if let root {
+                        IconControl(symbol: "arrow.up.forward.square", title: "在访达中打开", size: 24) {
+                            NSWorkspace.shared.open(root)
+                        }
+                    }
+                    if chat.workspace != nil && chat.project == nil {
+                        Button("恢复默认") { resetting = true }.controlSize(.small).disabled(store.running(chat.id))
+                    }
+                }.font(.callout).foregroundStyle(palette.muted)
+                    .padding(.horizontal, InkLayout.inset).frame(height: 38)
+                InkRule()
+            }
+            Group {
+                if tab == .browser {
+                    InspectorBrowser(session: sessions.browser(chat.id))
+                } else if let root {
+                    tools(root).id(root)
+                } else if let problem {
+                    Text(problem).foregroundStyle(palette.muted).padding()
+                } else { ProgressView() }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .background {
+            palette.sidebar.opacity(drawer || !palette.glass ? 1 : 0.44)
+                .shadow(color: .black.opacity(drawer ? 0.1 : 0), radius: 14, x: -5)
+        }
+        .overlay(alignment: .leading) { Rectangle().fill(palette.rule).frame(width: 1) }
+        .onChange(of: chat.workspace, initial: true) {
+            do { root = try store.installer.workspace(for: chat); problem = nil }
+            catch { root = nil; problem = "无法打开工作目录，请重新选择。" }
+        }
+        .alert("恢复默认会话目录？", isPresented: $resetting) {
+            Button("取消", role: .cancel) {}
+            Button("恢复默认") { changeFolder(nil) }
+        } message: { Text("将结束当前终端，Pi 下次使用会话文件夹。原目录中的文件不受影响。") }
+    }
+
+    @ViewBuilder private func tools(_ root: URL) -> some View {
+        switch tab {
+        case .files: InspectorFiles(root: root, attach: attach)
+        case .git: InspectorGit(git: WorkspaceGit(root: root), review: sessions.review(chat.id), insert: insert)
+        case .terminal: TerminalPanel(tabs: sessions.terminal(chat.id, root: root))
+        case .resources:
+            InspectorResources(root: root, installer: store.installer, panelPresented: panelPresented,
+                               manage: manage, attach: attach, insert: insert)
+        case .browser: EmptyView()
+        }
+    }
+
+    private func chooseFolder() {
+        let picker = NSOpenPanel()
+        picker.canChooseDirectories = true
+        picker.canChooseFiles = false
+        picker.allowsMultipleSelection = false
+        picker.prompt = "使用此文件夹"
+        picker.message = "仅选择可信目录。此对话的 Pi、Git 和终端将使用该目录，当前终端会结束。"
+        let id = chat.id
+        guard picker.runModal() == .OK, let url = picker.url, chat.id == id else { return }
+        changeFolder(url)
+    }
+
+    private func changeFolder(_ url: URL?) {
+        guard !store.running(chat.id) else { return }
+        sessions.stop(chat.id)
+        store.setWorkspace(url)
+    }
+}
+
+/// Track the pointer in window coordinates even as the leading edge moves.
+struct InspectorDivider: View {
+    let width: CGFloat
+    let restingWidth: CGFloat
+    let preview: (CGFloat) -> Void
+    let resize: (CGFloat?) -> Void
+    @Environment(\.inkPalette) private var palette
+    @State private var hovered = false
+
+    var body: some View {
+        DividerHandle { translation, finished in
+            if finished { resize(translation.map { restingWidth - $0 }) }
+            else if let translation { preview(translation) }
+        }
+            .overlay {
+                Rectangle().fill(palette.accent.opacity(hovered || width != restingWidth ? 0.55 : 0))
+                    .frame(width: 2).allowsHitTesting(false)
+            }
+            .onHover { hovered = $0 }
+            .help("拖动调整右栏宽度，双击恢复默认")
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("右栏宽度")
+            .accessibilityValue("\(Int(width)) 点")
+            .accessibilityAdjustableAction { direction in
+                resize(width + (direction == .increment ? 24 : -24))
+            }
+            .accessibilityAction(named: "恢复默认宽度") { resize(nil) }
+    }
+}
+
+struct DividerHandle: NSViewRepresentable {
+    let update: (CGFloat?, Bool) -> Void
+    func makeNSView(context: Context) -> Handle { Handle() }
+    func updateNSView(_ view: Handle, context: Context) { view.update = update }
+
+    final class Handle: NSView {
+        var update: ((CGFloat?, Bool) -> Void)?
+        private var start: CGFloat?
+        private var dragging = false
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
+
+        override func mouseDown(with event: NSEvent) {
+            dragging = false
+            if event.clickCount == 2 { start = nil; update?(nil, true) }
+            else { start = event.locationInWindow.x }
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let start else { return }
+            dragging = true
+            update?(event.locationInWindow.x - start, false)
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            if dragging, let start { update?(event.locationInWindow.x - start, true) }
+            start = nil
+        }
+    }
+}

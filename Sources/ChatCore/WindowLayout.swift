@@ -28,3 +28,34 @@ package struct WindowLayout {
         return CGRect(x: x, y: y, width: width, height: height)
     }
 }
+
+package enum InspectorLayout: Equatable {
+    case hidden
+    case beside(CGFloat)
+    case drawer(CGFloat)
+
+    package init(width: CGFloat, open: Bool, mini: Bool, preferredWidth: CGFloat? = nil,
+                 historyVisible: Bool = true) {
+        guard open, !mini else { self = .hidden; return }
+        if width >= 1100 {
+            // Reserve 224 points for history and 496 for the conversation.
+            let automatic = min(520, max(360, (width * 0.32).rounded()))
+            let requested = preferredWidth.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? automatic
+            self = .beside(min(720, width - 496 - (historyVisible ? 224 : 0), max(340, requested.rounded())))
+        } else {
+            self = .drawer(min(420, max(0, width - 24)))
+        }
+    }
+
+    package var width: CGFloat {
+        switch self {
+        case .hidden: return 0
+        case .beside(let width), .drawer(let width): return width
+        }
+    }
+
+    package var overlaysChat: Bool {
+        if case .drawer = self { return true }
+        return false
+    }
+}

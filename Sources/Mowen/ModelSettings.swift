@@ -55,6 +55,7 @@ struct ModelSettings: View {
     let finish: (Bool) -> Void
     @State private var choosing: Bool
     @State private var showingPi = false
+    @State private var showingCatalog = false
     @State private var endpoint: String
     @State private var model: String
     @State private var key = ""
@@ -73,9 +74,10 @@ struct ModelSettings: View {
         self.finish = finish
         let current = store.library.current.service
         _choosing = State(initialValue: welcome)
-        _endpoint = State(initialValue: current.endpoint)
-        _model = State(initialValue: current.model)
-        _hasKey = State(initialValue: Keychain.contains(current.endpoint))
+        _showingCatalog = State(initialValue: current.catalog != nil)
+        _endpoint = State(initialValue: current.catalog == nil ? current.endpoint : Service.presets[0].endpoint)
+        _model = State(initialValue: current.catalog == nil ? current.model : Service.presets[0].model)
+        _hasKey = State(initialValue: Keychain.contains(current.catalog == nil ? current.endpoint : Service.presets[0].endpoint))
     }
 
     private var service: Service { Service(endpoint: endpoint, model: model) }
@@ -84,8 +86,10 @@ struct ModelSettings: View {
 
     var body: some View {
         Group {
-            if showingPi {
-                PiSetup(compact: compact, done: { showingPi = false })
+            if showingCatalog {
+                PiCatalogView(store: store, compact: compact, back: { showingCatalog = false }, finish: finish)
+            } else if showingPi {
+                PiSetup(store: store, compact: compact, done: { showingPi = false })
             } else if choosing {
                 welcomePage
             } else {
@@ -97,32 +101,39 @@ struct ModelSettings: View {
     }
 
     private var welcomePage: some View {
-        VStack(spacing: 16) {
-            InkMark(size: 54)
-            Text("你好，我是墨问").font(.inkTitle(25))
-            Text("选择一个服务，使用自己的 API 密钥开始聊天。")
-                .foregroundStyle(palette.muted)
-            VStack(spacing: 0) {
+        VStack(spacing: 14) {
+            InkMark(size: 40)
+            Text("你好，我是墨问").font(.inkTitle(23))
+            Text("选择服务商填写密钥，或在 Pi 模型目录中登录。")
+                .font(.callout).foregroundStyle(palette.muted)
+            PanelGroup {
                 ForEach(Provider.allCases) { item in
                     Button {
                         choose(item)
                         choosing = false
                     } label: {
                         HStack {
-                            Text(item.rawValue).font(.system(size: 15, weight: .medium))
+                            Text(item.rawValue).fontWeight(.medium)
                             Spacer()
-                            Image(systemName: "chevron.right").foregroundStyle(palette.muted)
-                        }.padding(.horizontal, 18).frame(height: 45).contentShape(Rectangle())
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(palette.muted)
+                        }.frame(height: 40).contentShape(Rectangle())
                     }.buttonStyle(.plain)
-                    if item != .custom { Divider().padding(.horizontal, 18) }
+                    InkRule()
                 }
-            }.floatingSurface(18)
+                Button { showingCatalog = true } label: {
+                    HStack {
+                        Label("Pi 模型目录与登录", systemImage: "square.grid.2x2")
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.caption)
+                    }.foregroundStyle(palette.accent).frame(height: 42).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }.padding(.vertical, 4)
             HStack {
-                Button("安装 Pi（可选）") { showingPi = true }.buttonStyle(.link)
+                Button("Pi 引擎与扩展") { showingPi = true }.buttonStyle(.link)
                 Spacer()
                 Button("稍后设置") { finish(false) }.keyboardShortcut(.cancelAction)
             }
-        }.padding(30).frame(width: 460)
+        }.padding(InkLayout.panelInset(false)).frame(width: ChatLayout.panelWidth)
     }
 
     private func choose(_ item: Provider) {
@@ -136,19 +147,18 @@ struct ModelSettings: View {
 
     private var credentials: some View {
         VStack(alignment: .leading, spacing: compact ? 10 : 16) {
-            HStack {
-                InkMark(size: 32)
-                Text("连接模型").font(.inkTitle(21))
-                Spacer()
+            PanelHeader(title: "连接模型", compact: compact) {
+                Button("Pi 模型目录") { showingCatalog = true }.disabled(busy)
                 if welcome {
                     Button("返回") { choosing = true; key = ""; error = "" }.disabled(busy)
                 }
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: 13) {
-                    Picker("服务商", selection: Binding(get: { provider }, set: choose)) {
+                VStack(alignment: .leading, spacing: 14) {
+                    Picker("服务商", selection: Binding(get: { provider }, set: { choose($0) })) {
                         ForEach(Provider.allCases) { Text($0.rawValue).tag($0) }
                     }
+                    InkRule()
                     if provider == .custom { fields }
                     else {
                         DisclosureGroup("高级设置", isExpanded: $advanced) { fields.padding(.top, 8) }
@@ -162,7 +172,7 @@ struct ModelSettings: View {
                     }
                     SecureField("API 密钥", text: $key,
                                 prompt: Text(hasKey ? "留空使用已保存的密钥" : "粘贴服务商提供的密钥"))
-                        .labelsHidden().focused($enteringKey)
+                        .labelsHidden().inkField().focused($enteringKey)
                         .onSubmit { verify() }
                     if hasKey {
                         Button("移除此接口的密钥", role: .destructive) { confirmDelete = true }
@@ -175,9 +185,13 @@ struct ModelSettings: View {
                                 }
                             }
                     }
-                    Label("验证通过后，密钥保存在本机钥匙串。", systemImage: "lock")
-                    Text("验证会向 \(service.url?.host ?? "所填接口") 发送「只回复 OK」，可能产生少量费用。聊天时会一并发送本对话的历史和图片。")
-                        .foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
+                    PanelGroup {
+                        VStack(alignment: .leading, spacing: 7) {
+                            Label("验证成功后，密钥保存在本机钥匙串。", systemImage: "lock")
+                            Text("Pi 会向 \(service.url?.host ?? "所填接口") 发送「只回复 OK」，可能产生少量费用。聊天时会发送当前会话的历史和附件。")
+                                .fixedSize(horizontal: false, vertical: true)
+                        }.font(.callout).foregroundStyle(palette.muted).padding(.vertical, 12)
+                    }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(3)
             }.disabled(busy)
             if !error.isEmpty { Text(error).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
@@ -195,9 +209,8 @@ struct ModelSettings: View {
                 }
             }
         }
-        .textFieldStyle(.roundedBorder)
-        .padding(compact ? 14 : 24)
-        .frame(width: compact ? 326 : 474, height: compact ? 345 : 458)
+        .padding(InkLayout.panelInset(compact))
+        .frame(width: compact ? ChatLayout.compactWidth : ChatLayout.panelWidth, height: compact ? 345 : 448)
         .onAppear { enteringKey = provider != .custom }
         .onChange(of: endpoint) {
             key = ""; error = ""; hasKey = Keychain.contains(service.endpoint)
@@ -207,14 +220,15 @@ struct ModelSettings: View {
     private var fields: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("完整 HTTPS 接口").font(.caption)
-            TextField("https://…/v1/chat/completions", text: $endpoint)
+            TextField("https://…/v1/chat/completions", text: $endpoint).inkField()
             Text("模型名称").font(.caption)
-            TextField("模型名称", text: $model)
+            TextField("模型名称", text: $model).inkField()
         }
     }
 
     private func verify() {
         guard !busy else { return }
+        guard store.installer.ready else { showingPi = true; return }
         let target = service
         guard target.url != nil, !target.model.isEmpty else {
             advanced = true

@@ -11,6 +11,29 @@ struct Command: Encodable {
     var text: String?
     var images: [Data]?
     var key: String?
+    var files: [Attachment]?
+    var thinking: Thinking?
+    var request: UUID?
+    var allow: Bool?
+    var choice: Int?
+    var policy: ApprovalPolicy?
+    var mode: ToolMode?
+    var steer: Bool?
+    var trusted: Bool?
+    var enabled: Bool?
+}
+
+package struct ToolRequest: Decodable, Equatable, Identifiable {
+    package let id: UUID
+    package let name: String
+    package let detail: String
+    package let options: [String]?
+    package let isExtension: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, detail, options
+        case isExtension = "extension"
+    }
 }
 
 struct Response: Decodable {
@@ -21,9 +44,14 @@ struct Response: Decodable {
         let interrupted: Bool
     }
 
+    let approvals: [String: ToolRequest]?
+    let tools: [String: String]?
+    let usage: [String: SessionUsage]?
     let verified: Bool?
     let library: Library?
+    let fastAvailable: Bool?
     let active: Set<UUID>?
+    let steering: Set<UUID>?
     let updates: [Update]?
     let failures: [String: String]?
     let storageError: String?

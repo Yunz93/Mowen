@@ -4,40 +4,62 @@ import ChatCore
 struct Transcript: View {
     let chat: Conversation
     let running: Bool
+    let approvalID: UUID?
     let palette: Palette
     let compact: Bool
     let failure: String?
     let retry: () -> Void
+    let fork: (UUID) -> Void
     let suggest: (String) -> Void
     let seed: (String) -> Void
     let addImage: () -> Void
-    @State private var following = true
+    @Binding var following: Bool
+    let resizeFollowID: UUID
 
     var body: some View {
         if chat.messages.isEmpty {
-            welcome
+            if compact {
+                Text("想聊点什么？").font(.system(size: 16, weight: .medium)).foregroundStyle(palette.muted)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                welcome
+            }
         } else {
             ScrollViewReader { reader in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: compact ? 16 : 28) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(chat.messages) { message in
                             let last = chat.messages.last?.id == message.id
                             MessageRow(message: message, palette: palette, streaming: last && running,
                                        compact: compact, failure: last ? failure : nil,
                                        retry: last && !running ? retry : nil,
-                                       suggest: suggest)
+                                       fork: { fork(message.id) }, suggest: suggest)
+                                .padding(.top, message.role == .user ? (compact ? 22 : 26) : (compact ? 12 : 14))
                         }
-                        Color.clear.frame(height: 1).id("end")
+                        Color.clear.frame(height: compact ? 14 : 20).id("end")
                             .onAppear { following = true }
                             .onDisappear { following = false }
                     }
-                    .frame(maxWidth: 732)
-                    .padding(.horizontal, compact ? 14 : 34)
-                    .padding(.top, compact ? 16 : 32)
+                    .frame(maxWidth: compact ? .infinity : ChatLayout.column)
+                    .padding(.leading, compact ? MiniLayout.inset : ChatLayout.gutter)
+                    .padding(.trailing, compact ? 2 : ChatLayout.gutter)
                     .frame(maxWidth: .infinity)
                 }
                 .onAppear { reader.scrollTo("end", anchor: .bottom) }
                 .onChange(of: chat.messages.last?.id) { following = true; reader.scrollTo("end", anchor: .bottom) }
+                // The approval panel reduces the viewport, and actions appear only after streaming.
+                .onChange(of: approvalID) {
+                    if following { reader.scrollTo("end", anchor: .bottom) }
+                }
+                .onChange(of: running) {
+                    if !running && following { reader.scrollTo("end", anchor: .bottom) }
+                }
+                .onChange(of: resizeFollowID) {
+                    reader.scrollTo("end", anchor: .bottom)
+                }
+                .onChange(of: chat.messages.last?.steps?.count) {
+                    if following { reader.scrollTo("end", anchor: .bottom) }
+                }
                 .onChange(of: chat.messages.last?.text) {
                     if following { reader.scrollTo("end", anchor: .bottom) }
                 }
@@ -53,35 +75,33 @@ struct Transcript: View {
     }
 
     private var welcome: some View {
-        VStack(spacing: compact ? 8 : 14) {
-            InkMark(size: compact ? 36 : 46)
-            Text("想聊点什么？").font(.inkTitle(compact ? 20 : 28))
-            if !compact {
-                Text("写下一个想法，或从一张照片开始。").foregroundStyle(palette.muted)
-                HStack(spacing: 10) {
-                    Suggestion(title: "看看照片", action: addImage)
-                    Suggestion(title: "写一段话") { seed("帮我写一段适合发给朋友的话，") }
-                    Suggestion(title: "规划旅行") { seed("帮我规划一次周末旅行，") }
-                }.padding(.top, 6)
-            }
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        VStack(spacing: 14) {
+            InkMark(size: 56)
+            Text("从哪里开始？").font(.inkTitle(28))
+            HStack(spacing: 9) {
+                Suggestion(title: "添加附件", symbol: "paperclip", action: addImage)
+                Suggestion(title: "引用文件", symbol: "at") { seed("@") }
+                Suggestion(title: QuickPrompt.review.title, symbol: "arrow.triangle.branch") {
+                    seed(QuickPrompt.review.body)
+                }
+            }.padding(.top, 4)
+        }.frame(maxWidth: .infinity)
     }
 }
 
 private struct Suggestion: View {
     let title: String
+    let symbol: String
     let action: () -> Void
     @Environment(\.inkPalette) private var palette
     @State private var hovered = false
 
     var body: some View {
         Button(action: action) {
-            Text(title).font(.system(size: 13))
+            Label(title, systemImage: symbol).font(.system(size: 13))
                 .foregroundStyle(hovered ? palette.accent : palette.muted)
-                .padding(.horizontal, 13).padding(.vertical, 7)
-                .background(palette.accent.opacity(hovered ? 0.1 : 0), in: Capsule())
-                .overlay(Capsule().strokeBorder(palette.rule))
-                .contentShape(Capsule())
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .inkRow(selected: hovered).contentShape(Rectangle())
         }.buttonStyle(.plain).onHover { hovered = $0 }
     }
 }
@@ -93,46 +113,112 @@ private struct MessageRow: View {
     let compact: Bool
     let failure: String?
     let retry: (() -> Void)?
+    let fork: () -> Void
     let suggest: (String) -> Void
     @State private var copied = false
+    @State private var hovered = false
+    @FocusState private var menuFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var user: Bool { message.role == .user }
+    private var controls: ReplyControls {
+        .presentation(compact: compact, streaming: streaming, interrupted: message.interrupted, canRetry: retry != nil)
+    }
 
     var body: some View {
         VStack(alignment: user ? .trailing : .leading, spacing: compact ? 6 : 10) {
             if user {
-                if !message.images.isEmpty {
+                if !message.images.isEmpty && message.files?.isEmpty == false {
+                    // Keep mixed attachments together when space allows.
                     ViewThatFits(in: .horizontal) {
-                        photos(width: compact ? 90 : 145)
-                        photos(width: compact ? 64 : 94)
-                        photos(width: 58)
+                        HStack(spacing: 6) {
+                            fileLabels.fixedSize()
+                            photos(width: compact ? 58 : 96)
+                        }
+                        VStack(alignment: .trailing, spacing: 6) {
+                            fileLabels
+                            photos(width: compact ? 58 : 96)
+                        }
+                    }
+                } else {
+                    fileLabels
+                    if !message.images.isEmpty {
+                        ViewThatFits(in: .horizontal) {
+                            photos(width: compact ? 90 : 145)
+                            photos(width: compact ? 64 : 94)
+                            photos(width: 58)
+                        }
                     }
                 }
                 if !message.text.isEmpty {
                     Text(verbatim: message.text)
-                        .font(.system(size: compact ? 13 : 15)).lineSpacing(compact ? 4 : 6)
+                        .font(.system(size: compact ? 14 : 15)).lineSpacing(compact ? 4 : 6)
                         .textSelection(.enabled)
-                        .padding(.vertical, compact ? 9 : 12).padding(.horizontal, compact ? 12 : 18)
+                        .padding(.vertical, compact ? 8 : 10).padding(.horizontal, compact ? 12 : 15)
                         .background(palette.bubble, in: UnevenRoundedRectangle(
-                            topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 5, topTrailingRadius: 18))
+                            topLeadingRadius: compact ? 15 : 18, bottomLeadingRadius: compact ? 15 : 18,
+                            bottomTrailingRadius: compact ? 7 : 5, topTrailingRadius: compact ? 15 : 18))
                         .contextMenu { Button("复制消息", action: copyText) }
                 }
             } else {
-                HStack(spacing: 8) {
-                    InkMark(size: compact ? 19 : 23)
-                    Text("墨问").font(.inkTitle(compact ? 16 : 18))
-                    if streaming { ProgressView().controlSize(.small) }
-                }.help(message.model ?? "墨问")
+                if let steps = message.steps, !steps.isEmpty {
+                    ToolSummary(steps: steps)
+                }
                 if !message.text.isEmpty {
-                    Answer(text: message.text, compact: compact).textSelection(.enabled)
+                    Answer(text: message.text, compact: compact)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.trailing, controls == .hoverMenu || controls == .retryLink ? MiniLayout.menuWidth : 0)
+                        .overlay(alignment: .topTrailing) {
+                            if controls == .hoverMenu || controls == .retryLink { replyMenu }
+                        }
+                        .contentShape(Rectangle())
+                } else if streaming {
+                    ProgressView().controlSize(.small)
                 }
-                if message.interrupted && !streaming {
-                    Text(failure ?? "生成已停止").font(.callout).foregroundStyle(palette.muted)
+                if !streaming && (message.interrupted || failure != nil) {
+                    HStack {
+                        Text(failure ?? "生成已停止").font(.callout).foregroundStyle(palette.muted)
+                        if controls == .retryLink, let retry {
+                            Button("重试", action: retry).buttonStyle(.link)
+                        }
+                    }
                 }
-                if !streaming { actions }
+                if controls == .toolbar {
+                    actions.focused($menuFocused)
+                        .opacity(hovered || menuFocused || copied || message.interrupted ? 1 : 0)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: hovered)
+                }
             }
         }
-        .padding(.leading, user ? (compact ? 16 : 44) : 0)
+        .padding(.leading, user ? (compact ? 38 : 44) : 0)
+        .padding(.trailing, user && compact ? MiniLayout.inset - 2 : 0)
         .frame(maxWidth: .infinity, alignment: user ? .trailing : .leading)
+        .onHover { hovered = $0 }
+    }
+
+    private var fileLabels: some View {
+        ForEach(Array((message.files ?? []).enumerated()), id: \.offset) { _, file in
+            Label(file.name, systemImage: "doc.text").font(.callout).lineLimit(1)
+                .truncationMode(compact ? .middle : .tail)
+                .padding(9).background(palette.bubble, in: RoundedRectangle(cornerRadius: 10))
+                .help(file.name)
+        }
+    }
+
+    private var replyMenu: some View {
+        Menu {
+            Button("复制回复", action: copyText)
+            if !message.interrupted { Button("从这里创建分支", action: fork) }
+            if let retry { Button("重新生成", action: retry) }
+        } label: {
+            Image(systemName: "ellipsis")
+                .foregroundStyle(palette.muted)
+                .frame(width: MiniLayout.menuWidth, height: 18).contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: MiniLayout.menuWidth)
+        .accessibilityLabel("回复操作")
+        .focused($menuFocused)
+        .opacity(hovered || menuFocused ? 1 : 0)
     }
 
     private func photos(width: CGFloat) -> some View {
@@ -143,25 +229,32 @@ private struct MessageRow: View {
         }.fixedSize()
     }
 
-    @ViewBuilder private var actions: some View {
-        HStack(spacing: 4) {
+    private var actions: some View {
+        HStack(spacing: 3) {
             if !message.text.isEmpty {
                 IconControl(symbol: copied ? "checkmark" : "doc.on.doc", title: "复制回复",
-                            size: 29, action: copyText)
+                            size: 28, action: copyText)
                     .task(id: copied) {
                         if copied { try? await Task.sleep(for: .seconds(1)); copied = false }
                     }
             }
             if let retry {
-                IconControl(symbol: "arrow.clockwise", title: "重新生成", size: 29, action: retry)
+                IconControl(symbol: "arrow.clockwise", title: "重新生成", size: 28, action: retry)
             }
-        }.foregroundStyle(palette.muted).padding(.leading, -6)
-        if retry != nil && !compact && !message.interrupted {
-            HStack(spacing: 9) {
-                Suggestion(title: "再短一点") { suggest("再短一点") }
-                Suggestion(title: "换个更轻松的语气") { suggest("换个更轻松的语气") }
+            if !message.interrupted {
+                Menu {
+                    Button("从这里创建分支", action: fork)
+                    Divider()
+                    Button("再短一点") { suggest("再短一点") }
+                    Button("换个更轻松的语气") { suggest("换个更轻松的语气") }
+                } label: {
+                    Image(systemName: "ellipsis").frame(width: 28, height: 28)
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 28)
+                .accessibilityLabel("更多回复操作")
             }
         }
+        .foregroundStyle(palette.muted).tint(palette.muted).padding(.leading, -6)
     }
 
     private func copyText() {
@@ -177,18 +270,18 @@ private struct Answer: View {
     @Environment(\.inkPalette) private var palette
 
     var body: some View {
-        let blocks = ReplyBlock.parse(text)
-        VStack(alignment: .leading, spacing: compact ? 6 : 10) {
+        let blocks = ReplyBlock.parse(text, splitParagraphs: true)
+        VStack(alignment: .leading, spacing: compact ? 8 : 10) {
             ForEach(blocks.indices, id: \.self) { index in
                 switch blocks[index] {
                 case .body(let body):
-                    inline(body).font(.system(size: compact ? 14 : 16)).lineSpacing(compact ? 5 : 8)
+                    inline(body).font(.system(size: compact ? 14 : 15)).lineSpacing(compact ? 4 : 6)
                 case .heading(let heading):
-                    inline(heading).font(.inkTitle(compact ? 18 : 22))
+                    inline(heading).font(.inkTitle(compact ? 16 : 19))
                 case .code(let code):
                     ScrollView(.horizontal) {
-                        Text(verbatim: code).font(.system(.body, design: .monospaced)).padding(12)
-                    }.background(palette.paper, in: RoundedRectangle(cornerRadius: 10))
+                        Text(verbatim: code).font(.inkCode(compact ? 12 : 13)).lineSpacing(4).padding(12)
+                    }.frame(maxWidth: .infinity, alignment: .leading).inkSurface()
                 }
             }
         }

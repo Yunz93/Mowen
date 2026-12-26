@@ -28,10 +28,18 @@ package struct HistorySection: Identifiable {
 }
 
 package extension Service {
+    func modelChoices(from saved: [Service]) -> [Service] {
+        var seen = Set<Service>()
+        return ([self] + saved).filter { seen.insert($0).inserted }
+    }
+
     var displayName: String {
         switch model {
         case "deepseek-v4-flash": return "DeepSeek V4 Flash"
         case "gpt-4o-mini": return "GPT-4o mini"
+        case "gpt-5.6-luna": return "GPT-5.6 Luna"
+        case "gpt-5.6-sol": return "GPT-5.6 Sol"
+        case "gpt-5.6-terra": return "GPT-5.6 Terra"
         case "gemini-2.5-flash": return "Gemini 2.5 Flash"
         default: return model
         }
@@ -44,7 +52,7 @@ package enum ReplyBlock: Equatable {
     case heading(String)
     case code(String)
 
-    package static func parse(_ text: String) -> [ReplyBlock] {
+    package static func parse(_ text: String, splitParagraphs: Bool = false) -> [ReplyBlock] {
         var result: [ReplyBlock] = []
         var lines: [String] = []
         var code = false
@@ -61,6 +69,8 @@ package enum ReplyBlock: Equatable {
             if line.hasPrefix("```") && (code || !line.dropFirst(3).contains("```")) {
                 flush()
                 code.toggle()
+            } else if !code && splitParagraphs && line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                flush()
             } else if !code, let prefix = ["# ", "## ", "### "].first(where: { line.hasPrefix($0) }) {
                 flush()
                 result.append(.heading(String(line.dropFirst(prefix.count))))
@@ -70,5 +80,31 @@ package enum ReplyBlock: Equatable {
         }
         flush()
         return result
+    }
+}
+
+package enum ReplyControls {
+    case hidden, toolbar, hoverMenu, retryLink
+
+    package static func presentation(compact: Bool, streaming: Bool, interrupted: Bool, canRetry: Bool) -> Self {
+        if streaming { return .hidden }
+        if !compact && canRetry { return .toolbar }
+        return interrupted && canRetry ? .retryLink : .hoverMenu
+    }
+}
+
+package extension Conversation {
+    func searchPreview(_ query: String) -> String? {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty, !title.localizedCaseInsensitiveContains(term) else { return nil }
+        for message in messages {
+            let text = message.text
+            guard let range = text.localizedStandardRange(of: term) else { continue }
+            let start = text.index(range.lowerBound, offsetBy: -6, limitedBy: text.startIndex) ?? text.startIndex
+            let sample = text[start...].prefix(72).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            let plain = sample.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
+            return (start == text.startIndex ? "" : "…") + plain
+        }
+        return nil
     }
 }

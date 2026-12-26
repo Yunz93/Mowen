@@ -1,0 +1,36 @@
+// Test-only provider. Pi itself runs unmodified, including its tool loop and extensions.
+import { writeFileSync, appendFileSync } from "node:fs";
+appendFileSync("workers.log",process.pid+"\n");
+globalThis.fetch = async (url, init) => {
+    if (!["https://mowen.invalid/v1/chat/completions","https://api.openai.com/v1/chat/completions"].includes(String(url)) || init.redirect !== "error")
+        throw Error("Unexpected endpoint");
+    const data = JSON.parse(init.body);
+    const review = JSON.stringify(data.messages[0]).includes("独立的工具审批员");
+    writeFileSync(review ? "review.json" : "request.json", JSON.stringify(data));
+    const last = data.messages.at(-1);
+    const result = last.role === "tool";
+    const text = JSON.stringify(last);
+    const read = text.includes("request-read");
+    const call = !result && (read || text.includes("request-write"));
+    const tool = read
+        ? {name:"read", arguments:JSON.stringify({path:text.includes("linked") ? "linked.txt" : "sample.txt"})}
+        : {name:"write", arguments:JSON.stringify({path:"sample.txt",content:"allowed"})};
+    const stream = new ReadableStream({start(controller) {
+        function send(delta, finish_reason=null) {
+            const chunk = {id:"sample", object:"chat.completion.chunk", model:data.model, choices:[{index:0,delta,finish_reason}]};
+            controller.enqueue(new TextEncoder().encode("data: " + JSON.stringify(chunk) + "\n\n"));
+        }
+        send({role:"assistant"});
+        if (review) send({content:text.includes("uncertain") ? "ALLOW?" : "ALLOW"});
+        else if (call) {
+            send({tool_calls:[{index:0,id:"w1",type:"function",
+                function:tool}]});
+        } else {
+            send({content:result ? "已处理" : "OK"});
+        }
+        send({},call && !review ? "tool_calls" : "stop");
+        controller.enqueue(new TextEncoder().encode("data: [DONE]\n\n"));
+        controller.close();
+    }});
+    return new Response(stream,{headers:{"Content-Type":"text/event-stream"}});
+};

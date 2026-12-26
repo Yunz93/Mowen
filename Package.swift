@@ -22,5 +22,6 @@ let package = Package(
     ]
 )
 #if os(macOS)
-package.targets.append(.executableTarget(name: "Mowen", dependencies: ["ChatCore"]))
+package.targets.append(.executableTarget(name: "Mowen", dependencies: ["ChatCore", "CMowen"], resources: [.copy("TerminalKit")]))
+package.targets.append(.testTarget(name: "MowenTests", dependencies: ["Mowen", "ChatCore"]))
 #endif

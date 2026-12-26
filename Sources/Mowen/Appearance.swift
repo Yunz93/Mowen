@@ -5,7 +5,7 @@ import ChatCore
 extension InkAccent {
     func color(dark: Bool) -> Color {
         switch self {
-        case .clay: return Color(rgb: dark ? 0xe8a487 : 0x9f573c)
+        case .clay: return Color(rgb: dark ? 0xff9966 : 0xb94718)
         case .ocean: return Color(rgb: dark ? 0x90c3e8 : 0x35668d)
         case .pine: return Color(rgb: dark ? 0x90cdb1 : 0x346c59)
         case .violet: return Color(rgb: dark ? 0xc8abdf : 0x73568c)
@@ -43,15 +43,15 @@ struct Palette {
         self.dark = dark
         brand = Brand(accent: tone, dark: dark)
         self.glass = glass
-        canvas = Color(rgb: dark ? 0x24272b : 0xf8f7f3)
-        sidebar = Color(rgb: dark ? 0x1d2024 : 0xeeede8)
-        paper = Color(rgb: dark ? 0x2b2e33 : 0xfffefa)
-        ink = Color(rgb: dark ? 0xefe9e0 : 0x292621)
-        muted = Color(rgb: dark ? 0xbbb3a8 : 0x706960)
-        rule = Color(rgb: dark ? 0x3a3b3e : 0xe6e0d5)
+        canvas = Color(rgb: dark ? 0x1c1d20 : 0xfcfcfd)
+        sidebar = Color(rgb: dark ? 0x17181b : 0xf2f3f5)
+        paper = Color(rgb: dark ? 0x26272b : 0xffffff)
+        ink = Color(rgb: dark ? 0xeeeff2 : 0x202125)
+        muted = Color(rgb: dark ? 0xadafb8 : 0x656872)
+        rule = Color(rgb: dark ? 0x37383e : 0xe5e6e9)
         accent = tone.color(dark: dark)
         fill = tone.color(dark: false)
-        bubble = accent.opacity(dark ? 0.14 : 0.09)
+        bubble = ink.opacity(dark ? 0.08 : 0.045)
     }
 }
 
@@ -67,6 +67,7 @@ extension EnvironmentValues {
 }
 
 extension Font {
+    static func inkCode(_ size: CGFloat) -> Font { .system(size: size, design: .monospaced) }
     static func inkTitle(_ size: CGFloat) -> Font { .system(size: size, weight: .semibold, design: .default) }
 }
 
@@ -154,6 +155,77 @@ struct DesktopMaterial: NSViewRepresentable {
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }
 
+enum InkLayout {
+    static let inset: CGFloat = 16
+    static let rowRadius: CGFloat = 8
+    static let panelRadius: CGFloat = 12
+    static let toolHeight: CGFloat = 44
+    static func panelInset(_ compact: Bool) -> CGFloat { compact ? 14 : 22 }
+}
+
+private struct InkSurface: ViewModifier {
+    @Environment(\.inkPalette) private var palette
+    let radius: CGFloat
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content.background(palette.paper, in: shape)
+            .overlay(shape.strokeBorder(palette.rule).allowsHitTesting(false))
+    }
+}
+
+private struct InkRow: ViewModifier {
+    @Environment(\.inkPalette) private var palette
+    let selected: Bool
+    let hovered: Bool
+    func body(content: Content) -> some View {
+        let color = selected ? palette.accent.opacity(palette.dark ? 0.16 : 0.09)
+            : palette.ink.opacity(hovered ? 0.06 : 0)
+        content.background(color, in: RoundedRectangle(cornerRadius: InkLayout.rowRadius, style: .continuous))
+    }
+}
+
+struct InkRule: View {
+    @Environment(\.inkPalette) private var palette
+    var body: some View {
+        Rectangle().fill(palette.rule).frame(height: 0.5).allowsHitTesting(false)
+    }
+}
+
+extension View {
+    func inkSurface(_ radius: CGFloat = InkLayout.panelRadius) -> some View {
+        modifier(InkSurface(radius: radius))
+    }
+
+    func inkRow(selected: Bool, hovered: Bool = false) -> some View {
+        modifier(InkRow(selected: selected, hovered: hovered))
+    }
+
+    func inkField() -> some View {
+        textFieldStyle(.plain).padding(.horizontal, 9).padding(.vertical, 6)
+            .frame(minHeight: 30).inkSurface(InkLayout.rowRadius)
+    }
+
+    func inspectorBar() -> some View {
+        padding(.horizontal, InkLayout.inset).frame(height: InkLayout.toolHeight)
+    }
+}
+
+private struct NavigationHighlight: ViewModifier {
+    let selected: Bool
+    @State private var hovered = false
+
+    func body(content: Content) -> some View {
+        content.inkRow(selected: selected, hovered: hovered)
+            .onHover { hovered = $0 }
+    }
+}
+
+extension View {
+    func navigationHighlight(selected: Bool = false) -> some View {
+        modifier(NavigationHighlight(selected: selected))
+    }
+}
+
 struct IconControl: View {
     let symbol: String
     let title: String
@@ -165,11 +237,46 @@ struct IconControl: View {
             Image(systemName: symbol)
                 .font(.system(size: size > 28 ? 15 : 13, weight: .medium))
                 .frame(width: size, height: size)
-                .background(.primary.opacity(hovered ? 0.07 : 0), in: Circle())
+                .inkRow(selected: false, hovered: hovered)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain).accessibilityLabel(title).help(title)
         .onHover { hovered = $0 }
+    }
+}
+
+struct PanelHeader<Trailing: View>: View {
+    let title: String
+    let compact: Bool
+    @ViewBuilder let trailing: () -> Trailing
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(title).font(.inkTitle(compact ? 17 : 20)).lineLimit(1).layoutPriority(1)
+            Spacer(minLength: 0)
+            trailing()
+        }.frame(minHeight: 30)
+    }
+}
+
+struct PanelGroup<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) { content() }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, InkLayout.inset)
+            .inkSurface()
+    }
+}
+
+private struct SettingsLabelStyle: LabelStyle {
+    @Environment(\.inkPalette) private var palette
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 10) {
+            configuration.icon.frame(width: 18).foregroundStyle(palette.muted)
+            configuration.title
+        }
     }
 }
 
@@ -186,49 +293,115 @@ struct AppearanceSettings: View {
     let pi: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 12 : 18) {
-            HStack {
-                if let icon = palette.brand.icon {
-                    Image(nsImage: icon).resizable().interpolation(.high)
-                        .frame(width: compact ? 36 : 46, height: compact ? 36 : 46)
-                        .accessibilityHidden(true)
-                }
-                Text("设置").font(.inkTitle(22))
-                Spacer()
+        VStack(alignment: .leading, spacing: compact ? 10 : 16) {
+            PanelHeader(title: "设置", compact: compact) {
                 IconControl(symbol: "xmark", title: "关闭") { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            Picker("外观", selection: $theme) {
-                ForEach(Theme.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented)
-            HStack(spacing: 14) {
-                Text("强调色")
-                Spacer()
-                ForEach(InkAccent.allCases, id: \.self) { tone in
-                    Button { accent = tone } label: {
-                        Circle().fill(tone.color(dark: false)).frame(width: 24, height: 24)
-                            .overlay {
-                                if tone == accent { Image(systemName: "checkmark").foregroundStyle(.white) }
-                            }
-                    }.buttonStyle(.plain).accessibilityLabel(tone.rawValue).help(tone.rawValue)
+            PanelGroup {
+                if compact {
+                    HStack {
+                        Label("外观", systemImage: "circle.lefthalf.filled")
+                        Spacer()
+                        Picker("外观", selection: $theme) {
+                            ForEach(Theme.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }.labelsHidden().pickerStyle(.segmented).frame(width: 202)
+                    }.frame(height: rowHeight)
+                } else {
+                    HStack(spacing: 16) {
+                        ForEach(Theme.allCases, id: \.self) { item in
+                            Button { theme = item } label: {
+                                VStack(spacing: 6) {
+                                    preview(item)
+                                    Text(item.rawValue).font(.system(size: 12, weight: theme == item ? .semibold : .regular))
+                                        .foregroundStyle(theme == item ? palette.accent : palette.ink)
+                                }
+                            }.buttonStyle(.plain).accessibilityLabel(item.rawValue)
+                                .accessibilityAddTraits(theme == item ? .isSelected : [])
+                        }
+                    }.padding(.vertical, 14)
                 }
+                InkRule()
+                HStack(spacing: 14) {
+                    Label("强调色", systemImage: "paintpalette")
+                    Spacer()
+                    ForEach(InkAccent.allCases, id: \.self) { tone in
+                        Button { accent = tone } label: {
+                            Circle().fill(tone.color(dark: false)).frame(width: 21, height: 21)
+                                .overlay {
+                                    if tone == accent { Image(systemName: "checkmark").font(.caption.bold()).foregroundStyle(.white) }
+                                }
+                        }.buttonStyle(.plain).accessibilityLabel(tone.rawValue).help(tone.rawValue)
+                            .accessibilityAddTraits(tone == accent ? .isSelected : [])
+                    }
+                }.frame(height: rowHeight)
+                InkRule()
+                switchRow("液态玻璃", symbol: "square.on.square", preference: reduceTransparency ? .constant(false) : $glass)
+                    .disabled(reduceTransparency)
+                if reduceTransparency {
+                    Text("系统已开启「降低透明度」，当前使用实色。").font(.caption)
+                        .foregroundStyle(palette.muted).padding(.bottom, 6)
+                }
+                InkRule()
+                switchRow("迷你窗口置顶", symbol: "pin", preference: $pinned)
             }
-            Divider()
-            Toggle("液态玻璃", isOn: reduceTransparency ? .constant(false) : $glass).disabled(reduceTransparency)
-            if reduceTransparency {
-                Text("系统已开启「降低透明度」，当前使用实色。").font(.caption).foregroundStyle(palette.muted)
+            PanelGroup {
+                destination("模型与密钥", symbol: "key", action: models)
+                InkRule()
+                destination("Pi 引擎与扩展", symbol: "puzzlepiece.extension", action: pi)
             }
-            Toggle("迷你窗口置顶", isOn: $pinned)
-            Divider()
-            Button(action: models) {
-                HStack { Text("模型与密钥"); Spacer(); Image(systemName: "chevron.right") }
-                    .contentShape(Rectangle())
-            }.buttonStyle(.plain)
-            Button(action: pi) {
-                HStack { Text("Pi 命令行工具"); Spacer(); Image(systemName: "chevron.right") }
-                    .contentShape(Rectangle())
-            }.buttonStyle(.plain)
         }
-        .toggleStyle(.switch).padding(compact ? 16 : 24).frame(width: compact ? 330 : 412)
+        .labelStyle(SettingsLabelStyle())
+        .padding(InkLayout.panelInset(compact))
+        .frame(width: compact ? ChatLayout.compactWidth : ChatLayout.panelWidth)
         .background(palette.canvas)
+    }
+
+    private func preview(_ item: Theme) -> some View {
+        let shape = RoundedRectangle(cornerRadius: InkLayout.rowRadius, style: .continuous)
+        return ZStack {
+            sampleWindow(.light)
+            if item != .light {
+                sampleWindow(.dark)
+                    .mask { HStack(spacing: 0) { if item == .system { Color.clear }; Color.black } }
+            }
+        }
+        .frame(height: 58).clipShape(shape)
+        .overlay(shape.strokeBorder(theme == item ? palette.accent : palette.rule,
+                                    lineWidth: theme == item ? 2 : 1))
+        .accessibilityHidden(true)
+    }
+
+    private func sampleWindow(_ scheme: ColorScheme) -> some View {
+        let colors = Palette(scheme, accent: accent, glass: false)
+        return HStack(spacing: 0) {
+            colors.sidebar.frame(width: 30)
+                .overlay { Capsule().fill(colors.accent.opacity(0.35)).frame(width: 20, height: 6).offset(y: -9) }
+            VStack(alignment: .leading, spacing: 5) {
+                Capsule().fill(colors.ink.opacity(0.45)).frame(width: 32, height: 3)
+                Capsule().fill(colors.muted.opacity(0.3)).frame(height: 3)
+                RoundedRectangle(cornerRadius: 5).fill(colors.bubble).frame(height: 14)
+                    .overlay(alignment: .trailing) { Circle().fill(colors.accent).frame(width: 8).padding(3) }
+            }.padding(.horizontal, 10)
+        }.background(colors.canvas)
+    }
+
+    private var rowHeight: CGFloat { compact ? 36 : 46 }
+
+    private func switchRow(_ title: String, symbol: String, preference: Binding<Bool>) -> some View {
+        HStack {
+            Label(title, systemImage: symbol)
+            Spacer()
+            Toggle(title, isOn: preference).labelsHidden().toggleStyle(.switch).controlSize(.small)
+        }.frame(height: rowHeight)
+    }
+
+    private func destination(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Label(title, systemImage: symbol)
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(palette.muted)
+            }.frame(height: rowHeight).contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
 }

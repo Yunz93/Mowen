@@ -1,115 +1,235 @@
 import SwiftUI
-import AppKit
 import ChatCore
+import UniformTypeIdentifiers
 
 @MainActor
 struct PiSetup: View {
     @Environment(\.inkPalette) private var palette
+    let store: ChatStore
     let compact: Bool
     let done: () -> Void
-    @State private var executable: URL?
+    var openMCP = false
+    private var installer: PiRuntime { store.installer }
+    @State private var page = 0
     @State private var task: Task<Void, Never>?
-    @State private var progress = ""
-    @State private var failure = ""
-    @State private var copied = false
-    @State private var installed = false
+    @State private var status = ""
+    @State private var mcp = ""
+    @State private var git = ""
+    @State private var version: String?
+    @State private var resources: [PiResource] = []
+    @State private var query = ""
+    @State private var results: [PackageInfo] = []
+    @State private var importing = false
+    @State private var pending: Action?
+    private enum Action {
+        case mcp, git(String), local(URL), npm(PackageInfo), update(PiResource), remove(PiResource)
+        var title: String {
+            switch self {
+            case .mcp: return "保存 MCP 配置"
+            case .git(let url): return "从仓库安装 " + url
+            case .local(let url): return "安装 " + url.lastPathComponent
+            case .npm(let item): return "安装 " + item.name + " " + item.version
+            case .update(let item): return "更新 " + item.name
+            case .remove(let item): return "移除 " + item.name
+            }
+        }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 10 : 16) {
-            HStack(spacing: 10) {
-                Image(systemName: "terminal").font(.title2).foregroundStyle(palette.accent)
-                Text("Pi 命令行工具").font(.inkTitle(20))
-                Spacer()
-                Text("可选").foregroundStyle(palette.muted)
+        VStack(alignment: .leading, spacing: 14) {
+            PanelHeader(title: "Pi 引擎与扩展", compact: compact) {
+                Button("返回", action: done).disabled(task != nil)
             }
+            Picker("功能", selection: Binding(get: { page }, set: { page = $0; status = "" })) {
+                Text("引擎").tag(0)
+                Text("已安装").tag(1)
+                Text("发现").tag(2)
+                Text("MCP").tag(3)
+            }.labelsHidden().pickerStyle(.segmented).disabled(task != nil)
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Pi 是在终端中使用的编程助手。墨问聊天无需安装 Pi，两者的账号和密钥相互独立。")
-                    if let url = executable {
-                        Label(installed ? "已安装并验证 Pi \(PiInstaller.version)" : "已找到 Pi 命令，保留现有安装",
-                              systemImage: "checkmark.circle")
-                        Text(url.path).font(.callout.monospaced()).textSelection(.enabled)
-                        if PiInstaller().isManaged(url) {
-                            Button("在终端启动 Pi") { launch(url) }.buttonStyle(.borderedProminent)
-                            Text("启动后输入 /login 连接服务。也可以复制启动命令，在指定目录的终端中运行。")
-                        } else {
-                            Text("确认程序来源可信后，打开「终端」，粘贴启动命令并回车。首次使用时输入 /login 连接服务。")
-                        }
-                        Text("Pi 能操作当前目录的文件，请在可信目录使用。").foregroundStyle(palette.muted)
-                        HStack {
-                            Button(copied ? "已复制" : "复制启动命令") {
-                                let path = url.path.replacingOccurrences(of: "'", with: "'\\''")
-                                NSPasteboard.general.clearContents()
-                                copied = NSPasteboard.general.setString("'\(path)'", forType: .string)
-                            }
-                            Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-                        }
-                    } else {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Label("从 nodejs.org 下载并校验 Node.js 24", systemImage: "arrow.down.circle")
-                            Label("从 npm 安装 Pi \(PiInstaller.version) 和固定版本依赖", systemImage: "shippingbox")
-                            Label("验证版本，安装到当前用户目录", systemImage: "checkmark.seal")
-                        }.padding(14).frame(maxWidth: .infinity, alignment: .leading).floatingSurface(16)
-                        Text("不需要管理员密码，不修改系统 PATH。文件位于 ~/Library/Application Support/MowenChat/Pi。")
-                            .foregroundStyle(palette.muted)
+                VStack(alignment: .leading, spacing: 14) {
+                    switch page {
+                    case 0: engine
+                    case 1: installed
+                    case 2: discover
+                    default: mcpEditor
                     }
-                    if let url = URL(string: "https://pi.dev/") { Link("查看 Pi 官方说明 ↗", destination: url) }
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(4)
-            }
-            if !failure.isEmpty { Text(failure).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
-            HStack {
-                if task != nil {
-                    ProgressView().controlSize(.small)
-                    Text(progress)
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(3)
+            }.disabled(task != nil)
+            if task != nil || !status.isEmpty {
+                HStack {
+                    if task != nil { ProgressView().controlSize(.small) }
+                    Text(status).font(.callout).lineLimit(3)
                     Spacer()
-                    Button("取消安装") { task?.cancel() }.keyboardShortcut(.cancelAction)
-                } else {
-                    Button("返回") { done() }.keyboardShortcut(.cancelAction)
-                    Spacer()
-                    Button("重新检测") { detect() }
-                    if executable == nil {
-                        Button(failure.isEmpty ? "安装 Pi" : "重试安装") { install() }
-                            .buttonStyle(.borderedProminent)
-                    }
+                    if task != nil { Button("取消") { task?.cancel() } }
                 }
             }
         }
-        .padding(compact ? 14 : 24)
-        .frame(width: compact ? 326 : 460, height: compact ? 345 : 416)
+        .padding(InkLayout.panelInset(compact))
+        .frame(width: compact ? ChatLayout.compactWidth : ChatLayout.panelWidth, height: compact ? 345 : 438)
         .interactiveDismissDisabled(task != nil)
-        .onAppear { detect() }
+        .onAppear { if openMCP { page = 3 }; reload(); mcp = (try? installer.mcpText()) ?? "" }
         .onDisappear { task?.cancel() }
-    }
-
-    private func launch(_ url: URL) {
-        guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
-            failure = "未找到终端，请复制启动命令。"
-            return
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
+            if case let .success(url) = result { pending = .local(url) }
         }
-        failure = ""
-        NSWorkspace.shared.open([url], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration()) { _, error in
-            if error != nil {
-                Task { @MainActor in failure = "无法打开终端，请复制启动命令。" }
+        .alert(pending?.title ?? "", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+               presenting: pending) { action in
+            Button("取消", role: .cancel) {}
+            Button("确认") { apply(action) }
+        } message: { action in
+            if case .mcp = action {
+                Text("MCP 服务可在下次使用默认或完整工具时启动本机命令或连接网络。请核对来源。")
+            } else if case .remove = action {
+                Text("从墨问移除，保留原始文件。")
+            } else {
+                Text("插件可直接执行本机代码、读取对话和凭据。工具审批不能隔离插件代码。技能可影响模型行为。请仅使用可信来源。")
             }
         }
     }
 
-    private func detect() {
-        failure = ""; copied = false; installed = false
-        executable = PiInstaller().detect()
+    @ViewBuilder private var engine: some View {
+        PanelGroup {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack {
+                    Label("Pi 引擎", systemImage: "cpu").font(.headline)
+                    Spacer()
+                    Text(version.map { "内置 " + $0 } ?? "引擎资源缺失")
+                        .foregroundStyle(palette.muted).monospacedDigit()
+                }
+                Text("随墨问更新，无需单独安装。对话保留工具记录，空闲 10 分钟后释放运行资源。")
+                    .foregroundStyle(palette.muted).lineSpacing(3)
+            }.padding(.vertical, 14)
+            InkRule()
+            Button { page = 1; status = "" } label: {
+                HStack {
+                    Label("技能与插件", systemImage: "puzzlepiece.extension")
+                    Spacer()
+                    Text("已启用 " + String(resources.filter(\.enabled).count))
+                        .foregroundStyle(palette.muted)
+                    Image(systemName: "chevron.right").font(.caption)
+                }.frame(height: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+        }
+        VStack(alignment: .leading, spacing: 8) {
+            Label("工具与审批", systemImage: "checkmark.shield").font(.headline)
+            Text(compact ? "点输入框左侧「＋」调整工具和审批方式。" : "在输入框的盾牌菜单里调整工具和审批方式。")
+            Text("纯聊天不加载技能、插件或 MCP。")
+        }.font(.callout).foregroundStyle(palette.muted).padding(.horizontal, 8)
     }
 
-    private func install() {
+    @ViewBuilder private var mcpEditor: some View {
+        Text("使用 Pi 的 mcpServers 配置。支持本机命令和 HTTPS 服务，工具直接提供给模型。")
+            .font(.callout)
+        LiteralTextEditor(text: $mcp).padding(8)
+            .inkSurface()
+            .frame(height: compact ? 95 : 160)
+        Text("配置明文保存在本机，请勿粘贴密钥。保存后从下一轮生效。")
+            .font(.caption).foregroundStyle(.secondary)
+        Button("保存并启用配置") { pending = .mcp }.buttonStyle(.borderedProminent)
+    }
+
+    @ViewBuilder private var installed: some View {
+        Text("更改从下一条消息起生效。本地资源从原路径更新。").font(.callout).foregroundStyle(.secondary)
+        if !resources.isEmpty {
+            PanelGroup {
+                ForEach(resources) { item in
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(item.name).fontWeight(.medium).lineLimit(2).help(item.name)
+                            Text(item.kind + " · " + item.version).font(.caption).foregroundStyle(palette.muted)
+                        }
+                        Spacer()
+                        Toggle("启用 " + item.name, isOn: Binding(get: { item.enabled }, set: { _ in
+                            perform { try installer.toggle(item); return item.enabled ? "已停用" : "已启用" }
+                        })).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                        Menu {
+                            Button("更新") { pending = .update(item) }
+                            Button("移除", role: .destructive) { pending = .remove(item) }
+                        } label: {
+                            Image(systemName: "ellipsis").frame(width: 24, height: 28)
+                        }.menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 24)
+                            .accessibilityLabel(item.name + " 的操作")
+                    }.padding(.vertical, 10)
+                    if item.id != resources.last?.id { InkRule() }
+                }
+            }
+        }
+        if resources.isEmpty { Text("暂无技能或插件。") }
+        Button("查找或导入") { page = 2; status = "" }
+    }
+
+    @ViewBuilder private var discover: some View {
+        Text("本机文件").font(.headline)
+        Button("从本机导入…") { importing = true }
+        Text("选择单文件 SKILL.md 或 JS、TS 插件。含依赖的扩展请从 npm 安装。")
+            .font(.callout).foregroundStyle(.secondary)
+        InkRule()
+        Text("在线安装").font(.headline)
+        HStack {
+            TextField("搜索 npm 技能和插件", text: $query).inkField().onSubmit(search)
+            Button("搜索", action: search)
+        }
+        HStack {
+            TextField("Git 仓库 HTTPS 地址", text: $git).inkField()
+            Button("添加") { pending = .git(git) }.disabled(git.isEmpty)
+        }
+        ForEach(results) { info in
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(info.name).fontWeight(.medium)
+                    Spacer()
+                    Button("安装") { pending = .npm(info) }
+                        .disabled(version == nil || resources.contains(where: { $0.name == info.name }))
+                }
+                Text(info.description ?? info.version).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+            InkRule()
+        }
+    }
+
+    private func search() {
+        perform {
+            results = try await PackageInfo.search(query)
+            return results.isEmpty ? "未找到匹配的 Pi 包。" : "找到 \(results.count) 个包，请核对来源。"
+        }
+    }
+
+    private func apply(_ action: Action) {
+        perform {
+            switch action {
+            case .mcp:
+                try installer.saveMCP(mcp)
+                mcp = try installer.mcpText()
+                return "已保存 MCP 配置。"
+            case .git(let url): try await installer.add(git: url)
+            case .local(let url):
+                let access = url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                try await installer.add(local: url)
+            case .npm(let info): try await installer.add(npm: info)
+            case .update(let item): try await installer.refresh(item)
+            case .remove(let item): try installer.toggle(item, remove: true)
+            }
+            page = 1
+            return "已" + action.title
+        }
+    }
+
+    private func reload() {
+        version = installer.ready ? installer.installedVersion : nil
+        do { resources = try installer.resources() }
+        catch { status = "无法读取扩展清单，已保留原文件。" }
+    }
+
+    private func perform(_ work: @escaping @MainActor () async throws -> String) {
         guard task == nil else { return }
-        failure = ""
-        progress = "准备安装"
+        status = "处理中…"
         task = Task { @MainActor in
-            defer { task = nil }
-            do {
-                executable = try await PiInstaller().install { progress = $0 }
-                installed = true
-            } catch is CancellationError { failure = "已取消，临时文件已清理。" }
-            catch { failure = error.localizedDescription }
+            defer { task = nil; reload() }
+            do { status = try await work() }
+            catch is CancellationError { status = "已取消。" }
+            catch { status = (error as? SetupError)?.errorDescription ?? "操作失败，请检查来源、文件和网络。" }
         }
     }
 }

@@ -1,0 +1,382 @@
+// Embedded by Rust. One reusable SDK session per chat; only stdout carries RPC frames.
+import { createInterface } from "node:readline";
+import { randomUUID } from "node:crypto";
+import { pathToFileURL } from "node:url";
+import { join, resolve } from "node:path";
+import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+
+const send = event => process.stdout.write(JSON.stringify(event) + "\n");
+console.log = console.info = console.warn = () => {};
+const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+// Steering and approval responses share stdin. Route by type and turn identity.
+import { PassThrough } from "node:stream";
+const requests = new PassThrough({objectMode:true});
+const lines = requests[Symbol.asyncIterator]();
+let onSteer;
+input.on("line", line => {
+    const frame = JSON.parse(line);
+    if (frame.steer) onSteer?.(frame);
+    else requests.write(line);
+});
+input.on("close", () => requests.end());
+const runtime = process.argv[1];
+const root = process.argv[2];
+const cwd = process.cwd();
+const agentDir = process.env.PI_CODING_AGENT_DIR;
+const provider = "mowen";
+
+function fail(code) { throw Object.assign(new Error(code), { code }); }
+function modelError(text) {
+    const status = String(text).match(/\b(401|402|403|404|429|5\d\d)\b/);
+    fail(status?.[1] ?? "model");
+}
+
+function resources() {
+    let list;
+    try { list = JSON.parse(readFileSync(join(root, "resources.json"), "utf8")); }
+    catch (error) { if (error.code === "ENOENT") return []; fail("resources"); }
+    return list.filter(item => item.enabled).map(item => {
+        if (!/^[a-f0-9-]{36}$/i.test(item.id)) fail("resources");
+        const base = join(root, "Resources", item.id);
+        if (item.relativePath) {
+            const path = resolve(base,item.relativePath);
+            if (!path.startsWith(base + "/")) fail("resources");
+            return path;
+        }
+        if (!item.npm) return base;
+        if (!/^(?:@[a-z0-9_-][a-z0-9_.-]*\/)?[a-z0-9_-][a-z0-9_.-]*$/.test(item.name)) fail("resources");
+        return join(base, "node_modules", item.name);
+    });
+}
+
+function content(message) {
+    const files = message.files ?? [];
+    const text = files.length ? message.text + "\n\n附件（以下为文件内容）\n" + JSON.stringify(files) : message.text;
+    return [{ type: "text", text }, ...(message.images ?? []).map(data => ({ type:"image", mimeType:"image/jpeg", data }))];
+}
+
+// Pi may issue parallel calls. Serialize both extension dialogs and tool decisions on the same pipe.
+let queue = Promise.resolve();
+function ask(prompt, opts = {}) {
+    const signals = [];
+    if (opts.signal) signals.push(opts.signal);
+    if (opts.timeout !== undefined) signals.push(AbortSignal.timeout(opts.timeout));
+    const signal = AbortSignal.any(signals);
+    const decision = queue.then(async () => {
+        if (signal.aborted || JSON.stringify(prompt).length > 65536) return;
+        const id = randomUUID();
+        const cancel = () => send({ type:"dismiss", id });
+        signal.addEventListener("abort", cancel, {once:true});
+        try {
+            send({ type:"approval", id, ...prompt });
+            const line = await lines.next();
+            if (line.done) fail("closed");
+            const reply = JSON.parse(line.value);
+            if (!signal.aborted && reply.id === id && reply.allow === true) return reply;
+        } finally {
+            signal.removeEventListener("abort", cancel);
+        }
+    });
+    queue = decision.catch(() => undefined);
+    return decision;
+}
+
+function approvalUI(session) {
+    return {
+        ...session.extensionRunner.getUIContext(),
+        async confirm(title, message, opts) {
+            return !!await ask({extension:true, name:title, detail:message ?? ""}, opts);
+        },
+        async select(title, options, opts) {
+            const choices = [...options];
+            const reply = await ask({extension:true, name:title, detail:"", options:choices}, opts);
+            if (Number.isInteger(reply?.choice)) return choices[reply.choice];
+        }
+    };
+}
+
+function isLocalRead(pi, event) {
+    if (event.toolName !== "read") return false;
+    const tool = pi.getAllTools().find(t => t.name === event.toolName);
+    if (tool?.sourceInfo?.source !== "builtin" || tool.annotations?.destructiveHint ||
+        tool.annotations?.openWorldHint || tool.annotations?.readOnlyHint === false) return false;
+    const path = event.input.path;
+    // Only unambiguous paths. Pi also accepts home, @, file URLs and Unicode space aliases.
+    if (typeof path !== "string" || /^[@~]|^file:|[^\S ]/u.test(path) || path.split("/").includes("..")) return false;
+    try {
+        if (cwd !== join(realpathSync(root), "Sessions", process.argv[3])) return false;
+        const file = resolve(cwd, path);
+        if (!file.startsWith(cwd + "/") || realpathSync(file) !== file) return false;
+        const stat = statSync(file);
+        return stat.isFile() && stat.nlink === 1;
+    } catch { return false; }
+}
+
+function guard(pi, policy, mode, context) {
+    if (context.fast) pi.on("before_provider_request", event => ({...event.payload, service_tier:"priority"}));
+    pi.on("tool_call", async event => {
+        const tool = pi.getAllTools().find(t => t.name === event.toolName);
+        const builtin = tool?.sourceInfo?.source === "builtin";
+        if (mode === "read" && (!readTools.includes(event.toolName) || !builtin))
+            return {block:true, reason:"只读模式下仅允许内置读取工具。"};
+        if (policy === "disabled") return {block:true, reason:"此对话已禁用工具。"};
+        const approved = label => { context.decisions.set(event.toolCallId, label); };
+        const local = () => builtin && localCandidate(cwd,event,context.identity);
+        if (context.identity && event.toolName !== "bash" && local()) return approved("项目已信任");
+        if (policy === "risk" && isLocalRead(pi, event) && local()) return approved("低风险读取");
+        const detail = JSON.stringify(event.input, null, 2);
+        if (detail.length > 32000) return {block:true, reason:"工具参数过长，已拒绝。"};
+        let reason = "";
+        if (policy === "ai") {
+            if (local()) {
+                send({type:"tool", name:"AI 正在审核 · " + event.toolName});
+                const allow = await reviewAction(context.runtime,context.model,context.intent,event);
+                send({type:"tool", name:""});
+                if (allow && local() && detail === JSON.stringify(event.input,null,2)) return approved("AI 已批准");
+                reason = "AI 未确认安全，请人工核对。";
+            } else { reason = "操作超出自动审批范围，请人工核对。"; }
+        }
+        if (!await ask({name:event.toolName, detail:reason ? reason + "\n" + detail : detail}))
+            return {block:true, reason:"用户拒绝执行该工具。"};
+        approved("手动批准");
+    });
+}
+
+process.umask(0o077);
+const chat = process.argv[3];
+const nativeFetch = globalThis.fetch;
+const sdk = await import(pathToFileURL(join(runtime, "node_modules/@earendil-works/pi-coding-agent/dist/index.js")));
+const {ModelRuntime, SessionManager, SettingsManager, DefaultResourceLoader, createAgentSession, createMcpExtension} = sdk;
+const readTools = ["read","grep","find","ls"];
+let live;
+
+function config(name) {
+    try { return readFileSync(join(agentDir, name), "utf8"); }
+    catch (error) { if (error.code !== "ENOENT") fail("resources"); }
+}
+
+async function connect({endpoint, model:id, key, catalog}) {
+    const url = new URL(endpoint);
+    if (url.protocol !== "https:") fail("model");
+    globalThis.fetch = nativeFetch;
+    const modelRuntime = await ModelRuntime.create({modelsPath:null, refreshOnCreate:false});
+    if (catalog) {
+        const model = modelRuntime.getModel(catalog.provider, id);
+        if (!model || model.baseUrl !== endpoint) fail("model");
+        if (catalog.oauth) {
+            if ((await modelRuntime.checkAuth(catalog.provider))?.type !== "oauth") fail("auth");
+        } else {
+            await modelRuntime.setRuntimeApiKey(catalog.provider, key);
+        }
+        return {modelRuntime, model};
+    }
+    // Preserve the exact HTTPS endpoint selected in earlier versions of Mowen.
+    const target = new URL("/chat/completions", url);
+    globalThis.fetch = (resource, init) => {
+        const address = new URL(resource.url ?? resource);
+        if (address.href === target.href) {
+            return nativeFetch(endpoint, { ...init, redirect:"error", signal:AbortSignal.any(
+                [init?.signal, AbortSignal.timeout(120000)].filter(Boolean)) });
+        }
+        return nativeFetch(resource, init);
+    };
+    modelRuntime.registerProvider(provider, {
+        api:"openai-completions", baseUrl:url.origin,
+        models:[{ id, name:id, input:["text","image"], reasoning:true,
+            contextWindow:128000, maxTokens:8192, cost:zero,
+            compat:{ supportsReasoningEffort:true, supportsStore:false, supportsDeveloperRole:false,
+                ...(url.hostname === "api.deepseek.com" ? {thinkingFormat:"deepseek"} : {}) } }]
+    });
+    await modelRuntime.setRuntimeApiKey(provider, key);
+    const model = modelRuntime.getModel(provider, id);
+    if (!model) fail("model");
+    return {modelRuntime, model};
+}
+
+const zero = {input:0, output:0, cacheRead:0, cacheWrite:0};
+const checkpoint = "mowen.completed";
+const sessionDir = id => join(agentDir, "sessions", id);
+// Pi's findById also filters by the original cwd. This app stores each
+// conversation in its own private directory, independent of the selected folder.
+async function sessionFile(id) {
+    return SessionManager.findById(cwd, id, sessionDir(id)) ?? (await SessionManager.listAll(sessionDir(id))).find(item => item.id === id)?.path;
+}
+
+async function restore({parent, completed, messages}, model) {
+    const dir = sessionDir(chat);
+    mkdirSync(dir, {recursive:true, mode:0o700});
+    const file = await sessionFile(chat);
+    const original = !file && parent && (SessionManager.findById(join(root,"Sessions",parent), parent, sessionDir(parent)) ?? await sessionFile(parent));
+    let manager = file ? SessionManager.open(file, dir, cwd) :
+        SessionManager.create(cwd, dir, {id:chat, parentSession:original || undefined});
+    // forkFrom clones the entire tree. Persist only the selected ancestors, so
+    // later messages never appear in the branch, even on disk or to extensions.
+    if (original) {
+        const source = SessionManager.open(original, sessionDir(parent));
+        const marks = source.getEntries().filter(e => e.type === "custom" && e.customType === checkpoint);
+        const point = marks.findLast(e => e.data === completed.at(-1));
+        if (point) {
+            const path = manager.getSessionFile();
+            const entries = [manager.getHeader(), ...source.getBranch(point.id)];
+            writeFileSync(path, entries.map(e => JSON.stringify(e)).join("\n") + "\n", {flag:"wx",mode:0o600});
+            manager = SessionManager.open(path,dir,cwd);
+        }
+    }
+    // Only completed UI replies can become the next prompt's context.
+    const entries = manager.getEntries();
+    const marks = new Map(entries.filter(e => e.type === "custom" && e.customType === checkpoint)
+        .map(e => [e.data, e.id]));
+    let count = completed.length;
+    while (count > 0 && !marks.has(completed[count-1])) count--;
+    if (count) manager.branch(marks.get(completed[count-1]));
+    else if (entries.length) manager.resetLeaf();
+    for (let i = count * 2; i < completed.length * 2; i++) {
+        const message = messages[i];
+        const entry = {role:message.role, timestamp:Date.now(), content:content(message)};
+        if (entry.role === "assistant") Object.assign(entry, {api:model.api, model:model.id,
+            provider:model.provider, stopReason:"stop", usage:{...zero,totalTokens:0,cost:{...zero,total:0}}});
+        manager.appendMessage(entry);
+        if (i % 2) manager.appendCustomEntry(checkpoint, completed[(i-1)/2]);
+    }
+    return manager;
+}
+
+async function start(request, signature, paths) {
+    const {thinking, policy, mode, key} = request;
+    const {model, modelRuntime} = await connect(request);
+    const chatOnly = mode === "chat";
+    const disabled = chatOnly || policy === "disabled";
+    const tools = disabled ? {tools:[], excludeTools:["*"]} : mode === "read" ? {tools:readTools} :
+        mode === "full" ? {tools:["+grep","+find","+ls"]} : {};
+    const settingsManager = SettingsManager.inMemory({retry:{enabled:false}, providerRetry:{maxRetries:0},
+        defaultProjectTrust:"never", compaction:{enabled:true}});
+    const instruction = disabled ? "此对话已禁用工具。" :
+        (request.trustedFolder ? "项目内普通文件操作已获信任。" : "") +
+        (policy === "ai" ? "其余工具由独立审核或用户批准，危险操作须手动确认。" :
+        policy === "risk" ? "会话目录内的低风险读取可自动执行。" : "其余工具需用户批准。");
+    const review = {identity:request.trustedFolder, runtime:modelRuntime, model, fast:request.fast, decisions:new Map()};
+    const factories = [];
+    if (!disabled && mode !== "read" && config("mcp.json")) factories.push(createMcpExtension());
+    factories.push(pi => guard(pi,disabled ? "disabled" : policy,mode,review));
+    const resourceLoader = new DefaultResourceLoader({
+        cwd, agentDir, settingsManager, noContextFiles:true, noThemes:true, noPromptTemplates:true,
+        noExtensions:true, noSkills:true, additionalExtensionPaths:paths, extensionFactories:factories,
+        appendSystemPrompt:["你是墨问。默认用中文简洁回答。" + instruction + "拒绝后不得绕过。"]
+    });
+    await resourceLoader.reload();
+    if (resourceLoader.getExtensions().errors.length) fail("resources");
+    let sessionManager;
+    try { sessionManager = await restore(request,model); } catch { fail("session"); }
+    const {session} = await createAgentSession({
+        cwd, agentDir, model, modelRuntime, sessionManager, settingsManager, resourceLoader,
+        thinkingLevel:thinking, ...tools
+    });
+    await session.bindExtensions({mode:"rpc", uiContext:approvalUI(session)});
+    // A resumed transcript may have ended with tools disabled. Restore this chat's
+    // coding preset, preserving active extension tools outside the preset.
+    if (!disabled && mode !== "read") {
+        const coding = ["read","bash","edit","write"];
+        const extra = ["grep","find","ls"];
+        const active = session.getActiveToolNames().filter(n => !coding.includes(n) && !extra.includes(n));
+        session.setActiveToolsByName([...coding,...(mode === "full" ? extra : []),...active]);
+    }
+    return {session, modelRuntime, review, key, signature, last:request.completed.at(-1)};
+}
+
+async function run(request) {
+    if (request.probe) {
+        const {modelRuntime,model} = await connect(request);
+        const answer = await modelRuntime.completeSimple(model, {
+            messages:[{role:"user", content:"只回复 OK", timestamp:Date.now()}]
+        }, {maxRetries:0});
+        if (answer.stopReason === "error") modelError(answer.errorMessage);
+        if (!answer.content.some(p => p.type === "text" && p.text.trim())) fail("empty");
+        send({type:"delta",text:"OK"});
+        return;
+    }
+    const {endpoint,model,catalog,thinking,mode,policy,completed,key,compact} = request;
+    const paths = mode === "chat" ? [] : resources();
+    const signature = JSON.stringify([endpoint,model,catalog,mode,policy,request.fast,request.trustedFolder,paths,config("mcp.json"),catalog?.oauth ? config("auth.json") : null]);
+    if (!live || live.signature !== signature || live.last !== completed.at(-1) || live.key !== key) {
+        if (live) { live.session.dispose(); await live.modelRuntime.dispose(); }
+        live = await start(request, signature, paths);
+    }
+    const {session, review} = live;
+    review.intent = request.messages.at(-1)?.text;
+    review.decisions.clear();
+    if (session.thinkingLevel !== thinking) session.setThinkingLevel(thinking);
+    if (compact) {
+        try {
+            await session.compact();
+        } catch (error) {
+            if (error.message === "Nothing to compact (session too small)") fail("compact_short");
+            if (error.message === "Already compacted") fail("compact_done");
+            fail("compact");
+        }
+    } else {
+        let failure;
+        let text = "";
+        const started = new Map();
+        const steering = new Map();
+        onSteer = frame => {
+            if (frame.reply !== request.reply || !session.isStreaming) return;
+            const prompt = "补充要求：" + frame.text;
+            steering.set(prompt,frame.id);
+            session.steer(prompt).catch(() => steering.delete(prompt));
+        };
+        const unsubscribe = session.subscribe(event => {
+            if (event.type === "message_start" && event.message.role === "user") {
+                const value = event.message.content;
+                const key = typeof value === "string" ? value : value[0]?.text;
+                if (steering.has(key)) {
+                    review.intent += "\n" + key;
+                    send({type:"steered",id:steering.get(key)});
+                    steering.delete(key);
+                }
+            }
+            if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
+                text += event.assistantMessageEvent.delta;
+                send({type:"delta",text:event.assistantMessageEvent.delta});
+            }
+            if (event.type === "message_end" && event.message.role === "assistant" && event.message.stopReason === "error")
+                failure = event.message.errorMessage || "model";
+            if (event.type === "tool_execution_start") {
+                started.set(event.toolCallId, {name:event.toolName, at:Date.now()});
+                send({type:"tool", name:event.toolName});
+            }
+            if (event.type === "tool_execution_end") {
+                const item = started.get(event.toolCallId);
+                started.delete(event.toolCallId);
+                if (item) send({type:"step",name:item.name,approval:review.decisions.get(event.toolCallId),ms:Math.max(0,Date.now()-item.at),failed:!!event.isError});
+                send({type:"tool", name:started.values().next().value?.name ?? ""});
+            }
+        });
+        try {
+            const [prompt, ...images] = content(request.messages.at(-1));
+            await session.prompt(prompt.text, {images});
+            if (failure) modelError(failure);
+            if (!text.trim()) fail("empty");
+            live.last = request.reply;
+        } finally { onSteer = undefined; unsubscribe(); if (steering.size) session.clearQueue(); }
+    }
+    session.sessionManager.appendCustomEntry(checkpoint,live.last);
+    const stats = session.getSessionStats();
+    const usage = session.getContextUsage();
+    send({type:"stats",usage:{tokens:stats.tokens.total, context:usage?.tokens ?? null,
+        window:session.model.contextWindow, cost:catalog ? stats.cost : null, calls:stats.toolCalls,
+        compactions:session.sessionManager.getBranch().filter(e => e.type === "compaction").length}});
+}
+
+try {
+    for (;;) {
+        const line = await lines.next();
+        if (line.done) break;
+        await run(JSON.parse(line.value));
+        send({type:"end"});
+    }
+} catch (error) {
+    send({type:"error", code:String(error.code ?? "model")});
+}
+live?.session.dispose();
+input.close();
+process.stdout.write("", () => process.exit(0));

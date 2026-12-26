@@ -1,114 +1,306 @@
-use crate::model::{Chat, Result, Role};
-use reqwest::{Client, Response};
+// An active chat leases a private Pi process. Cancelling the lease kills the process group. No credentials in argv, the environment or chat storage.
+use crate::model::{Chat, Result, Usage};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tokio::sync::mpsc::Sender;
+use std::{path::PathBuf, process::Stdio, time::Duration};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    process::Command,
+    sync::{mpsc::Sender, oneshot},
+};
+use uuid::Uuid;
+
+#[derive(Serialize, Deserialize)]
+pub struct Approval {
+    pub id: Uuid,
+    pub name: String,
+    pub detail: String,
+    #[serde(default)]
+    pub options: Option<Vec<String>>,
+    #[serde(default)]
+    pub extension: bool,
+}
+
+#[derive(Serialize, Default)]
+pub struct Decision {
+    pub allow: bool,
+    pub choice: Option<usize>,
+}
 
 pub enum Event {
     Delta(String),
+    Request(Approval, oneshot::Sender<Decision>),
+    Dismiss(Uuid),
+    Tool(String),
+    Step(crate::model::Step),
+    Steered(Uuid),
+    Stats(Usage),
     End(Result<()>),
 }
-const INVALID: &str = "模型未返回有效的流式回复，请检查接口。";
-const INCOMPLETE: &str = "回复未完成，请重试。";
 
-pub fn body(chat: &Chat) -> Value {
-    let mut messages = Vec::new();
-    // The last pair is the newly started turn. Only its user prompt is sent.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum Frame {
+    Delta { text: String },
+    Approval(Approval),
+    Dismiss { id: Uuid },
+    Tool { name: String },
+    Step(crate::model::Step),
+    Steered { id: Uuid },
+    Stats { usage: Usage },
+    End,
+    Error { code: String },
+}
+
+const INVALID: &str = "Pi 通信中断，请检查运行环境后重试。";
+const MISSING: &str = "内置 Pi 引擎缺失，请重新安装墨问。";
+const WORKER: &str = concat!(
+    include_str!("tool-policy.mjs"),
+    "\n",
+    include_str!("pi-agent.mjs")
+);
+
+pub fn body(chat: &Chat, compact: bool) -> Value {
+    let mut messages = vec![];
+    let mut completed = vec![];
     for (i, pair) in chat.messages.chunks_exact(2).enumerate() {
-        let last = (i + 1) * 2 == chat.messages.len();
+        let last = !compact && (i + 1) * 2 == chat.messages.len();
         if pair[1].interrupted && !last {
             continue;
         }
+        if !last {
+            completed.push(pair[1].id);
+        }
         for m in &pair[..if last { 1 } else { 2 }] {
-            let content = if m.images.is_empty() {
-                json!(m.text)
-            } else {
-                let mut parts = vec![];
-                if !m.text.is_empty() {
-                    parts.push(json!({"type":"text","text":m.text}));
-                }
-                for image in &m.images {
-                    parts.push(json!({"type":"image_url","image_url":{"url":format!("data:image/jpeg;base64,{image}")}}));
-                }
-                Value::Array(parts)
-            };
-            debug_assert!(m.role == Role::User || !last);
-            messages.push(json!({"role":m.role,"content":content}));
+            messages.push(json!({"role":m.role,"text":m.text,"images":m.images,"files":m.files}));
         }
     }
-    json!({"model":chat.service.model,"stream":true,"messages":messages})
+    json!({"workspace":chat.workspace,"endpoint":chat.service.endpoint,"model":chat.service.model,
+           "fast":chat.fast && chat.service.supports_fast(),"thinking":chat.thinking,"policy":chat.policy,"mode":chat.mode,"catalog":chat.service.catalog,
+           "compact":compact,"completed":completed,"parent":chat.parent,"reply":chat.messages.last().map(|m|m.id),"messages":messages})
 }
 
-pub async fn run(client: Client, endpoint: String, key: String, body: Value, tx: Sender<Event>) {
-    let result = async {
-        let response = client
-            .post(endpoint)
-            .bearer_auth(key)
-            .header("Accept", "text/event-stream")
-            .json(&body)
-            .send()
-            .await
-            .map_err(|_| "无法连接模型服务，请检查网络和接口。")?;
-        read(response, &tx).await
+fn reason(code: &str) -> &'static str {
+    match code {
+        "compact_short" => "对话较短，暂无需要压缩的历史。",
+        "compact_done" => "当前上下文已经压缩。",
+        "compact" => "无法压缩当前上下文，请检查可用历史和模型连接。",
+        "session" => "无法读取 Pi 会话，已保留原文件。",
+        "auth" => "请重新登录 Pi 模型服务。",
+        "401" => "认证失败，请检查 API 密钥。",
+        "402" => "账户余额不足，请查看计费。",
+        "403" => "没有模型访问权限。",
+        "404" => "未找到接口或模型，请核对高级设置。",
+        "429" => "请求过于频繁或额度不足。",
+        "resources" => "技能或插件加载失败，请停用后重试。",
+        "ERR_MODULE_NOT_FOUND" => MISSING,
+        "empty" => "模型未返回有效文字。",
+        s if s.starts_with('5') => "服务暂时不可用。",
+        _ => "Pi 请求失败，请核对服务地址、模型、思考强度和网络。",
     }
-    .await;
-    let _ = tx.send(Event::End(result)).await;
 }
 
-async fn read(mut response: Response, tx: &Sender<Event>) -> Result<()> {
-    match response.status().as_u16() {
-        200..=299 => {}
-        401 => return Err("认证失败，请重新复制此服务商的 API 密钥。"),
-        402 => return Err("服务商账户余额不足，请查看计费或切换服务。"),
-        403 => return Err("没有访问权限，请检查模型授权或切换服务。"),
-        404 => return Err("未找到接口或模型，请核对高级设置。"),
-        500..=599 => return Err("模型服务暂时不可用，请稍后重试或切换服务。"),
-        429 => return Err("请求过于频繁或额度不足，请稍后重试。"),
-        _ => return Err("请求失败，请检查接口、模型和图片支持。"),
-    }
-    let mut pending = Vec::new();
-    while let Some(bytes) = response.chunk().await.map_err(|_| INCOMPLETE)? {
-        for byte in bytes {
-            if byte == b'\n' || byte == b'\r' {
-                if !pending.is_empty() && line(&pending, tx).await? {
-                    return Ok(());
-                }
-                pending.clear();
-            } else {
-                if pending.len() >= 4 * 1024 * 1024 {
-                    return Err(INVALID);
-                }
-                pending.push(byte);
+// The child starts in its own process group. Stop also cancels any running tool subprocess.
+struct Group(i32);
+impl Drop for Group {
+    fn drop(&mut self) {
+        // SAFETY: positive pid from a child we just spawned in a dedicated group.
+        if self.0 > 1 {
+            unsafe {
+                libc::kill(-self.0, libc::SIGKILL);
             }
         }
     }
-    if !pending.is_empty() && line(&pending, tx).await? {
-        Ok(())
-    } else {
-        Err(INCOMPLETE)
+}
+
+struct Worker {
+    _group: Group,
+    child: tokio::process::Child,
+    input: tokio::process::ChildStdin,
+    output: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+    idle_since: tokio::time::Instant,
+}
+
+#[derive(Default, Clone)]
+pub struct Slot(std::sync::Arc<tokio::sync::Mutex<Option<Worker>>>);
+
+impl Worker {
+    fn launch(root: &std::path::Path, chat: Uuid, workspace: Option<&str>) -> Result<Self> {
+        #[cfg(test)]
+        let runtime = root.join("Pi");
+        #[cfg(not(test))]
+        let runtime = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent()?.parent().map(|dir| dir.join("Resources/Pi")))
+            .ok_or(MISSING)?;
+        let cwd = if let Some(selected) = workspace {
+            let path = PathBuf::from(selected);
+            if !path.is_dir() || path.canonicalize().ok().as_ref() != Some(&path) {
+                return Err("工作目录已失效，请重新选择。");
+            }
+            path
+        } else {
+            let dir = root.join("Sessions").join(chat.to_string());
+            std::fs::create_dir_all(&dir).map_err(|_| "无法创建 Pi 会话目录。")?;
+            dir
+        };
+        let agent = root.join("Agent");
+        std::fs::create_dir_all(&agent).map_err(|_| "无法创建 Pi 资源目录。")?;
+        let mut child = Command::new(runtime.join("bin/node"))
+            .args(["--input-type=module", "--eval", WORKER])
+            .arg(&runtime)
+            .arg(root)
+            .arg(chat.to_string())
+            .env_clear()
+            .env("HOME", &agent)
+            .env("PI_CODING_AGENT_DIR", &agent)
+            .env(
+                "PATH",
+                format!(
+                    "{}/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin",
+                    runtime.display()
+                ),
+            )
+            .env("LANG", "en_US.UTF-8")
+            .env("PI_SKIP_VERSION_CHECK", "1")
+            .current_dir(cwd)
+            .process_group(0)
+            .kill_on_drop(true)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| MISSING)?;
+        let _group = Group(child.id().ok_or(INVALID)? as i32);
+        let input = child.stdin.take().ok_or(INVALID)?;
+        let output = BufReader::new(child.stdout.take().ok_or(INVALID)?).lines();
+        Ok(Self {
+            _group,
+            child,
+            input,
+            output,
+            idle_since: tokio::time::Instant::now(),
+        })
+    }
+
+    async fn exchange(
+        &mut self,
+        request: Value,
+        tx: &Sender<Event>,
+        mut controls: tokio::sync::mpsc::Receiver<Value>,
+    ) -> Result<()> {
+        let input = &mut self.input;
+        let output = &mut self.output;
+        let write = |v: Value| {
+            let mut data = v.to_string().into_bytes();
+            data.push(b'\n');
+            data
+        };
+        input
+            .write_all(&write(request))
+            .await
+            .map_err(|_| INVALID)?;
+        // Keep reading while a prompt is visible: Pi can time out or abort its dialog.
+        let mut pending: Option<(Uuid, oneshot::Receiver<Decision>)> = None;
+        loop {
+            let line = tokio::select! {
+                Some(frame) = controls.recv() => {
+                    input.write_all(&write(frame)).await.map_err(|_| INVALID)?;
+                    continue;
+                }
+                reply = async { (&mut pending.as_mut().unwrap().1).await }, if pending.is_some() => {
+                    let reply = reply.unwrap_or_default();
+                    let (id, _) = pending.take().unwrap();
+                    input.write_all(&write(json!({"id":id,"allow":reply.allow,"choice":reply.choice}))).await.map_err(|_| INVALID)?;
+                    continue;
+                }
+                _ = tokio::time::sleep(Duration::from_secs(180)), if pending.is_none() => return Err("Pi 等待响应超时。"),
+                line = output.next_line() => line.map_err(|_| INVALID)?.ok_or(INVALID)?,
+            };
+            let event = match serde_json::from_str::<Frame>(&line).map_err(|_| INVALID)? {
+                Frame::Delta { text } => Event::Delta(text),
+                Frame::Tool { name } => Event::Tool(name),
+                Frame::Step(step) => Event::Step(step),
+                Frame::Steered { id } => Event::Steered(id),
+                Frame::Stats { usage } => Event::Stats(usage),
+                Frame::End => return Ok(()),
+                Frame::Error { code } => return Err(reason(&code)),
+                Frame::Approval(approval) => {
+                    if pending.is_some() {
+                        return Err(INVALID);
+                    }
+                    let (send, recv) = oneshot::channel();
+                    pending = Some((approval.id, recv));
+                    Event::Request(approval, send)
+                }
+                Frame::Dismiss { id } => {
+                    if pending.as_ref().is_some_and(|(active, _)| *active == id) {
+                        pending = None;
+                        input
+                            .write_all(&write(json!({"id":id,"allow":false})))
+                            .await
+                            .map_err(|_| INVALID)?;
+                    }
+                    Event::Dismiss(id)
+                }
+            };
+            tx.send(event).await.map_err(|_| INVALID)?;
+        }
     }
 }
 
-async fn line(bytes: &[u8], tx: &Sender<Event>) -> Result<bool> {
-    let Some(raw) = bytes.strip_prefix(b"data:") else {
-        return Ok(false);
-    };
-    let data = std::str::from_utf8(raw).map_err(|_| INVALID)?.trim();
-    if data == "[DONE]" {
-        return Ok(true);
+impl Slot {
+    async fn turn(
+        &self,
+        root: PathBuf,
+        chat: Uuid,
+        request: Value,
+        tx: &Sender<Event>,
+        controls: tokio::sync::mpsc::Receiver<Value>,
+    ) -> Result<()> {
+        let mut slot = self.0.lock().await;
+        // Take ownership until a complete response. A cancelled stream cannot leak into another turn.
+        let mut worker = match slot.take() {
+            Some(mut w) if w.child.id().is_some() => {
+                if w.child.try_wait().ok() == Some(None) {
+                    w
+                } else {
+                    Worker::launch(&root, chat, request["workspace"].as_str())?
+                }
+            }
+            _ => Worker::launch(&root, chat, request["workspace"].as_str())?,
+        };
+        worker.exchange(request, tx, controls).await?;
+        if !chat.is_nil() {
+            let now = tokio::time::Instant::now();
+            worker.idle_since = now;
+            *slot = Some(worker);
+            let weak = std::sync::Arc::downgrade(&self.0);
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(600)).await;
+                if let Some(slot) = weak.upgrade() {
+                    if let Ok(mut idle) = slot.try_lock() {
+                        if idle.as_ref().is_some_and(|w| w.idle_since == now) {
+                            idle.take();
+                        }
+                    }
+                }
+            });
+        }
+        Ok(())
     }
-    let chunk: Value = serde_json::from_str(data).map_err(|_| INVALID)?;
-    let choices = chunk["choices"].as_array().ok_or(INVALID)?;
-    let Some(choice) = choices.first() else {
-        return Ok(false);
-    };
-    if let Some(text) = choice["delta"]["content"].as_str() {
-        tx.send(Event::Delta(text.to_owned()))
-            .await
-            .map_err(|_| INCOMPLETE)?;
-    }
-    match choice["finish_reason"].as_str() {
-        Some("stop") => Ok(true),
-        Some(_) => Err(INCOMPLETE),
-        None => Ok(false),
-    }
+}
+
+pub async fn run(
+    slot: Slot,
+    root: PathBuf,
+    chat: Uuid,
+    key: String,
+    mut request: Value,
+    tx: Sender<Event>,
+    controls: tokio::sync::mpsc::Receiver<Value>,
+) {
+    request["key"] = Value::String(key);
+    let result = slot.turn(root, chat, request, &tx, controls).await;
+    let _ = tx.send(Event::End(result)).await;
 }

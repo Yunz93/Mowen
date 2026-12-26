@@ -7,17 +7,71 @@ import Observation
 package final class ChatStore {
     package private(set) var library = Library()
     package private(set) var failures: [UUID: String] = [:]
+    package private(set) var compactionFailures: [UUID: String] = [:]
+    @ObservationIgnored private var compacting = Set<UUID>()
     package private(set) var storageError: String?
     package private(set) var locked = false
+    package private(set) var fastAvailable = false
+    package let installer: PiRuntime
+    package private(set) var approvals: [UUID: ToolRequest] = [:]
+    package private(set) var tools: [UUID: String] = [:]
+    package private(set) var steering: Set<UUID> = []
+    package var busy: Bool { !active.isEmpty }
     private let backend = Bridge()
     private var active: Set<UUID> = []
     @ObservationIgnored private var polling: Task<Void, Never>?
 
     package init(directory: URL) {
+        installer = PiRuntime(parent: directory)
         if !dispatch(Command(op: "open", directory: directory.path, initial: library)) { locked = true }
     }
 
     package func running(_ id: UUID) -> Bool { active.contains(id) }
+    package func shutdown() { dispatch(Command(op: "shutdown")) }
+    package func setWorkspace(_ url: URL?) {
+        dispatch(Command(op: "workspace", directory: url?.resolvingSymlinksInPath().path))
+    }
+
+    package func setMode(_ mode: ToolMode) { dispatch(Command(op: "mode", mode: mode)) }
+    package func fork(_ reply: UUID) { dispatch(Command(op: "fork", id: reply)) }
+    package func compact(key: String) { dispatch(Command(op: "compact", key: key)) }
+    package func think(_ level: Thinking) { dispatch(Command(op: "thinking", thinking: level)) }
+    package func setPolicy(_ policy: ApprovalPolicy) { dispatch(Command(op: "policy", policy: policy)) }
+    package func decide(chat: UUID, request: UUID, allow: Bool, choice: Int? = nil) {
+        dispatch(Command(op: "decide", id: chat, request: request, allow: allow, choice: choice))
+    }
+    package func setFast(_ enabled: Bool) { dispatch(Command(op: "fast", enabled: enabled)) }
+
+    @discardableResult
+    package func addProject(_ directory: URL, trusted: Bool) -> Bool {
+        dispatch(Command(op: "addproject", directory: directory.path, trusted: trusted))
+    }
+
+    package func trustProject(_ id: UUID, trusted: Bool) {
+        dispatch(Command(op: "trustproject", id: id, trusted: trusted))
+    }
+
+    package func removeProject(_ id: UUID) { dispatch(Command(op: "removeproject", id: id)) }
+    package func projectChat(_ id: UUID) { dispatch(Command(op: "projectchat", id: id)) }
+    package func createInProject() {
+        if let project = library.current.project { projectChat(project) }
+        else { dispatch(Command(op: "project")) }
+    }
+
+    package func newConversation() {
+        if let project = library.current.project { projectChat(project) }
+        else { create() }
+    }
+    @discardableResult
+    package func delegate(_ text: String, key: String) -> Bool {
+        dispatch(Command(op: "delegate", text: text, key: key))
+    }
+    package func enqueue(text: String, images: [Data], files: [Attachment], steer: Bool) -> Bool {
+        dispatch(Command(op: "append", text: text, images: images, files: files, steer: steer))
+    }
+    @discardableResult
+    package func unqueue(_ id: UUID) -> Bool { dispatch(Command(op: "unqueue", id: id)) }
+    package func resume(key: String) { dispatch(Command(op: "resume", key: key)) }
     package func save() { dispatch(Command(op: "save")) }
     package func select(_ id: UUID) { dispatch(Command(op: "select", id: id)) }
     package func create() { dispatch(Command(op: "create")) }
@@ -50,8 +104,8 @@ package final class ChatStore {
     package func retry(key: String) { dispatch(Command(op: "retry", key: key)) }
 
     @discardableResult
-    package func send(text: String, images: [Data], key: String) -> Bool {
-        dispatch(Command(op: "send", text: text, images: images, key: key))
+    package func send(text: String, images: [Data], key: String, files: [Attachment] = []) -> Bool {
+        dispatch(Command(op: "send", text: text, images: images, key: key, files: files))
     }
 
     @discardableResult
@@ -65,6 +119,7 @@ package final class ChatStore {
                 locked = true
                 return false
             }
+            if let available = response.fastAvailable { fastAvailable = available }
             if let snapshot = response.library { library = snapshot }
             for update in updates {
                 guard let index = library.chats.firstIndex(where: { $0.id == update.chat }),
@@ -76,8 +131,29 @@ package final class ChatStore {
             let mapped = Dictionary(uniqueKeysWithValues: errors.compactMap { key, value in
                 UUID(uuidString: key).map { ($0, value) }
             })
-            if failures != mapped { failures = mapped }
+            func byChat<T>(_ raw: [String: T]?) -> [UUID: T] {
+                Dictionary(uniqueKeysWithValues: (raw ?? [:]).compactMap { key, value in
+                    UUID(uuidString: key).map { ($0, value) }
+                })
+            }
+            for (id, usage) in byChat(response.usage) {
+                if let i = library.chats.firstIndex(where: { $0.id == id }), library.chats[i].usage != usage {
+                    library.chats[i].usage = usage
+                }
+            }
+            let pending = byChat(response.approvals)
+            if approvals != pending { approvals = pending }
+            let executing = byChat(response.tools)
+            if tools != executing { tools = executing }
+            // A failed compression has no new reply and must not offer to retry the previous one.
+            if command.op == "compact" { compacting.insert(library.selected) }
+            compacting.formIntersection(running.union(mapped.keys))
+            let notices = mapped.filter { compacting.contains($0.key) }
+            let replies = mapped.filter { !compacting.contains($0.key) }
+            if compactionFailures != notices { compactionFailures = notices }
+            if failures != replies { failures = replies }
             if storageError != response.storageError { storageError = response.storageError }
+            if let ids = response.steering, ids != steering { steering = ids }
             if active != running { active = running }
             if !active.isEmpty && polling == nil { startPolling() }
             return true

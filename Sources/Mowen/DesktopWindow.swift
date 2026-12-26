@@ -8,7 +8,7 @@ final class DesktopWindow {
     weak var window: NSWindow?
     private var resize: Task<Void, Never>?
 
-    func apply(_ layout: WindowLayout, frame: CGRect, pinned: Bool) {
+    func apply(_ layout: WindowLayout, frame: CGRect, pinned: Bool, afterResize: @escaping () -> Void) {
         resize?.cancel()
         window?.level = layout.isMini && pinned ? .floating : .normal
         // Let SwiftUI replace the split view and its minimum size before shrinking.
@@ -17,6 +17,8 @@ final class DesktopWindow {
             guard !Task.isCancelled, let window, !window.styleMask.contains(.fullScreen) else { return }
             window.contentMinSize = layout.minimum
             window.setFrame(frame, display: true)
+            window.contentView?.layoutSubtreeIfNeeded()
+            afterResize()
         }
     }
 }
