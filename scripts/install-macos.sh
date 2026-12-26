@@ -26,12 +26,30 @@ cleanup() {
 
 # Only the known missing notarization is expected. Preserve all system security settings.
 assess() {
-    local result
-    if result=$(LC_ALL=C spctl --assess --verbose=2 "$@" 2>&1); then return; fi
-    if ! grep -qx 'source=Unnotarized Developer ID' <<< "$result"; then
+    local result code
+    unnotarized=0
+    if result=$(LC_ALL=C spctl --assess --verbose=2 "$@" 2>&1); then return; else code=$?; fi
+    if [[ $code != 3 ]] || ! grep -qx 'source=Unnotarized Developer ID' <<< "$result"; then
         printf '%s\n' "$result" >&2
         fail "系统安全检查异常，已停止安装。" "Unexpected macOS security decision. Installation stopped."
     fi
+    unnotarized=1
+}
+
+launch_mowen() {
+    message "正在启动墨问…" "Starting Mowen…"
+    if open -n "$dest"; then return; fi
+    [[ -d "$dest" && ! -L "$dest" ]] ||
+        fail "找不到已安装的墨问。请检查系统安全提示。" "Mowen is missing. Check the macOS security alert."
+    assess --type execute "$dest"
+    if ((unnotarized)); then
+        message "仅当系统提示无法验证且你信任来源时，才在「隐私与安全性」中选择「仍要打开」。" \
+                "Only for an unverified-app warning, if you trust the source, choose Open Anyway in Privacy & Security."
+        open "x-apple.systempreferences:com.apple.preference.security?General" ||
+            message "请手动打开「系统设置 → 隐私与安全性」。" "Open System Settings → Privacy & Security manually."
+        return 1
+    fi
+    fail "墨问已安装，但未能自动启动。请从访达打开。" "Mowen is installed but could not start. Try opening it from Finder."
 }
 
 # Parse the entire installer before starting a piped download.
@@ -74,6 +92,10 @@ main() {
     codesign --verify --strict -R="$signer" "$image"
 
     assess --type open --context context:primary-signature "$image"
+    message "仅移除已验证的安装包副本和应用的下载隔离标记。" \
+            "Removing download quarantine only from the verified image copy and app."
+    # Only touch the verified private copy, never the caller's original DMG.
+    xattr -drs com.apple.quarantine "$image"
     message "正在挂载镜像，复制并验证应用，请稍候…" "Mounting the image, copying and verifying Mowen…"
     mkdir "$mount"
     hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$mount" "$image"
@@ -84,13 +106,15 @@ main() {
     [[ $(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist") == "$version" ]] ||
         fail "应用版本不符。" "Unexpected app version."
     assess --type execute "$app"
+    # Keep unrelated metadata and do not follow symlinks out of the bundle.
+    xattr -drs com.apple.quarantine "$app"
+    codesign --verify --strict --deep "$app"
     hdiutil detach -quiet "$mount"
     mounted=0
     mv -n "$app" "$apps/"
     [[ ! -e "$app" && -d "$dest" ]] || fail "目标已存在，未覆盖。" "Destination already exists. Nothing was overwritten."
-    message "已安装到 ${dest}。请在访达中打开墨问。" "Installed at $dest. Open Mowen in Finder."
-    message "若仅提示无法验证，确认来源后可在「系统设置 → 隐私与安全性」中选择「仍要打开」。" \
-            "For an unverified-app warning only, verify the source, then use System Settings → Privacy & Security → Open Anyway."
+    message "已安装到 ${dest}。" "Installed at $dest."
+    if [[ ${OPEN_APP:-1} != 0 ]]; then launch_mowen; fi
 }
 
 main "$@"

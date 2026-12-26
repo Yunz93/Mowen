@@ -20,13 +20,13 @@
 
 应用和磁盘映像均已使用 Developer ID 签名，**未经 Apple 公证**。如果系统报告恶意软件、应用已损坏，或自动将墨问移入废纸篓，请停止安装并[核对 Apple 的提示说明](https://support.apple.com/zh-cn/102445)。
 
-首次安装可先查看[临时安装脚本](scripts/install-macos.sh)，再在「终端」中执行以下命令。脚本会验证安装包摘要和签名，安装到 `~/Applications/Mowen.app`，无需 sudo，不覆盖该位置已有的应用。
+请先查看[安装脚本](scripts/install-macos.sh)，再在「终端」中执行以下命令。脚本校验摘要和签名后，仅移除安装包副本和应用的下载隔离标记，将墨问安装到 `~/Applications` 并自动启动。无需 sudo，不覆盖已有应用。
 
 ```bash
 curl -fsSL https://mowen.yunz93.dev/install.sh | bash
 ```
 
-从访达打开墨问。若仅提示 Apple 无法验证应用，确认来源可信后，可在「系统设置 → 隐私与安全性」中选择「仍要打开」。
+如需安装后暂不启动，将 `| bash` 换成 `| OPEN_APP=0 bash`。若仅提示 Apple 无法验证应用，确认来源可信后，可在「系统设置 → 隐私与安全性」中选择「仍要打开」。
 
 墨问不会自动迁移旧版 Qingzhou 桌面端的对话和登录凭据。
 

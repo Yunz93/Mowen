@@ -31,11 +31,51 @@ ln -s "$home/missing" "$app"
 reject "Nothing was overwritten" --dmg "$home/bad image.dmg"
 test "$(readlink "$app")" = "$home/missing"
 unlink "$app"
+
+# Exercise launch decisions without sending test dialogs to the user's desktop.
+sed '/^main "\$@"$/d' "$installer" > "$home/functions.sh"
+launch_case() (
+    source "$home/functions.sh"
+    dest="$home"
+    export LC_ALL=C
+    open() {
+        echo "$*" >> "$home/calls"
+        [[ "$1" != -n || "$mode" == success ]]
+    }
+    spctl() {
+        case "$mode" in
+            other) return 0 ;;
+            unnotarized) echo 'source=Unnotarized Developer ID'; return 3 ;;
+            revoked) echo 'source=revoked'; return 3 ;;
+            error) echo 'source=Unnotarized Developer ID'; return 1 ;;
+            *) return 1 ;;
+        esac
+    }
+    launch_mowen
+)
+for mode in success unnotarized other revoked error; do
+    : > "$home/calls"
+    if launch_case > "$home/launch" 2>&1; then
+        test "$mode" = success
+    else
+        test "$mode" != success
+    fi
+    test "$(head -1 "$home/calls")" = "-n $home"
+    if [[ "$mode" == unnotarized ]]; then
+        grep -q '^x-apple.systempreferences:' "$home/calls"
+    else
+        test "$(cat "$home/calls")" = "-n $home"
+    fi
+done
+
 if [[ $# -gt 0 ]]; then
-    HOME="$home" LC_ALL=en_US.UTF-8 /bin/bash -s -- --dmg "$1" < "$installer" > "$home/result"
+    OPEN_APP=0 HOME="$home" LC_ALL=en_US.UTF-8 /bin/bash -s -- --dmg "$1" < "$installer" > "$home/result"
     grep -Fq "Installed at $app" "$home/result"
+    if grep -Fq "Starting Mowen" "$home/result"; then exit 1; fi
     test -x "$app/Contents/MacOS/Mowen"
     codesign --verify --deep --strict "$app"
+    xattr -rs "$app" > "$home/attrs"
+    if grep -q ': com.apple.quarantine$' "$home/attrs"; then exit 1; fi
 else
     mkdir "$app"
 fi

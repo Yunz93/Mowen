@@ -20,13 +20,13 @@ Mowen uses SwiftUI for the interface and Rust for session management and local p
 
 The app and disk image are signed with Developer ID but **have not been notarized by Apple**. If macOS reports malware or damage, or automatically moves Mowen to the Trash, stop and [check the warning](https://support.apple.com/en-us/102445).
 
-For a first install, review the [temporary installer](scripts/install-macos.sh) and run this in Terminal. It checks the DMG checksum and signatures, installs to `~/Applications/Mowen.app` without sudo and leaves any existing copy in that location untouched.
+Review the [installer](scripts/install-macos.sh) before running it in Terminal. It verifies the checksum and signatures, removes the download quarantine flag only from the verified DMG copy and app, then installs Mowen in `~/Applications` and opens it. No sudo is needed. Existing copies are left untouched.
 
 ```bash
 curl -fsSL https://mowen.yunz93.dev/install.sh | bash
 ```
 
-Open Mowen from Finder. For an unverified-app warning only, if you trust the source, use **System Settings → Privacy & Security → Open Anyway**.
+To install without opening Mowen, replace `| bash` with `| OPEN_APP=0 bash`. If macOS only warns that it cannot verify Mowen, confirm the source before selecting **System Settings → Privacy & Security → Open Anyway**.
 
 Mowen does not automatically migrate conversations or credentials from the earlier Qingzhou desktop client.
 
