@@ -5,12 +5,11 @@ export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 umask 077
 
 main() {
-    version=1.0.2
-    expected=ced7b0512c4bf4e839e978dc3f72df45c233084383ae18df96108376b93c1470
+    expected=dc388bb051b3964aed6d1e89a9e1b29d56fa54c9f86f0e97b4b41f02e1016b18
     script=$(mktemp "${TMPDIR:-/tmp}/mowen-install.XXXXXXXX")
     trap 'rm -f -- "$script"' EXIT
     for source in "https://mowen.yunz93.dev/install.sh" \
-                  "https://raw.githubusercontent.com/Yunz93/Mowen/v$version/scripts/install-macos.sh"; do
+                  "https://raw.githubusercontent.com/Yunz93/Mowen/main/scripts/install-macos.sh"; do
         if curl -qfsL --proto '=https' --proto-redir '=https' --max-time 20 -o "$script" "$source" &&
            [[ $(shasum -a 256 "$script" | cut -d' ' -f1) == "$expected" ]]; then
             /bin/bash "$script" "$@"

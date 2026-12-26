@@ -1,19 +1,28 @@
 # 墨问 macOS 安装包
 
-## v1.0.2 临时安装脚本
+## 一键安装与升级
 
-[安装脚本](../scripts/install-macos.sh)仅适用于 v1.0.2 的 LZMA 通用包。一键安装通过 GitHub 获取[启动脚本](../install.sh)，再从官网下载实际安装脚本。如果官网返回 403、超时或内容校验失败，启动脚本自动改从 GitHub 对应版本标签下载。两个来源均无法提供匹配 SHA-256 的脚本时停止。脚本启动后默认从 GitHub 下载 DMG。已下载对应 DMG 时，可在仓库根目录运行以下命令。
+官网和 README 共用[启动脚本](../install.sh)。它先从官网下载[安装脚本](../scripts/install-macos.sh)，遇到 403、超时或校验失败时改用 GitHub main 中的副本。只有 SHA-256 匹配时才执行。
+
+在线安装默认查询 GitHub 最新正式版。再次运行同一条命令会原位更新已签名的墨问。首次安装优先使用 `/Applications`，无写入权限时使用 `~/Applications`。两个位置都有副本时优先更新用户目录。更新后自动打开应用，已运行的实例不会被强制退出，请重启应用载入新版。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Yunz93/Mowen/main/install.sh | bash
+```
+
+已下载的 v1.0.2 通用包可以离线安装。支持 `--dmg 路径` 或 `DMG_FILE`。指定其他正式版本时设置 `RELEASE_TAG=vX.Y.Z`，脚本从对应 Release 获取同名校验文件。设置 `OPEN_APP=0` 跳过启动。
 
 ```bash
 bash scripts/install-macos.sh --dmg "$HOME/Downloads/Mowen-1.0.2-universal.dmg"
 ```
 
-脚本校验固定 SHA-256、Developer ID 团队、应用标识和版本，保留系统安全设置。若 Gatekeeper 拒绝，脚本只接受已知的未公证判定。安装目录为 `~/Applications`，同名应用或符号链接存在时停止。仅对验证过的 DMG 副本和待安装应用清除下载隔离标记，保留原件及其他扩展属性，并再次校验应用签名。安装后自动启动。设置 `OPEN_APP=0` 可跳过启动。启动失败且系统复核返回未公证时，脚本会打开「隐私与安全性」，由用户决定是否放行。出现恶意软件、应用损坏或自动移入废纸篓提示时请停止安装。
+脚本检查 DMG 的 SHA-256、Developer ID、应用标识和版本，仅对验证后的副本移除下载隔离标记。新应用在目标目录内完成准备和验证后才替换旧版，不改动对话、设置或凭据。安装锁阻止并发操作。符号链接和其他同名应用不会被覆盖。换入失败时恢复旧版，若目标已被其他程序占用则保留备份并显示路径。出现恶意软件、损坏或自动移入废纸篓提示时请停止安装。
 
-维护时运行 `bash scripts/test-install-macos.sh` 检查异常输入和防覆盖行为。附加已签名 DMG 的路径可在临时主目录中验证实际安装。更换安装包时需重新核对摘要和签名，同步更新 `scripts/install-macos.sh` 和官网的 `static/mowen/install.sh`。根目录 `install.sh` 的版本和摘要必须与发布标签中的安装脚本一致。用 `shasum -a 256 scripts/install-macos.sh` 计算脚本摘要。上线后用以下命令确认网站返回的脚本与仓库内容一致。
+运行 `bash scripts/test-install-macos.sh` 测试下载切换、版本解析、并发和恢复。附加已签名 DMG 路径可在临时目录测试首次安装和同版覆盖。修改实际安装脚本时，须同步官网仓库的 `static/mowen/install.sh`，并用 `shasum -a 256 scripts/install-macos.sh` 更新根目录 `install.sh` 的摘要。上线后检查两份副本。
 
 ```bash
 curl -fsSL https://mowen.yunz93.dev/install.sh | cmp - scripts/install-macos.sh
+curl -fsSL https://raw.githubusercontent.com/Yunz93/Mowen/main/scripts/install-macos.sh | cmp - scripts/install-macos.sh
 ```
 
 ## 本机与内部验证

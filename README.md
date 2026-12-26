@@ -20,7 +20,7 @@ Mowen uses SwiftUI for the interface and Rust for session management and local p
 
 The app and disk image are signed with Developer ID but **have not been notarized by Apple**. If macOS reports malware or damage, or automatically moves Mowen to the Trash, stop and [check the warning](https://support.apple.com/en-us/102445).
 
-Review the [startup script](install.sh) and [installer](scripts/install-macos.sh) before running it in Terminal. It verifies the checksum and signatures, removes the download quarantine flag only from the verified DMG copy and app, then installs Mowen in `~/Applications` and opens it. No sudo is needed. Existing copies are left untouched.
+Review the [startup script](install.sh) and [installer](scripts/install-macos.sh) before running it in Terminal. The installer checks the download and signatures, clears quarantine only on verified copies and updates Mowen in place. Your chats and settings stay intact. New installs use `/Applications` when writable, otherwise `~/Applications`. No sudo is needed. If Mowen is running, restart it to use the new version.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Yunz93/Mowen/main/install.sh | bash

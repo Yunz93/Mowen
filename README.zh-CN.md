@@ -20,7 +20,7 @@
 
 应用和磁盘映像均已使用 Developer ID 签名，**未经 Apple 公证**。如果系统报告恶意软件、应用已损坏，或自动将墨问移入废纸篓，请停止安装并[核对 Apple 的提示说明](https://support.apple.com/zh-cn/102445)。
 
-请先查看[启动脚本](install.sh)和[安装脚本](scripts/install-macos.sh)，再在「终端」中执行以下命令。脚本校验摘要和签名后，仅移除安装包副本和应用的下载隔离标记，将墨问安装到 `~/Applications` 并自动启动。无需 sudo，不覆盖已有应用。
+请先查看[启动脚本](install.sh)和[安装脚本](scripts/install-macos.sh)，再在「终端」中执行以下命令。脚本会校验安装包和签名，仅清除已验证副本的隔离标记，原位更新墨问，保留对话和设置。首次安装默认使用 `/Applications`，没有写入权限时使用 `~/Applications`，无需 sudo。如果墨问正在运行，重启应用即可使用新版。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Yunz93/Mowen/main/install.sh | bash
