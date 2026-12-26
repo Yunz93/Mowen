@@ -10,13 +10,13 @@
 
 <img src="docs/images/mowen-cover-zh-CN.webp" alt="墨问，使用 SwiftUI 和 Rust 构建的 Pi Agent Mac 原生客户端，展示主窗口和本机技能列表" width="100%">
 
-墨问使用 SwiftUI 构建界面，Rust 管理会话和本地进程。应用内置 Pi 和 Node.js。在「设置 → 软件更新」中可分别检查墨问正式版和墨问签名的兼容 Pi 引擎包。更新在重启后生效，不影响全局命令行环境。界面支持简体中文和英文。
+墨问使用 SwiftUI 构建界面，Rust 管理会话和本地进程。应用内置 Pi 和 Node.js。在「设置 → 软件更新」中可分别检查墨问正式版和墨问签名的兼容 Pi 引擎包。更新面板显示下载与安装进度。重启后可从「墨问 → 版本新特性」重新查看更新说明。更新不影响全局命令行环境。界面支持简体中文和英文。
 
 ## 快速开始
 
 [下载通用版 DMG](https://github.com/Yunz93/Mowen/releases/latest) · [观看演示](https://mowen.yunz93.dev/) · [下载宣传片（1080p）](https://github.com/Yunz93/Mowen/releases/download/v1.2.0/Mowen-Pi-Agent-Mac-v1.2.0-Architecture.mp4)
 
-### 在 macOS 14 及以上版本安装 v1.2.0
+### 在 macOS 14 及以上版本安装 v1.2.1
 
 应用和磁盘映像均已使用 Developer ID 签名，**未经 Apple 公证**。如果系统报告恶意软件、应用已损坏，或自动将墨问移入废纸篓，请停止安装并[核对 Apple 的提示说明](https://support.apple.com/zh-cn/102445)。
 

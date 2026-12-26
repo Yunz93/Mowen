@@ -12,7 +12,7 @@ struct SoftwareUpdates: View {
     @State private var engineUpdate: UpdatePackage?
     @State private var appStatus = ""
     @State private var engineStatus = ""
-    @State private var progress = ""
+    @State private var activity: UpdateActivity?
     @State private var issue = ""
     @State private var task: Task<Void, Never>?
     @State private var installing = false
@@ -48,15 +48,19 @@ struct SoftwareUpdates: View {
             if !issue.isEmpty {
                 Text(issue).foregroundStyle(.red).font(.callout).fixedSize(horizontal: false, vertical: true)
             }
-            HStack {
-                if task != nil {
+            if let activity {
+                UpdateProgressView(activity: activity) { task?.cancel() }
+            } else if task != nil {
+                HStack {
                     ProgressView().controlSize(.small)
-                    Text(progress).font(.callout)
+                    Text(tr("正在检查更新…")).font(.callout)
                     Spacer()
-                    if !installing { Button(tr("取消")) { task?.cancel() } }
-                } else if restartRequired {
-                    Button(tr("重启"), action: restart).disabled(store.busy)
-                } else {
+                    Button(tr("取消")) { task?.cancel() }
+                }
+            } else if restartRequired {
+                Button(tr("重启"), action: restart).disabled(store.busy)
+            } else {
+                HStack {
                     if !store.installer.isBundled {
                         Button(tr("恢复内置 Pi")) { pending = .restore }.buttonStyle(.link).disabled(store.busy)
                     }
@@ -105,7 +109,6 @@ struct SoftwareUpdates: View {
         guard task == nil else { return }
         appStatus = ""; engineStatus = ""; issue = ""
         appUpdate = nil; engineUpdate = nil
-        progress = tr("正在检查更新…")
         task = Task {
             defer { task = nil }
             do {
@@ -137,20 +140,24 @@ struct SoftwareUpdates: View {
         guard task == nil, !store.busy else { return }
         issue = ""
         task = Task {
-            defer { installing = false; task = nil }
+            defer { activity = nil; installing = false; task = nil }
             do {
                 switch action {
                 case .restore:
                     try UpdateInstaller.restoreBundled(runtime: store.installer)
                 case .install(let item):
-                    progress = tr("正在下载更新…")
-                    let archive = try await UpdateFeed.download(item)
+                    let transfer = UpdateActivity(name: action.name)
+                    activity = transfer
+                    let archive = try await UpdateFeed.download(item) { value in
+                        Task { @MainActor in transfer.receive(value) }
+                    }
                     defer { try? FileManager.default.removeItem(at: archive) }
                     try Task.checkCancellation()
                     guard !store.busy else { return }
                     installing = true
-                    progress = tr("正在校验并安装…")
-                    try await UpdateInstaller.install(item, archive: archive, runtime: store.installer)
+                    try await UpdateInstaller.install(item, archive: archive, runtime: store.installer) {
+                        transfer.phase = $0
+                    }
                 }
                 restartRequired = true
                 restart()

@@ -4,6 +4,58 @@ import XCTest
 @testable import Mowen
 
 final class SoftwareUpdatesTests: XCTestCase {
+    func testNoticeIsRememberedOnlyAfterDisplayAndPerAppVersion() throws {
+        let domain = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let first = ReleaseNotice(version: try XCTUnwrap(ReleaseVersion("1.2.0")))
+        let next = ReleaseNotice(version: try XCTUnwrap(ReleaseVersion("1.2.1")))
+        XCTAssertFalse(first.shouldPresent(ready: false, defaults: defaults))
+        XCTAssertTrue(first.shouldPresent(ready: true, defaults: defaults))
+        XCTAssertTrue(first.shouldPresent(ready: true, defaults: defaults))
+        first.markPresented(defaults: defaults)
+        XCTAssertFalse(first.shouldPresent(ready: true, defaults: defaults))
+        XCTAssertTrue(next.shouldPresent(ready: true, defaults: defaults))
+        next.markPresented(defaults: defaults)
+        XCTAssertFalse(first.shouldPresent(ready: true, defaults: defaults))
+    }
+
+    @MainActor
+    func testUpdateProgressDoesNotRegressDuringInstallationOrRetry() {
+        let first = UpdateActivity(name: "Pi 1.11.0")
+        first.receive(DownloadProgress(received: 100))
+        XCTAssertNil(first.bytes.fraction)
+        first.receive(DownloadProgress(received: 200, total: 400))
+        first.receive(DownloadProgress(received: 100, total: 400))
+        XCTAssertEqual(first.bytes.fraction, 0.5)
+        first.phase = .checksum
+        first.receive(DownloadProgress(received: 400, total: 400))
+        XCTAssertEqual(first.bytes.received, 200)
+        let retry = UpdateActivity(name: first.name)
+        XCTAssertEqual(retry.bytes.received, 0)
+        XCTAssertNil(retry.phase)
+    }
+
+    @MainActor
+    func testNotesAndProgressFitMiniAndStandardWindows() throws {
+        let notice = ReleaseNotice(version: try XCTUnwrap(ReleaseVersion("1.2.0")))
+        for compact in [true, false] {
+            let width: CGFloat = compact ? 326 : 480
+            let notes = NSHostingView(rootView: WhatsNew(notice: notice, compact: compact, close: {}))
+            XCTAssertEqual(notes.fittingSize.width, width, accuracy: 1)
+            XCTAssertLessThanOrEqual(notes.fittingSize.height, compact ? 392 : 510)
+            let activity = UpdateActivity(name: "Mowen 1.12.34")
+            activity.receive(DownloadProgress(received: 100_000_000, total: 200_000_000))
+            for phase in [nil, .checksum, .unpacking, .signature, .engineProbe, .installing] as [InstallPhase?] {
+                activity.phase = phase
+                let view = UpdateProgressView(activity: activity, cancel: {})
+                    .frame(width: width - 2 * InkLayout.panelInset(compact))
+                let host = NSHostingView(rootView: view)
+                XCTAssertLessThan(host.fittingSize.height, 105)
+            }
+        }
+    }
+
     @MainActor
     func testUpdatePanelsFitBothSizes() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

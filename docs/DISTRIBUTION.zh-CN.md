@@ -10,10 +10,10 @@
 curl -fsSL https://raw.githubusercontent.com/Yunz93/Mowen/main/install.sh | bash
 ```
 
-直接运行上方命令会自动安装最新正式版。已有 v1.2.0 通用包时，可用下方命令指定本地镜像，脚本仍需联网获取该版本的 SHA-256 校验文件。也可以通过 `DMG_FILE` 传入路径，设置 `OPEN_APP=0` 跳过启动。仅在手动提供镜像且省略 `RELEASE_TAG` 时，脚本使用内置的 v1.0.2 离线校验值。
+直接运行上方命令会自动安装最新正式版。已有 v1.2.1 通用包时，可用下方命令指定本地镜像，脚本仍需联网获取该版本的 SHA-256 校验文件。也可以通过 `DMG_FILE` 传入路径，设置 `OPEN_APP=0` 跳过启动。仅在手动提供镜像且省略 `RELEASE_TAG` 时，脚本使用内置的 v1.0.2 离线校验值。
 
 ```bash
-RELEASE_TAG=v1.2.0 bash scripts/install-macos.sh --dmg "$HOME/Downloads/Mowen-1.2.0-universal.dmg"
+RELEASE_TAG=v1.2.1 bash scripts/install-macos.sh --dmg "$HOME/Downloads/Mowen-1.2.1-universal.dmg"
 ```
 
 脚本检查 DMG 的 SHA-256、Developer ID、应用标识和版本，仅对验证后的副本移除下载隔离标记。新应用在目标目录内完成准备和验证后才替换旧版，不改动对话、设置或凭据。安装锁阻止并发操作。符号链接和其他同名应用不会被覆盖。换入失败时恢复旧版，若目标已被其他程序占用则保留备份并显示路径。出现恶意软件、损坏或自动移入废纸篓提示时请停止安装。

@@ -41,6 +41,7 @@ struct Composer: View {
     let append: (Bool) -> Void
     let canSteer: Bool
     @State private var showingApproval = false
+    @State private var shortPolicy = false
     @State private var managingTemplates = false
     @State private var choices: [QuickAction] = []
     @State private var matched = ""
@@ -75,17 +76,15 @@ struct Composer: View {
                     modelButton
                     policyButton(iconOnly: true)
                 } else {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 6) {
-                            modelButton
-                            policyButton(iconOnly: false)
-                        }.fixedSize()
-                        HStack(spacing: 8) {
-                            modelButton
-                            policyButton(iconOnly: true)
-                        }
+                    // Measure the available row once, not two complete button
+                    // trees on every focus or enabled-state change.
+                    HStack(spacing: 6) {
+                        modelButton
+                        policyButton(iconOnly: shortPolicy)
+                        Spacer(minLength: 0)
                     }
-                    Spacer(minLength: 1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: Bool.self) { $0.size.width < 320 } action: { shortPolicy = $0 }
                 }
                 if running && !empty {
                     if supplemental {

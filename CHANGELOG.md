@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.1
+
+- Track Mowen and Pi downloads by size and percentage when the server supplies a total. Follow verification, extraction and installation as they happen.
+- Read release notes the first time you open each version. Choose **Mowen → What’s New** to see them again.
+- Reduced pauses when opening and closing the right sidebar, especially in narrow windows. Closing the drawer restores the cursor or selection in your draft.
+
 ## 1.2.0
 
 - Create, edit and delete prompt templates for one project or all chats. Existing project commands appear alongside built-in templates. Selecting a template fills the draft so you can review it before sending.

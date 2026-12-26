@@ -654,7 +654,11 @@
 "可更新到 %@" = "Version %@ available";
 "正在检查更新…" = "Checking for updates…";
 "正在下载更新…" = "Downloading update…";
-"正在校验并安装…" = "Verifying and installing…";
+"正在校验下载文件…" = "Checking download integrity…";
+"正在解压更新包…" = "Unpacking the update…";
+"正在验证签名和版本…" = "Verifying the signature and version…";
+"正在检查引擎兼容性…" = "Checking engine compatibility…";
+"正在安装更新…" = "Installing the update…";
 "仅安装墨问签名的兼容引擎，重启后生效。" = "Only compatible engines signed by Mowen are installed. Restart to apply.";
 "恢复内置 Pi" = "Restore bundled Pi";
 "确认并重启" = "Confirm and Restart";
@@ -776,3 +780,11 @@
 "此范围已有同名模板。" = "A template with that name already exists in this scope.";
 "模板已变动，请重新打开。" = "Templates have changed. Please reopen the editor.";
 "模板库已超过 4 MB。" = "Templates exceed the 4 MB limit.";
+"版本新特性" = "What’s New";
+"墨问 %@ 新特性" = "What’s New in Mowen %@";
+"更新进度一目了然" = "Follow updates as they happen";
+"下载墨问和 Pi 时查看已下载大小和进度，随后跟踪校验和安装状态。" = "See how much of Mowen or Pi has downloaded, then follow verification and installation.";
+"右栏开合更流畅" = "Smoother sidebar transitions";
+"窄窗口中，右栏会覆盖在对话上方。收起右栏后，可以从原来的光标或选区继续输入。" = "In narrow windows, the sidebar opens over your chat. Close it to resume typing at the same cursor position or selection.";
+"随时查看更新说明" = "Revisit release notes";
+"每个版本首次启动时显示一次。之后可在「墨问」菜单中选择「版本新特性」重新查看。" = "These notes appear once per version. To see them again, choose What’s New from the Mowen menu.";

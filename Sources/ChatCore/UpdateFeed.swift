@@ -104,13 +104,21 @@ package struct UpdateFeed {
         return try UpdatePackage(product: product, version: version, release: release, digest: record.sha256)
     }
 
-    package static func download(_ package: UpdatePackage) async throws -> URL {
+    package static func download(_ package: UpdatePackage,
+                                 progress: @escaping @Sendable (DownloadProgress) -> Void) async throws -> URL {
         let request = URLRequest(url: asset(package.name, release: package.release), timeoutInterval: 90)
-        let (file, response) = try await session.download(for: request)
-        guard try checked(response) == 200 else {
+        let observer = UpdateDownloadObserver(report: progress)
+        let (file, response) = try await session.download(for: request, delegate: observer)
+        do {
+            try Task.checkCancellation()
+            guard try checked(response) == 200 else { throw SetupError("更新包下载失败，请重试。") }
+            if let count = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                progress(DownloadProgress(received: Int64(count), total: response.expectedContentLength))
+            }
+            return file
+        } catch {
             try? FileManager.default.removeItem(at: file)
-            throw SetupError("更新包下载失败，请重试。")
+            throw error
         }
-        return file
     }
 }

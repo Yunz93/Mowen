@@ -211,9 +211,19 @@ struct ChatInspector: View {
         .onChange(of: store.workspaceRuns(for: chat)) { previous, current in
             if !previous.isSubset(of: current) { revision = UUID() }
         }
-        .onChange(of: chat.workspace, initial: true) {
-            do { root = try store.installer.workspace(for: chat); problem = nil }
-            catch { root = nil; problem = tr("无法打开工作目录，请重新选择。") }
+        .task(id: chat.workspace) {
+            root = nil
+            problem = nil
+            let current = chat
+            let runtime = store.installer
+            // A project may live on a slow or disconnected volume.
+            let lookup = Task.detached(priority: .userInitiated) { try runtime.workspace(for: current) }
+            let result = await lookup.result
+            guard !Task.isCancelled, current.id == chat.id, current.workspace == chat.workspace else { return }
+            switch result {
+            case .success(let url): root = url
+            case .failure: problem = tr("无法打开工作目录，请重新选择。")
+            }
         }
         .inkConfirmation(tr("恢复默认会话目录"), isPresented: $resetting, symbol: "folder",
                          confirm: tr("恢复默认"), message: tr("将结束当前终端。Pi 下次使用会话文件夹，原目录中的文件不受影响。")) {

@@ -2,7 +2,7 @@ import SwiftUI
 import ChatCore
 
 enum Panel: String, Identifiable {
-    case search, appearance, updates, configuration, models, welcome, projectSetup, checkpoints, pi, mcp, compactContext, delegate, fullScreenNotice
+    case search, appearance, whatsNew, updates, configuration, models, welcome, projectSetup, checkpoints, pi, mcp, compactContext, delegate, fullScreenNotice
     var id: String { rawValue }
 }
 
@@ -38,6 +38,9 @@ struct MowenApp: App {
                     .disabled(store.locked || panel != nil)
             }
             CommandGroup(after: .appInfo) {
+                if ReleaseNotice.installed != nil {
+                    Button(tr("版本新特性")) { panel = .whatsNew }.disabled(panel != nil)
+                }
                 Button(tr("检查更新…")) { panel = .updates }.disabled(panel != nil)
             }
             CommandGroup(replacing: .appSettings) {
@@ -72,6 +75,7 @@ enum MiniLayout {
 struct ChatWindow: View {
     let store: ChatStore
     @Binding var panel: Panel?
+    var releaseNotice: ReleaseNotice? = .installed
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -85,7 +89,6 @@ struct ChatWindow: View {
     @State private var reverseAfterResize = false
     @State private var folded = false
     @AppStorage("inspectorPinned") private var inspectorPinned = false
-    @AppStorage("inspectorWasOpen") private var inspectorWasOpen = false
     @AppStorage("inspectorWidth") private var inspectorWidth = 0.0
     @State private var dividerOffset: CGFloat = 0
     @State private var followingBeforeDrag: Bool?
@@ -229,7 +232,6 @@ struct ChatWindow: View {
                                 .onDisappear(perform: clearDividerDrag)
                             }
                         }
-                        .transition(.move(edge: .trailing))
                 }
             }
             .onChange(of: proxy.size) {
@@ -256,6 +258,10 @@ struct ChatWindow: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
             sessions.prune([])
         }
+        // Persist only the next-launch preference, outside the animated transaction.
+        .onChange(of: inspectorPinned && inspectorOpen) { _, restore in
+            UserDefaults.standard.set(restore, forKey: "inspectorWasOpen")
+        }
         .onChange(of: pinned) { if mini { desktop.window?.level = pinned ? .floating : .normal } }
         .onChange(of: chat.id, initial: true) {
             warning = nil
@@ -278,13 +284,18 @@ struct ChatWindow: View {
         .onAppear {
             restoreDrafts()
             QuitGuard.check = { prepareQuit() }
-            inspectorOpen = inspectorPinned && inspectorWasOpen
+            inspectorOpen = inspectorPinned && UserDefaults.standard.bool(forKey: "inspectorWasOpen")
             if Provider.needsWelcome(seen: seenGuide, locked: store.locked, library: store.library),
-               !access.allows(chat.service) { panel = .welcome }
+               !access.allows(chat.service) {
+                panel = .welcome
+            } else {
+                presentReleaseNotice()
+            }
         }
         .inkSheet(item: $panel, onDismiss: {
             pending = nil
             connected = access.allows(chat.service)
+            presentReleaseNotice()
             if !drawerOpen, panel == nil {
                 focusComposer(selection: savedCaret?.chat == chat.id ? savedCaret?.range : nil)
                 savedCaret = nil
@@ -378,21 +389,20 @@ struct ChatWindow: View {
     }
 
     private func toggleInspector() {
-        let pinnedChat = following ? chat.id : nil
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18), completionCriteria: .removed) {
+        desktop.transitionInspector(reduceMotion: reduceMotion || windowChange != nil) {
             inspectorOpen.toggle()
-            inspectorWasOpen = inspectorOpen
-        } completion: {
-            if pinnedChat == chat.id { resizeFollowID = UUID() }
+            if following { resizeFollowID = UUID() }
         }
     }
 
     private func updateDrawerFocus(_ opening: Bool) {
         if opening {
+            desktop.drawerComposer = nil
             if typing, let editor = desktop.window?.firstResponder as? NSTextView {
+                desktop.drawerComposer = editor.delegate as? NSTextField
                 savedCaret = (chat.id, editor.selectedRange())
             }
-            typing = false
+            // Disabling the workspace already releases its field editor.
             drawerOpen = true
             return
         }
@@ -400,8 +410,14 @@ struct ChatWindow: View {
         drawerOpen = false
         let range = savedCaret?.chat == chat.id ? savedCaret?.range : nil
         savedCaret = nil
-        guard panel == nil else { return }
-        focusComposer(selection: range)
+        let id = chat.id
+        // Wait for the workspace to be enabled before asking for its field editor.
+        DispatchQueue.main.async { [weak field = desktop.drawerComposer] in
+            guard !drawerOpen, chat.id == id, panel == nil else { return }
+            if let field, let range,
+               desktop.restoreComposer(field, text: drafts[id]?.text ?? "", selection: range) { return }
+            focusComposer(selection: range)
+        }
     }
 
     private func focusComposer(selection range: NSRange? = nil) {
@@ -423,8 +439,18 @@ struct ChatWindow: View {
         }
     }
 
+    private func presentReleaseNotice() {
+        guard let notice = releaseNotice,
+              notice.shouldPresent(ready: !store.locked && panel == nil && !drawerOpen) else { return }
+        panel = .whatsNew
+    }
+
     @ViewBuilder private func sheet(_ item: Panel) -> some View {
         switch item {
+        case .whatsNew:
+            if let notice = releaseNotice {
+                WhatsNew(notice: notice, compact: mini) { panel = nil }
+            }
         case .fullScreenNotice:
             ActionDialog(title: tr("切换窗口模式"), symbol: "rectangle.on.rectangle", confirm: tr("知道了"),
                          compact: mini, notice: true, action: { panel = nil }) {

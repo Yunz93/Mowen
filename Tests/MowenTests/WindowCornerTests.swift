@@ -5,6 +5,52 @@ import XCTest
 
 final class WindowCornerTests: XCTestCase {
     @MainActor
+    func testDrawerRestoresOnlyTheOriginalDraftSelection() throws {
+        _ = NSApplication.shared
+        let desktop = DesktopWindow()
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 440, height: 80),
+                              styleMask: .titled, backing: .buffered, defer: false)
+        desktop.window = window
+        let text = "Draft 草稿 keep selection"
+        let field = NSTextField(string: text)
+        field.frame = CGRect(x: 10, y: 10, width: 380, height: 28)
+        let range = NSRange(location: 6, length: 2)
+        XCTAssertFalse(desktop.restoreComposer(field, text: text, selection: range))
+        window.contentView?.addSubview(field)
+        XCTAssertFalse(desktop.restoreComposer(field, text: "other", selection: range))
+        XCTAssertFalse(desktop.restoreComposer(field, text: text, selection: NSRange(location: 99, length: 1)))
+        for _ in 0..<6 {
+            window.makeFirstResponder(nil)
+            XCTAssertTrue(desktop.restoreComposer(field, text: text, selection: range))
+            XCTAssertEqual(try XCTUnwrap(field.currentEditor() as? NSTextView).selectedRange(), range)
+        }
+    }
+
+    @MainActor
+    func testInspectorTransitionPreservesWindowAndHonorsReducedMotion() throws {
+        _ = NSApplication.shared
+        let desktop = DesktopWindow()
+        for width in [920, 1120] {
+            let rect = CGRect(x: 0, y: 0, width: width, height: 640)
+            let window = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+            window.alphaValue = 0
+            window.contentView?.wantsLayer = true
+            window.orderFront(nil)
+            defer { window.orderOut(nil) }
+            desktop.window = window
+            let layer = try XCTUnwrap(window.contentView?.layer)
+            var open = false
+            desktop.transitionInspector(reduceMotion: true) { open.toggle() }
+            XCTAssertTrue(open)
+            XCTAssertNil(layer.animation(forKey: kCATransition))
+            desktop.transitionInspector(reduceMotion: false) { open.toggle() }
+            XCTAssertFalse(open)
+            XCTAssertEqual((layer.animation(forKey: kCATransition) as? CATransition)?.type, .fade)
+            XCTAssertEqual(window.frame.size, rect.size)
+        }
+    }
+
+    @MainActor
     func testWindowMaterialsRespectTransparencyWithoutResizingControls() {
         _ = NSApplication.shared
         func effects(in view: NSView) -> [NSVisualEffectView] {

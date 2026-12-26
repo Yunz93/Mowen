@@ -29,6 +29,19 @@ extension View {
 @MainActor
 final class DesktopWindow {
     weak var window: NSWindow?
+    weak var drawerComposer: NSTextField?
+
+    // AppKit selects all on focus. Restore the range on the attached editor
+    // in the same turn, before the next keystroke can replace the draft.
+    func restoreComposer(_ field: NSTextField, text: String, selection: NSRange) -> Bool {
+        guard let window, field.window === window, field.isEnabled, field.stringValue == text,
+              selection.location <= text.utf16.count, selection.length <= text.utf16.count - selection.location,
+              window.makeFirstResponder(field), let editor = field.currentEditor() as? NSTextView,
+              !editor.hasMarkedText(), editor.string == text else { return false }
+        editor.setSelectedRange(selection)
+        return true
+    }
+
     private var standardBacking: (color: NSColor, opaque: Bool, transparentTitle: Bool)?
 
     // SwiftUI clips the contents, but the window behind them must also be clear.
@@ -48,14 +61,25 @@ final class DesktopWindow {
         }
     }
 
+    func transitionInspector(reduceMotion: Bool, change: () -> Void) {
+        if !reduceMotion { crossfade(duration: 0.15) }
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction, change)
+    }
+
+    // Composite the old and new layers without reflowing text on each frame.
+    private func crossfade(duration: TimeInterval) {
+        guard let window, window.isVisible, !window.isMiniaturized, !window.inLiveResize else { return }
+        let fade = CATransition()
+        fade.type = .fade
+        fade.duration = duration
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        window.contentView?.layer?.add(fade, forKey: kCATransition)
+    }
+
     func apply(_ layout: WindowLayout, change: WindowTransition, pinned: Bool, afterResize: @escaping () -> Void) {
-        // Crossfade the layer tree without rasterizing the transcript on the main thread.
-        if change.animated {
-            let fade = CATransition()
-            fade.type = .fade
-            fade.duration = WindowTransition.duration * 0.65
-            window?.contentView?.layer?.add(fade, forKey: "windowMode")
-        }
+        if change.animated { crossfade(duration: WindowTransition.duration * 0.65) }
         setMiniBacking(layout.isMini)
         window?.level = layout.isMini && pinned ? .floating : .normal
         // Let SwiftUI install the fixed viewport before the first resize notification.

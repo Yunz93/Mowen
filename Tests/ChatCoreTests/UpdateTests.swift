@@ -9,6 +9,15 @@ final class UpdateTests: XCTestCase {
         return root
     }
 
+    func testTransferUsesKnownLengthsOnly() {
+        XCTAssertNil(DownloadProgress().fraction)
+        XCTAssertNil(DownloadProgress(received: 100, total: -1).fraction)
+        XCTAssertNil(DownloadProgress(received: 101, total: 100).fraction)
+        XCTAssertEqual(DownloadProgress(received: -1, total: 20).fraction, 0)
+        XCTAssertEqual(DownloadProgress(received: 30, total: 40).fraction, 0.75)
+        XCTAssertEqual(DownloadProgress(received: 40, total: 40).fraction, 1)
+    }
+
     func testStableTagsAndIndependentVersions() throws {
         let version = try XCTUnwrap(ReleaseVersion("1.10.2"))
         XCTAssertGreaterThan(version, try XCTUnwrap(ReleaseVersion("1.9.101")))

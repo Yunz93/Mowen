@@ -261,6 +261,35 @@ extension InteractionTests {
     }
 
     @MainActor
+    func testResizingModelAndApprovalControlsKeepsDraftEditorAndSelection() async throws {
+        let runtime = PiRuntime(parent: try folder())
+        let palette = Palette(.light, accent: .clay, glass: false)
+        let host = NSHostingView(rootView: QueuePreview(runtime: runtime, compact: false, palette: palette))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 720, height: 200),
+                              styleMask: .titled, backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+        func editorField(in view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.isEditable { return field }
+            return view.subviews.lazy.compactMap { editorField(in: $0) }.first
+        }
+        host.layoutSubtreeIfNeeded()
+        let field = try XCTUnwrap(editorField(in: host))
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        let selection = NSRange(location: 2, length: 2)
+        editor.setSelectedRange(selection)
+        for width: CGFloat in [440, 720, 496, 720] {
+            window.setContentSize(CGSize(width: width, height: 200))
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(50))
+            XCTAssertTrue(editorField(in: host) === field)
+            XCTAssertTrue(field.currentEditor() === editor)
+            XCTAssertEqual(editor.selectedRange(), selection)
+        }
+    }
+
+    @MainActor
     func testQueueAndSteeringControlsFitStandardAndMiniWindows() async throws {
         let runtime = PiRuntime(parent: try folder())
         for width: CGFloat in [326, 440, 720] {

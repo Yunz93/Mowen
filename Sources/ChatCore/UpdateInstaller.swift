@@ -103,7 +103,8 @@ package enum UpdateInstaller {
         guard renamex_np(staged.path, destination.path, UInt32(RENAME_SWAP)) == 0 else { throw blocked }
     }
 
-    package static func install(_ package: UpdatePackage, archive: URL, runtime: PiRuntime) async throws {
+    package static func install(_ package: UpdatePackage, archive: URL, runtime: PiRuntime,
+                                progress: @MainActor @Sendable (InstallPhase) -> Void) async throws {
         let app = Bundle.main.bundleURL
         let isApp = package.product == .app
         let local = isApp ? Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String : runtime.activeVersion
@@ -113,16 +114,20 @@ package enum UpdateInstaller {
                   files.isWritableFile(atPath: app.deletingLastPathComponent().path),
                   !app.path.contains("/AppTranslocation/") else { throw blocked }
         }
+        await progress(.checksum)
         try checkDigest(archive, expected: package.digest)
         let stage = try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                   appropriateFor: isApp ? app : runtime.parent, create: true)
         defer { try? files.removeItem(at: stage) }
         try Task.checkCancellation()
+        await progress(.unpacking)
         try run("/usr/bin/ditto", ["-x", "-k", archive.path, stage.path])
         let candidate = stage.appendingPathComponent(package.product.bundleName)
+        await progress(.signature)
         try verify(candidate, product: package.product, version: package.version)
         try Task.checkCancellation()
         if isApp {
+            await progress(.installing)
             // An external installer might have upgraded the app during the download.
             let info = try Data(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
             guard let disk = try PropertyListSerialization.propertyList(from: info, format: nil) as? [String: Any],
@@ -131,10 +136,12 @@ package enum UpdateInstaller {
                   try app.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false else { throw blocked }
             try exchange(candidate, with: app)
         } else {
+            await progress(.engineProbe)
             let probe = PiRuntime(probe: stage.appendingPathComponent("probe"),
                                   runtime: candidate.appendingPathComponent("Contents/Resources/Pi"), version: package.version)
             guard try await !probe.catalog().providers.isEmpty else { throw invalid }
             try Task.checkCancellation()
+            await progress(.installing)
             try installEngine(candidate, version: package.version, parent: runtime.parent)
         }
     }
