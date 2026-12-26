@@ -18,6 +18,10 @@ reject() {
     grep -Fq "$expected" "$home/result" || { cat "$home/result"; exit 1; }
 }
 
+# A connection interrupted inside main must not start an installation.
+sed '/^    mkdir -p "\$apps"/q' "$installer" > "$home/partial.sh"
+if HOME="$home" /bin/bash < "$home/partial.sh" 2>/dev/null; then exit 1; fi
+test ! -e "$apps"
 reject "Usage:" --unknown
 reject "Disk image not found" --dmg "$home/missing"
 printf 'invalid' > "$home/bad image.dmg"
@@ -28,7 +32,7 @@ reject "Nothing was overwritten" --dmg "$home/bad image.dmg"
 test "$(readlink "$app")" = "$home/missing"
 unlink "$app"
 if [[ $# -gt 0 ]]; then
-    HOME="$home" LC_ALL=en_US.UTF-8 /bin/bash "$installer" --dmg "$1" > "$home/result"
+    HOME="$home" LC_ALL=en_US.UTF-8 /bin/bash -s -- --dmg "$1" < "$installer" > "$home/result"
     grep -Fq "Installed at $app" "$home/result"
     test -x "$app/Contents/MacOS/Mowen"
     codesign --verify --deep --strict "$app"

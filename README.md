@@ -23,7 +23,7 @@ The app and disk image are signed with Developer ID but **have not been notarize
 For a first install, review the [temporary installer](scripts/install-macos.sh) and run this in Terminal. It checks the DMG checksum and signatures, installs to `~/Applications/Mowen.app` without sudo and leaves any existing copy in that location untouched.
 
 ```bash
-mowen_installer=$(curl -qfsSL --proto '=https' https://raw.githubusercontent.com/Yunz93/Mowen/40cbaadbf699e139ca1d650029a2883f01a9c50a/scripts/install-macos.sh) && /bin/bash -c "$mowen_installer"
+curl -fsSL https://mowen.yunz93.dev/install.sh | bash
 ```
 
 Open Mowen from Finder. For an unverified-app warning only, if you trust the source, use **System Settings → Privacy & Security → Open Anyway**.

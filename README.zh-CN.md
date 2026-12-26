@@ -23,7 +23,7 @@
 首次安装可先查看[临时安装脚本](scripts/install-macos.sh)，再在「终端」中执行以下命令。脚本会验证安装包摘要和签名，安装到 `~/Applications/Mowen.app`，无需 sudo，不覆盖该位置已有的应用。
 
 ```bash
-mowen_installer=$(curl -qfsSL --proto '=https' https://raw.githubusercontent.com/Yunz93/Mowen/40cbaadbf699e139ca1d650029a2883f01a9c50a/scripts/install-macos.sh) && /bin/bash -c "$mowen_installer"
+curl -fsSL https://mowen.yunz93.dev/install.sh | bash
 ```
 
 从访达打开墨问。若仅提示 Apple 无法验证应用，确认来源可信后，可在「系统设置 → 隐私与安全性」中选择「仍要打开」。
