@@ -1558,8 +1558,12 @@ fn removing_project_cleans_only_its_generated_files() {
     fs::write(&file, "original").unwrap();
     fs::write(reports.join("other.json"), "preserve").unwrap();
     fs::write(reports.join("enabled"), "on").unwrap();
+    fs::write(reports.join("actions.txt"), "legacy").unwrap();
+    fs::write(reports.join("templates.json"), "[]").unwrap();
     app.execute(Command::RemoveProject { id }).unwrap();
     assert!(!file.exists() && !reports.join("enabled").exists());
+    assert!(!reports.join("actions.txt").exists());
+    assert!(!reports.join("templates.json").exists());
     assert!(reports.join("other.json").is_file());
     assert!(workspace.is_dir());
 }

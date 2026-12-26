@@ -1,8 +1,92 @@
 import SwiftUI
 import XCTest
+@testable import ChatCore
 @testable import Mowen
 
 final class WindowCornerTests: XCTestCase {
+    @MainActor
+    func testWindowMaterialsRespectTransparencyWithoutResizingControls() {
+        _ = NSApplication.shared
+        func effects(in view: NSView) -> [NSVisualEffectView] {
+            if let effect = view as? NSVisualEffectView { return [effect] }
+            return view.subviews.flatMap { effects(in: $0) }
+        }
+        for scheme in [ColorScheme.light, .dark] {
+            for (enabled, reduced) in [(true, false), (false, false), (true, true)] {
+                let palette = Palette(scheme, accent: .clay, glass: enabled, reduceTransparency: reduced)
+                let visible = enabled && !reduced
+                XCTAssertEqual(palette.glass, visible)
+                for surface in [WindowBackdrop.Surface.main, .mini, .sheet] {
+                    let host = NSHostingView(rootView: WindowBackdrop(surface: surface)
+                        .frame(width: 400, height: 300).environment(\.inkPalette, palette))
+                    host.frame.size = host.fittingSize
+                    host.layoutSubtreeIfNeeded()
+                    let layers = effects(in: host)
+                    XCTAssertEqual(layers.count, visible ? 1 : 0)
+                    for layer in layers {
+                        XCTAssertEqual(layer.blendingMode, .behindWindow)
+                        XCTAssertEqual(layer.state, .active)
+                    }
+                }
+                let tools = Color.clear.frame(width: 108, height: 27).glassToolbar()
+                    .environment(\.inkPalette, palette)
+                XCTAssertEqual(NSHostingView(rootView: tools).fittingSize, CGSize(width: 108, height: 27))
+            }
+        }
+    }
+
+    @MainActor
+    func testViewportLaysOutContentAtDestinationThroughoutResize() throws {
+        _ = NSApplication.shared
+        let source = CGRect(x: 10, y: 10, width: 1000, height: 700)
+        let window = NSWindow(contentRect: source, styleMask: .borderless, backing: .buffered, defer: true)
+        var layout = WindowLayout()
+        let target = layout.toggle(from: source, visibleScreens: [source], currentScreen: source)
+        let change = WindowTransition(window: window, frame: target, reduceMotion: false)
+        XCTAssertFalse(change.animated, "A hidden window should settle immediately")
+        for width in [1000.0, 660.0, 400.0] {
+            let content = Color.white.windowViewport(change, layout: layout)
+                .frame(width: width, height: 620)
+            let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(ImageRenderer(content: content).cgImage))
+            let leading = bitmap.pixelsWide - Int(target.width)
+            XCTAssertEqual(try XCTUnwrap(bitmap.colorAt(x: leading, y: 0)).alphaComponent, 1)
+            XCTAssertEqual(try XCTUnwrap(bitmap.colorAt(x: leading, y: Int(target.height))).alphaComponent, 0)
+            if leading > 0 {
+                XCTAssertEqual(try XCTUnwrap(bitmap.colorAt(x: leading - 1, y: 0)).alphaComponent, 0)
+            }
+        }
+    }
+
+    @MainActor
+    func testModeChangesRestoreWindowAndRespectReduceMotion() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main).visibleFrame
+        let frame = CGRect(x: screen.minX, y: screen.minY, width: 760, height: 560)
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless, .resizable], backing: .buffered, defer: false)
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        let desktop = DesktopWindow()
+        desktop.window = window
+        let original = window.frame
+        var layout = WindowLayout()
+        for reduceMotion in [false, true] {
+            for mini in [true, false] {
+                let target = layout.toggle(from: window.frame, visibleScreens: [screen], currentScreen: screen)
+                let change = WindowTransition(window: window, frame: target, reduceMotion: reduceMotion)
+                XCTAssertEqual(change.animated, !reduceMotion)
+                await withCheckedContinuation { continuation in
+                    desktop.apply(layout, change: change, pinned: true) { continuation.resume() }
+                }
+                XCTAssertEqual(window.frame, target)
+                XCTAssertEqual(window.contentMinSize, layout.minimum)
+                XCTAssertEqual(window.level, mini ? .floating : .normal)
+            }
+            XCTAssertEqual(window.frame, original)
+        }
+    }
+
     @MainActor
     func testOutlinesClearAllFourCornersWithoutCuttingEdges() throws {
         for radius in [WindowCorners.sheet, WindowCorners.mini, WindowCorners.popover] {

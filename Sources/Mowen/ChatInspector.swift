@@ -125,16 +125,18 @@ struct ChatInspector: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 3) {
-                ForEach(InspectorTab.allCases, id: \.self) { item in
-                    Button { tab = item } label: {
-                        Image(systemName: item.symbol).font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(tab == item ? palette.accent : palette.muted)
-                            .frame(width: 36, height: 32)
-                            .navigationHighlight(selected: tab == item)
-                            .contentShape(Rectangle())
-                    }.buttonStyle(.plain).help(tr(item.rawValue)).accessibilityLabel(tr(item.rawValue))
-                        .accessibilityAddTraits(tab == item ? .isSelected : [])
-                }
+                HStack(spacing: 3) {
+                    ForEach(InspectorTab.allCases, id: \.self) { item in
+                        Button { tab = item } label: {
+                            Image(systemName: item.symbol).font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(tab == item ? palette.accent : palette.muted)
+                                .frame(width: 36, height: 32)
+                                .navigationHighlight(selected: tab == item)
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.plain).help(tr(item.rawValue)).accessibilityLabel(tr(item.rawValue))
+                            .accessibilityAddTraits(tab == item ? .isSelected : [])
+                    }
+                }.glassToolbar()
                 Spacer()
                 if !drawer {
                     IconControl(symbol: pinned ? "pin.fill" : "pin", title: pinned ? tr("取消固定右栏") : tr("固定右栏，下次启动保持展开")) {
@@ -166,9 +168,9 @@ struct ChatInspector: View {
                                 Image(systemName: "folder")
                                 Text(chat.workspace == nil ? tr("会话文件夹") : root?.lastPathComponent ?? tr("重新选择文件夹"))
                                     .lineLimit(1).truncationMode(.middle)
-                                Image(systemName: "chevron.down").font(.caption2)
+                                ChoiceChevron()
                             }.contentShape(Rectangle())
-                        }.buttonStyle(.plain).disabled(store.running(chat.id)).help(root?.path ?? tr("选择工作目录"))
+                        }.buttonStyle(ChoiceButtonStyle(compact: true)).disabled(store.running(chat.id)).help(root?.path ?? tr("选择工作目录"))
                     }
                     Spacer()
                     if let root {
@@ -194,8 +196,13 @@ struct ChatInspector: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .background {
-            palette.sidebar.opacity(drawer || !palette.glass ? 1 : 0.44)
-                .shadow(color: .black.opacity(drawer ? 0.1 : 0), radius: 14, x: -5)
+            if drawer && palette.glass {
+                Rectangle().fill(.regularMaterial).overlay(palette.sidebar.opacity(0.35))
+                    .shadow(color: .black.opacity(0.13), radius: 14, x: -5)
+            } else {
+                palette.sidebar.opacity(palette.glass ? 0 : 1)
+                    .shadow(color: .black.opacity(drawer ? 0.1 : 0), radius: 14, x: -5)
+            }
         }
         .overlay(alignment: .leading) { Rectangle().fill(palette.rule).frame(width: 1) }
         .onReceive(NotificationCenter.default.publisher(for: .fileRestored)) { event in
@@ -221,7 +228,8 @@ struct ChatInspector: View {
         case .git: InspectorGit(git: WorkspaceGit(root: root), revision: revision, review: context.review, insert: insert)
         case .terminal: TerminalPanel(tabs: sessions.terminal(chat.id, root: root))
         case .resources:
-            InspectorResources(root: root, draft: context.rules, installer: store.installer, panelPresented: panelPresented,
+            InspectorResources(root: root, draft: context.rules, installer: store.installer, prompts: store.prompts,
+                               panelPresented: panelPresented, chatOnly: chat.mode == .chat,
                                manage: manage, attach: attach, insert: insert)
         case .browser: EmptyView()
         }

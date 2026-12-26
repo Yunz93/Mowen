@@ -31,6 +31,15 @@ final class MessageMarkdownTests: XCTestCase {
         XCTAssertEqual(blocks.last?.content, .body("下一段"))
     }
 
+    func testTableBreaksRespectCodeEscapesAndInlineFormatting() throws {
+        let source = "| A | B |\n|---|---|\n| **上<br>下**<BR/><br />末 | `a<br>b` \\<br> |"
+        guard case .table(let table) = try XCTUnwrap(ReplyBlock.parse(source).first).content else { return XCTFail() }
+        XCTAssertEqual(String(table.rows[1][0].characters), "上\n下\n\n末")
+        XCTAssertEqual(String(table.rows[1][1].characters), "a<br>b <br>")
+        XCTAssertEqual(table.rows[1][0].runs.first?.inlinePresentationIntent, .stronglyEmphasized)
+        XCTAssertEqual(table.rows[1][1].runs.first?.inlinePresentationIntent, .code)
+    }
+
     func testStreamingCodeNeverParsesLiteralMarkdownInsideFence() {
         let code = "  # not a heading\n```\n\n**raw**"
         let partial = "~~~~md\n" + code

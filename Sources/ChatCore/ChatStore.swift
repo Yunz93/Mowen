@@ -15,6 +15,7 @@ package final class ChatStore {
     package private(set) var locked = false
     package private(set) var fastAvailable = false
     package let installer: PiRuntime
+    package let prompts: PromptLibrary
     // A saved model preference describes how to log in, not whether the login still exists.
     private var oauthSessions: [String: Bool] = [:]
 
@@ -44,6 +45,7 @@ package final class ChatStore {
 
     package init(directory: URL, runtime: URL? = nil) {
         installer = PiRuntime(parent: directory, runtime: runtime)
+        prompts = PromptLibrary(runtime: installer)
         if runtime == nil && !backend.selectRuntime(installer) {
             locked = true
             return
@@ -200,6 +202,7 @@ package final class ChatStore {
                 fullAccess = response.fullAccess ?? []
                 library = snapshot
             }
+            if response.library != nil || response.selected != nil { prompts.select(library.current.project) }
             for update in updates {
                 guard let index = library.chats.firstIndex(where: { $0.id == update.chat }),
                       library.chats[index].messages.last?.id == update.reply else { continue }

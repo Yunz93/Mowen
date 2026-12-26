@@ -1,0 +1,133 @@
+import Foundation
+
+/// A single SKILL.md, independent of the package that may have installed it.
+package struct AgentSkill: Identifiable, Sendable {
+    package let name: String
+    package let summary: String
+    package let source: String
+    package let file: URL
+    package var id: String { name.lowercased() }
+
+    fileprivate let root: URL
+    fileprivate let localDirectory: URL?
+
+    fileprivate init?(file: URL, root: URL, source: String, localDirectory: URL? = nil) {
+        guard let prefix = try? Self.prefix(file, root: root) else { return nil }
+        let header = Self.header(prefix)
+        guard let name = header["name"], !name.isEmpty, name.count <= 128,
+              let summary = header["description"], !summary.isEmpty else { return nil }
+        self.file = file
+        self.root = root
+        self.localDirectory = localDirectory
+        self.source = source
+        self.name = name
+        self.summary = summary
+    }
+
+    // Read only the front matter prefix during discovery. Never follow a linked SKILL.md.
+    private static func prefix(_ file: URL, root: URL) throws -> Data {
+        try WorkspaceFiles.validate(file, root: root)
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        return try handle.read(upToCount: 16 * 1024) ?? Data()
+    }
+
+    fileprivate static func header(_ bytes: Data) -> [String: String] {
+        let lines = String(decoding: bytes, as: UTF8.self).split(whereSeparator: \.isNewline)
+        guard lines.first == "---" else { return [:] }
+        var fields: [String: String] = [:]
+        var multiline = false
+        for line in lines.dropFirst() {
+            if line == "---" || line == "..." { return fields }
+            if line.first?.isWhitespace == true {
+                if multiline {
+                    let part = line.trimmingCharacters(in: .whitespaces)
+                    if !part.isEmpty {
+                        let separator = fields["description"] == "" ? "" : " "
+                        fields["description", default: ""] += separator + part
+                    }
+                }
+                continue
+            }
+            multiline = false
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            let key = String(line[..<colon])
+            guard key == "name" || key == "description" else { continue }
+            var value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            multiline = key == "description" && (value.isEmpty || value.hasPrefix(">") || value.hasPrefix("|"))
+            if value.count >= 2, value.first == value.last, value.first == "\"" || value.first == "'" {
+                value = String(value.dropFirst().dropLast())
+            }
+            fields[key] = multiline ? "" : value
+        }
+        return [:]
+    }
+}
+
+package extension PiRuntime {
+    /// Prefer shared installations over provider-specific mirrors, then managed Pi copies.
+    func agentSkills(home: URL = FileManager.default.homeDirectoryForCurrentUser) throws -> [AgentSkill] {
+        let paths = [".agents/skills", ".pi/agent/skills", ".codex/skills", ".claude/skills"]
+        let roots = paths.map { home.appendingPathComponent($0, isDirectory: true).resolvingSymlinksInPath() }
+        var seen = Set<String>()
+        var skills: [String: AgentSkill] = [:]
+        func include(_ file: URL, root: URL, source: String, directory: URL? = nil) {
+            guard seen.insert(file.path).inserted,
+                  let skill = AgentSkill(file: file, root: root, source: source, localDirectory: directory),
+                  skills[skill.id] == nil else { return }
+            skills[skill.id] = skill
+        }
+
+        for (index, folder) in roots.enumerated() {
+            guard let entries = try? FileManager.default.contentsOfDirectory(
+                at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
+            ) else { continue }
+            for entry in entries.sorted(by: { $0.path < $1.path }) {
+                try Task.checkCancellation()
+                let directory = entry.resolvingSymlinksInPath()
+                // Installers often link one skill into several clients. Only accept
+                // links into another known installation, never an arbitrary folder.
+                guard let root = roots.first(where: { directory.deletingLastPathComponent().path == $0.path }),
+                      !directory.lastPathComponent.hasPrefix(".") else { continue }
+                include(directory.appendingPathComponent("SKILL.md"), root: root,
+                        source: "~/" + paths[index], directory: entry)
+            }
+        }
+        let managed = parent.appendingPathComponent("Resources").resolvingSymlinksInPath()
+        // A broken package index cannot enable a package or hide local installations.
+        for file in (try? managedSkillFiles()) ?? [] {
+            try Task.checkCancellation()
+            include(file, root: managed, source: "Pi")
+        }
+        return skills.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    private func managedSkillFiles() throws -> [URL] {
+        let root = parent.appendingPathComponent("Resources").resolvingSymlinksInPath()
+        return try resources().filter { $0.enabled && $0.hasSkills }.flatMap { item -> [URL] in
+            let base = root.appendingPathComponent(item.id.uuidString).resolvingSymlinksInPath()
+            guard base.deletingLastPathComponent().path == root.path else { return [] }
+            let path = item.relativePath ?? (item.npm ? "node_modules/" + item.name : "")
+            let folder = base.appendingPathComponent(path).resolvingSymlinksInPath()
+            guard folder.path == base.path || folder.path.hasPrefix(base.path + "/") else { return [] }
+            return WorkspaceFiles.paths(at: folder, query: "SKILL.md").filter {
+                !$0.hasDirectoryPath && $0.lastPathComponent == "SKILL.md"
+            }
+        }
+    }
+
+    func skillReference(_ skill: AgentSkill) throws -> Attachment {
+        if let entry = skill.localDirectory {
+            guard entry.resolvingSymlinksInPath().path == skill.file.deletingLastPathComponent().path,
+                  skill.root.resolvingSymlinksInPath().path == skill.root.path else {
+                throw SetupError("技能已停用或更新。")
+            }
+        } else {
+            guard try managedSkillFiles().contains(skill.file) else { throw SetupError("技能已停用或更新。") }
+        }
+        let bytes = try WorkspaceFiles.data(skill.file, root: skill.root, limit: 128 * 1024)
+        guard AgentSkill.header(bytes)["name"] == skill.name else { throw SetupError("技能已停用或更新。") }
+        guard let text = String(data: bytes, encoding: .utf8) else { throw SetupError("技能内容无效。") }
+        return try Attachment(name: tr("技能 · ") + skill.name, text: text)
+    }
+}

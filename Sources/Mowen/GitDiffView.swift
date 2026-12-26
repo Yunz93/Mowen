@@ -59,11 +59,8 @@ struct GitDiffView: View {
                     Spacer()
                 }
                 if diffs.count > 1 {
-                    Picker(tr("差异范围"), selection: $selected) {
-                        ForEach(diffs.indices, id: \.self) { index in
-                            Text(tr(diffs[index].source.rawValue)).tag(index)
-                        }
-                    }.labelsHidden().pickerStyle(.segmented).controlSize(.small).fixedSize()
+                    InkChoice(title: tr("差异范围"), selection: $selected, options: Array(diffs.indices),
+                              segmented: true, compact: true) { tr(diffs[$0].source.rawValue) }
                 }
                 Text(version(diffs[selected].source)).font(.caption).foregroundStyle(palette.muted)
                 if !large { Spacer(minLength: 0) }

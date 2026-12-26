@@ -68,12 +68,10 @@ struct PiSetup: View {
                     else { done() }
                 }.keyboardShortcut(.cancelAction)
             }
-            Picker(tr("功能"), selection: Binding(get: { page }, set: { page = $0; status = "" })) {
-                Text(tr("引擎")).tag(0)
-                Text(tr("已安装")).tag(1)
-                Text(tr("发现")).tag(2)
-                Text("MCP").tag(3)
-            }.labelsHidden().pickerStyle(.segmented).disabled(task != nil)
+            let pages = [tr("引擎"), tr("已安装"), tr("发现"), "MCP"]
+            InkChoice(title: tr("功能"), selection: Binding(get: { page }, set: { page = $0; status = "" }),
+                      options: Array(pages.indices), segmented: true, compact: compact) { pages[$0] }
+                .disabled(task != nil)
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     switch page {
@@ -151,7 +149,7 @@ struct PiSetup: View {
             InkRule()
             Button { page = 1; status = "" } label: {
                 HStack {
-                    Label(tr("技能与插件"), systemImage: "puzzlepiece.extension")
+                    Label(tr("Pi 资源包"), systemImage: "puzzlepiece.extension")
                     Spacer()
                     Text(tr("已启用 ") + String(resources.filter(\.enabled).count))
                         .foregroundStyle(palette.muted)
@@ -179,7 +177,7 @@ struct PiSetup: View {
     }
 
     @ViewBuilder private var installed: some View {
-        Text(tr("更改从下一条消息起生效。本地资源从原路径更新。")).font(.callout).foregroundStyle(.secondary)
+        Text(tr("这里管理墨问安装的 Pi 资源包。本机 Agent Skills 可在资源栏或输入框用 @ 引用。")).font(.callout).foregroundStyle(.secondary)
         if !resources.isEmpty {
             PanelGroup {
                 ForEach(resources) { item in
@@ -191,7 +189,7 @@ struct PiSetup: View {
                         Spacer()
                         Toggle(tr("启用 ") + item.name, isOn: Binding(get: { item.enabled }, set: { _ in
                             perform { try installer.toggle(item); return item.enabled ? tr("已停用") : tr("已启用") }
-                        })).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                        })).labelsHidden().toggleStyle(.switch).controlSize(.small).tint(palette.accent)
                         Menu {
                             Button(tr("更新")) { pending = .update(item) }
                             Button(tr("移除"), role: .destructive) { pending = .remove(item) }

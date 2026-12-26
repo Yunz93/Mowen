@@ -86,7 +86,7 @@ struct HistorySidebar: View {
         .padding(.horizontal, 12).padding(.bottom, 12)
         .frame(width: 224)
         .inkSheet(isPresented: $addingProject) { ProjectSetup(store: store) }
-        .background(palette.sidebar.opacity(palette.glass ? 0.44 : 1))
+        .background(palette.glass ? Color.clear : palette.sidebar)
     }
 
     @ViewBuilder private var projectTree: some View {
@@ -228,7 +228,7 @@ struct HistorySearch: View {
         }
         .padding(16).frame(width: compact ? ChatLayout.compactWidth : ChatLayout.panelWidth,
                            height: compact ? 296 : 370)
-        .background(palette.canvas).onAppear { focused = true }
+        .onAppear { focused = true }
     }
 
     private func choose(_ id: UUID) { select(id); dismiss() }

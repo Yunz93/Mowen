@@ -109,10 +109,8 @@ struct FilePreview: View {
         @Bindable var draft = draft
         return VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Picker(tr("显示方式"), selection: $draft.editing) {
-                    Text(tr("预览")).tag(false)
-                    Text(tr("编辑")).tag(true)
-                }.labelsHidden().pickerStyle(.segmented).fixedSize()
+                InkChoice(title: tr("显示方式"), selection: $draft.editing, options: [false, true],
+                          segmented: true, compact: true) { tr($0 ? "编辑" : "预览") }.fixedSize()
                 Spacer(minLength: 0)
                 if draft.saving {
                     ProgressView().controlSize(.small)

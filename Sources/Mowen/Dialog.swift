@@ -81,7 +81,6 @@ struct ActionDialog<Content: View>: View {
         .foregroundStyle(palette.ink)
         .padding(compact ? 16 : 22)
         .frame(width: compact ? ChatLayout.compactWidth : 454)
-        .background(palette.canvas)
     }
 
     private var details: some View {
@@ -146,20 +145,35 @@ private struct SheetBacking: NSViewRepresentable {
     func updateNSView(_ nsView: Anchor, context: Context) {}
 }
 
+private struct WindowRim: View {
+    @Environment(\.inkPalette) private var palette
+    let radius: CGFloat
+
+    var body: some View {
+        if palette.glass {
+            GlassRim(radius: radius)
+        } else {
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(.primary.opacity(0.12), lineWidth: 0.5)
+        }
+    }
+}
+
 extension View {
     func inkOutline(_ radius: CGFloat) -> some View {
         let outline = RoundedRectangle(cornerRadius: radius, style: .continuous)
         return clipShape(outline)
             .overlay {
                 if radius > 0 {
-                    outline.strokeBorder(.primary.opacity(0.12), lineWidth: 0.5).allowsHitTesting(false)
+                    WindowRim(radius: radius).allowsHitTesting(false)
                 }
             }
             .contentShape(outline)
     }
 
     private func sheetOutline() -> some View {
-        inkOutline(WindowCorners.sheet)
+        background { WindowBackdrop(surface: .sheet) }
+            .inkOutline(WindowCorners.sheet)
             .background(SheetBacking().frame(width: 0, height: 0))
             .presentationBackground(.clear)
             .presentationCornerRadius(WindowCorners.sheet)

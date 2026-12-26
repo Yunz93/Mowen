@@ -2,7 +2,7 @@ import SwiftUI
 import ChatCore
 
 enum Panel: String, Identifiable {
-    case search, appearance, updates, configuration, models, welcome, projectSetup, projectActions, pi, mcp, compactContext, delegate, fullScreenNotice
+    case search, appearance, updates, configuration, models, welcome, projectSetup, checkpoints, pi, mcp, compactContext, delegate, fullScreenNotice
     var id: String { rawValue }
 }
 
@@ -81,6 +81,8 @@ struct ChatWindow: View {
     @AppStorage("miniWindowPinned") private var pinned = true
     @State private var desktop = DesktopWindow()
     @State private var layout = WindowLayout()
+    @State private var windowChange: WindowTransition?
+    @State private var reverseAfterResize = false
     @State private var folded = false
     @AppStorage("inspectorPinned") private var inspectorPinned = false
     @AppStorage("inspectorWasOpen") private var inspectorWasOpen = false
@@ -173,7 +175,7 @@ struct ChatWindow: View {
     }
 
     private var palette: Palette {
-        Palette(theme.scheme ?? scheme, accent: accent, glass: glass && !reduceTransparency)
+        Palette(theme.scheme ?? scheme, accent: accent, glass: glass, reduceTransparency: reduceTransparency)
     }
     private var mini: Bool { layout.isMini }
     private var chat: Conversation { store.library.current }
@@ -231,15 +233,15 @@ struct ChatWindow: View {
                 }
             }
             .onChange(of: proxy.size) {
-                if following { resizeFollowID = UUID() }
+                if windowChange == nil && following { resizeFollowID = UUID() }
             }
             .onChange(of: side.overlaysChat) { _, modal in
                 updateDrawerFocus(modal)
             }
         }
-        .frame(minWidth: layout.minimum.width, minHeight: layout.minimum.height)
+        .windowViewport(windowChange, layout: layout)
         .background {
-            if palette.glass { DesktopMaterial() } else { palette.sidebar }
+            WindowBackdrop(surface: mini ? .mini : .main)
         }
         .inkOutline(mini ? WindowCorners.mini : 0)
         .ignoresSafeArea(.container, edges: .top)
@@ -360,7 +362,7 @@ struct ChatWindow: View {
                 if starting { Spacer(minLength: 0) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(palette.canvas.opacity(mini && palette.glass ? 0.78 : 1))
+            .background(mini ? Color.clear : palette.canvas.opacity(palette.glass ? 0.81 : 1))
             .clipShape(RoundedRectangle(cornerRadius: mini || folded ? 0 : 12, style: .continuous))
         }
     }
@@ -446,10 +448,10 @@ struct ChatWindow: View {
             }
         case .projectSetup:
             ProjectSetup(store: store)
-        case .projectActions:
+        case .checkpoints:
             if let project = store.library.currentProject {
-                ProjectActions(project: project, runtime: store.installer, compact: mini,
-                               busy: !store.workspaceRuns(for: chat).isEmpty, insert: insertStarter)
+                ProjectCheckpoints(project: project, runtime: store.installer, compact: mini,
+                               busy: !store.workspaceRuns(for: chat).isEmpty)
             }
         case .search:
             HistorySearch(chats: ordered, compact: mini, select: store.select)
@@ -458,7 +460,7 @@ struct ChatWindow: View {
         case .updates:
             SoftwareUpdates(store: store, compact: mini, close: { panel = nil })
         case .pi, .mcp:
-            PiSetup(store: store, compact: mini, done: { panel = nil }, openMCP: item == .mcp).background(palette.canvas)
+            PiSetup(store: store, compact: mini, done: { panel = nil }, openMCP: item == .mcp)
         case .configuration:
             ModelConfiguration(store: store, compact: mini, more: { connectionSource = $0; panel = .models }) { service in
                 if store.configure(service) { warning = nil }
@@ -476,7 +478,7 @@ struct ChatWindow: View {
                 } else if connected, let queued, queued.chat == chat.id {
                     submit(retry: queued.retry, suggestion: queued.suggestion)
                 }
-            }.background(palette.canvas)
+            }
         }
     }
 
@@ -493,7 +495,7 @@ struct ChatWindow: View {
                     .allowsHitTesting(false)
                 HStack(spacing: 0) {
                     Spacer()
-                    tools.fixedSize().foregroundStyle(palette.muted).tint(palette.muted)
+                    tools.fixedSize().glassToolbar().foregroundStyle(palette.muted).tint(palette.muted)
                 }.padding(.trailing, 10)
             }
             .frame(height: 42)
@@ -516,7 +518,7 @@ struct ChatWindow: View {
                     .font(.inkTitle(16)).lineLimit(1).truncationMode(.middle)
                     .help(chat.title).allowsHitTesting(false)
                 Spacer(minLength: 18)
-                tools.fixedSize().foregroundStyle(palette.muted).tint(palette.muted)
+                tools.fixedSize().glassToolbar().foregroundStyle(palette.muted).tint(palette.muted)
             }
             .padding(.leading, folded ? 82 : 24)
             .padding(.trailing, 18)
@@ -563,7 +565,7 @@ struct ChatWindow: View {
                 }
                 if mini { Button(tr("新对话"), action: store.newConversation) }
                 if chat.project != nil {
-                    Button(tr("项目常用操作…")) { panel = .projectActions }
+                    Button(tr("任务检查点…")) { panel = .checkpoints }
                     Button(tr("新建独立对话"), action: store.create)
                 } else if chat.workspace != nil {
                     Button(tr("在此项目中新建对话"), action: store.createInProject)
@@ -698,7 +700,7 @@ struct ChatWindow: View {
                              if store.running(item.id) { store.stop(item.id) }
                              stopping.remove(item.id)
                          }
-                     }, chat: item, runtime: store.installer,
+                     }, chat: item, runtime: store.installer, prompts: store.prompts,
                      command: quickCommand, append: enqueue,
                      canSteer: turnQueue.canSteer)
                 .id(item.id)
@@ -784,14 +786,33 @@ struct ChatWindow: View {
     private func toggleMode() {
         guard let window = desktop.window, let screen = window.screen ?? NSScreen.main else { return }
         guard !window.styleMask.contains(.fullScreen) else { panel = .fullScreenNotice; return }
+        // Never save an intermediate animation frame as either mode's resting position.
+        if windowChange != nil {
+            reverseAfterResize.toggle()
+            return
+        }
         // Capture the user's reading position before SwiftUI reflows the transcript.
         let pinnedChat = following ? chat.id : nil
-        let frame = layout.toggle(from: window.frame, visibleScreens: NSScreen.screens.map(\.visibleFrame),
-                                  currentScreen: screen.visibleFrame)
-        desktop.apply(layout, frame: frame, pinned: pinned) {
+        var next = layout
+        let frame = next.toggle(from: window.frame, visibleScreens: NSScreen.screens.map(\.visibleFrame),
+                                currentScreen: screen.visibleFrame)
+        let change = WindowTransition(window: window, frame: frame, reduceMotion: reduceMotion)
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            windowChange = change
+            layout = next
+            typing = true
+        }
+        desktop.apply(next, change: change, pinned: pinned) {
+            windowChange = nil
+            if reverseAfterResize {
+                reverseAfterResize = false
+                toggleMode()
+                return
+            }
             if pinnedChat == chat.id { resizeFollowID = UUID() }
         }
-        typing = true
     }
 
     private func saveName() {

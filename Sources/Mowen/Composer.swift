@@ -36,10 +36,12 @@ struct Composer: View {
     let stop: () -> Void
     let chat: Conversation
     let runtime: PiRuntime
+    let prompts: PromptLibrary
     let command: (String) -> Void
     let append: (Bool) -> Void
     let canSteer: Bool
     @State private var showingApproval = false
+    @State private var managingTemplates = false
     @State private var choices: [QuickAction] = []
     @State private var matched = ""
     @State private var cursor = ChoiceCursor()
@@ -67,16 +69,14 @@ struct Composer: View {
             if !suggestions.isEmpty && typing.wrappedValue {
                 QuickChoices(actions: suggestions, compact: compact, cursor: $cursor, select: choose)
             }
-            if !compact { messageField }
-            HStack(spacing: compact ? 6 : 10) {
-                attachmentMenu
+            let controls = HStack(spacing: compact ? 6 : 10) {
+                if !compact { attachmentMenu }
                 if compact {
-                    messageField.frame(maxWidth: .infinity)
                     modelButton
                     policyButton(iconOnly: true)
                 } else {
                     ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 16) {
+                        HStack(spacing: 6) {
                             modelButton
                             policyButton(iconOnly: false)
                         }.fixedSize()
@@ -131,6 +131,16 @@ struct Composer: View {
                 .accessibilityLabel(running ? tr("停止生成") : tr("发送消息"))
                 .help(running ? tr("停止生成") : tr("发送（⌘ ↩）"))
             }.buttonStyle(.plain).font(.system(size: 15)).tint(palette.muted)
+            // AnyLayout keeps the same field editor and selection in both window modes.
+            let layout = compact ? AnyLayout(HStackLayout(spacing: 6))
+                                 : AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            layout {
+                if compact {
+                    attachmentMenu.buttonStyle(.plain).font(.system(size: 15)).tint(palette.muted)
+                }
+                messageField.frame(maxWidth: .infinity)
+                controls
+            }
         }
         .padding(compact ? 8 : 14)
         .modifier(ComposerSurface(compact: compact, focused: typing.wrappedValue, targeted: targeted))
@@ -139,7 +149,21 @@ struct Composer: View {
                              setMode: setMode, setPolicy: setPolicy)
                 .disabled(running)
         }
-        .task(id: token) {
+        .inkSheet(isPresented: $managingTemplates) {
+            VStack(spacing: 12) {
+                PanelHeader(title: tr("提示词模板"), symbol: "text.quote", compact: compact) {
+                    IconControl(symbol: "xmark", title: tr("关闭")) { managingTemplates = false }
+                        .keyboardShortcut(.cancelAction)
+                }
+                PromptTemplates(library: prompts, compact: compact) { text in
+                    managingTemplates = false
+                    insertTemplate(text)
+                }
+            }
+            .padding(InkLayout.panelInset(compact))
+            .frame(width: compact ? ChatLayout.compactWidth : 450, height: compact ? 340 : 484)
+        }
+        .task(id: token.map { chat.mode.rawValue + $0 + prompts.revision.uuidString }) {
             choices = []
             cursor = ChoiceCursor()
             dismissedToken = nil
@@ -147,7 +171,7 @@ struct Composer: View {
             guard let token else { return }
             do {
                 if token.first == "@" { try await Task.sleep(for: .milliseconds(110)) }
-                let results = try await QuickAction.find(token, chat: chat, runtime: runtime)
+                let results = try await QuickAction.find(token, chat: chat, runtime: runtime, templates: prompts.templates)
                 guard !Task.isCancelled else { return }
                 loadingChoices = false
                 choices = results
@@ -238,8 +262,9 @@ struct Composer: View {
                 guard draft.files.count < 4 else { throw SetupError("每条消息最多添加 4 个文档。") }
                 if case let .file(file, root) = item {
                     draft.files.append(try WorkspaceFiles.reference(file, root: root))
-                } else if case let .skill(file) = item {
-                    draft.files.append(try runtime.skillReference(file))
+                } else if case let .skill(skill) = item {
+                    guard chat.mode != .chat else { return }
+                    draft.files.append(try runtime.skillReference(skill))
                     text += tr("请使用附件中的技能，")
                 }
             case let .prompt(template): text += template.body
@@ -257,11 +282,28 @@ struct Composer: View {
         } catch { self.error = error.localizedDescription }
     }
 
+    private func insertTemplate(_ text: String) {
+        draft.text += (draft.text.isEmpty ? "" : "\n\n") + text
+        typing.wrappedValue = true
+    }
+
+    @ViewBuilder private func templateSection(_ title: String, _ templates: [QuickPrompt]) -> some View {
+        if !templates.isEmpty {
+            Section(title) {
+                ForEach(templates) { item in Button(item.title) { insertTemplate(item.body) } }
+            }
+        }
+    }
+
     private var attachmentMenu: some View {
         Menu {
             Button(tr("引用文件或技能  @")) { draft.text += draft.text.isEmpty ? "@" : " @"; typing.wrappedValue = true }
             Menu(tr("提示词模板")) {
-                ForEach(QuickPrompt.templates) { item in Button(item.title) { draft.text += (draft.text.isEmpty ? "" : "\n\n") + item.body; typing.wrappedValue = true } }
+                templateSection(tr("当前项目"), prompts.local)
+                templateSection(tr("所有对话"), prompts.personal)
+                templateSection(tr("内置"), prompts.builtIns)
+                Divider()
+                Button(tr("管理模板…")) { managingTemplates = true }
             }
             if !references.isEmpty {
                 Menu(tr("引用其他对话")) {
@@ -313,11 +355,11 @@ struct Composer: View {
                             Text("Fast")
                         }.foregroundStyle(palette.accent).fixedSize()
                     }
-                    Image(systemName: "chevron.down").font(.caption2)
+                    ChoiceChevron()
                 }
             }.font(.system(size: 13)).foregroundStyle(palette.muted)
                 .frame(minWidth: 24, minHeight: 28).contentShape(Rectangle())
-        }.buttonStyle(.plain).disabled(running)
+        }.buttonStyle(ChoiceButtonStyle(compact: compact, subtle: compact)).disabled(running)
             .help(tr("模型配置 · ") + summary)
             .accessibilityLabel(tr("模型配置")).accessibilityValue(summary)
     }
@@ -328,11 +370,11 @@ struct Composer: View {
                 Image(systemName: policy.symbol)
                 if !iconOnly {
                     Text(mode == .standard || mode == .full || policy == .disabled ? policy.label : mode.label)
-                    Image(systemName: "chevron.down").font(.caption2)
+                    ChoiceChevron()
                 }
             }.font(.system(size: 13)).foregroundStyle(policy == .unrestricted ? Color.orange : palette.muted)
                 .frame(minWidth: 24, minHeight: 28).contentShape(Rectangle())
-        }.buttonStyle(.plain).fixedSize()
+        }.buttonStyle(ChoiceButtonStyle(compact: compact, subtle: iconOnly)).fixedSize()
             .disabled(running).help(mode.label + " · " + policy.label)
             .accessibilityLabel(tr("工具审批")).accessibilityValue(mode.label + " · " + policy.label)
     }
@@ -405,13 +447,17 @@ private struct ComposerSurface: ViewModifier {
         let border = RoundedRectangle(cornerRadius: 18, style: .continuous)
         content
             .background {
-                border.fill(palette.paper)
-                    .shadow(color: .black.opacity(palette.dark ? 0.16 : 0.055),
-                            radius: compact ? 4 : 12, y: compact ? 1 : 4)
+                if palette.glass {
+                    GlassPlate(radius: 18, raised: !compact)
+                } else {
+                    border.fill(palette.paper)
+                        .shadow(color: .black.opacity(palette.dark ? 0.16 : 0.055),
+                                radius: compact ? 4 : 12, y: compact ? 1 : 4)
+                }
             }
             .overlay {
-                border.strokeBorder(targeted ? palette.accent : palette.ink.opacity(focused ? 0.18 : 0.10),
-                                    lineWidth: targeted ? 2 : 1)
+                let ring = palette.glass && focused ? palette.accent.opacity(0.38) : palette.ink.opacity(focused ? 0.18 : 0.10)
+                border.strokeBorder(targeted ? palette.accent : ring, lineWidth: targeted ? 2 : 1)
                     .allowsHitTesting(false)
             }
     }

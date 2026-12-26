@@ -11,8 +11,10 @@ package struct WindowLayout {
 
     package init() {}
 
+    package static let miniMinimum = CGSize(width: 350, height: 390)
+
     package var minimum: CGSize {
-        isMini ? CGSize(width: 350, height: 390) : CGSize(width: 740, height: 520)
+        isMini ? Self.miniMinimum : CGSize(width: 740, height: 520)
     }
 
     package mutating func toggle(from current: CGRect, visibleScreens: [CGRect], currentScreen: CGRect) -> CGRect {

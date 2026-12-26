@@ -44,11 +44,13 @@ struct ApprovalSettings: View {
                 }
             }
             DisclosureGroup(isExpanded: $advanced) {
-                Picker(tr("工具模式"), selection: Binding(get: { chat.mode }, set: setMode)) {
-                    ForEach(ToolMode.allCases.filter { chat.supervisor == nil || $0 == .read || $0 == .chat }, id: \.self) {
-                        Text($0.label).tag($0)
-                    }
-                }.pickerStyle(.menu)
+                HStack {
+                    Text(tr("工具模式"))
+                    Spacer()
+                    InkChoice(title: tr("工具模式"), selection: Binding(get: { chat.mode }, set: setMode),
+                              options: ToolMode.allCases.filter { chat.supervisor == nil || $0 == .read || $0 == .chat },
+                              compact: compact) { $0.label }
+                }
             } label: {
                 HStack {
                     Text(tr("高级 · 工具范围"))
@@ -96,7 +98,6 @@ struct ApprovalSettings: View {
         }.padding(InkLayout.panelInset(compact))
             .frame(width: compact ? ChatLayout.compactWidth : 454,
                    height: custom ? (compact ? 306 : 364) : (compact ? 384 : 436))
-            .background(palette.canvas)
             .inkConfirmation(tr("允许完全访问？"), isPresented: $confirming, symbol: "exclamationmark.shield",
                              confirm: tr("允许完全访问"), destructive: true, compact: compact,
                              message: tr("墨问将关闭本对话的工具审批和命令沙箱。AI 可以读写项目外文件、删除数据或联网发送内容，无需再次询问。重启后恢复原审批模式。")) {
@@ -128,8 +129,7 @@ struct ApprovalSettings: View {
                 }
                 Spacer(minLength: 0)
                 if selected {
-                    Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(tint).accessibilityHidden(true)
+                    ChoiceMark(warning: warning)
                 }
                 if more {
                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(palette.muted)

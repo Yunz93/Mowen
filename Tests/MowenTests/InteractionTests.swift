@@ -4,11 +4,66 @@ import XCTest
 @testable import Mowen
 
 final class InteractionTests: XCTestCase {
+    @MainActor
+    func testChoiceCollapsesToMenuInsteadOfCompressingLongOptions() {
+        let names = ["Default", "Minimal", "Low", "Medium", "High", "Extra high", "Maximum"]
+        let choice = InkChoice(title: "Thinking", selection: .constant("High"), options: names,
+                               segmented: true, compact: true) { $0 }
+        let host = NSHostingController(rootView: choice)
+        let narrow = host.sizeThatFits(in: CGSize(width: 200, height: 60))
+        let wide = host.sizeThatFits(in: CGSize(width: 650, height: 60))
+        XCTAssertLessThanOrEqual(narrow.width, 200)
+        XCTAssertGreaterThan(wide.width, 300)
+        XCTAssertGreaterThanOrEqual(narrow.height, 24)
+        XCTAssertGreaterThanOrEqual(wide.height, 24)
+    }
+
     private func folder() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: url) }
         return url.resolvingSymlinksInPath()
+    }
+
+    func testAgentSkillMentionUsesInstalledMetadataOutsideChatOnlyMode() async throws {
+        let home = try folder()
+        let dir = home.appendingPathComponent(".agents/skills/folder")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent("SKILL.md")
+        let text = "---\nname: copy-editor\ndescription: Edit prose\n---\nReview."
+        try Data(text.utf8).write(to: file)
+        try Data("broken".utf8).write(to: home.appendingPathComponent("resources.json"))
+        let runtime = PiRuntime(parent: home)
+        var chat = Conversation()
+        let choices = try await QuickAction.find("@EDITOR", chat: chat, runtime: runtime, home: home)
+        XCTAssertEqual(choices.count, 1)
+        guard case let .skill(skill) = choices.first else { return XCTFail("Missing skill") }
+        XCTAssertEqual(skill.name, "copy-editor")
+        XCTAssertEqual(try runtime.skillReference(skill).text, text)
+        chat.mode = .chat
+        let excluded = try await QuickAction.find("@EDITOR", chat: chat, runtime: runtime, home: home)
+        XCTAssertTrue(excluded.isEmpty)
+        try Data(text.replacingOccurrences(of: "copy-editor", with: "other").utf8).write(to: file)
+        XCTAssertThrowsError(try runtime.skillReference(skill))
+    }
+
+    @MainActor
+    func testTemplateSearchPreservesExactCommandsAndEditorFitsMini() async throws {
+        let runtime = PiRuntime(parent: try folder())
+        let library = PromptLibrary(runtime: runtime)
+        let project = UUID()
+        library.select(project)
+        try library.save(nil, title: "Git 变更摘要", body: "逐项总结\n输出表格", project: project)
+        let chat = Conversation()
+        let lookup = try await QuickAction.find("/摘要", chat: chat, runtime: runtime, templates: library.templates)
+        guard case let .prompt(item) = lookup.first else { return XCTFail("Missing custom prompt") }
+        XCTAssertEqual(item.body, "逐项总结\n输出表格")
+        let git = try await QuickAction.find("/git", chat: chat, runtime: runtime, templates: library.templates)
+        guard case .command("git", _) = git.first else { return XCTFail("Command was shadowed") }
+        let view = PromptEditor(library: library, item: nil, project: project, compact: true)
+        let size = NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: 326, height: 500))
+        XCTAssertLessThanOrEqual(size.width, 326)
+        XCTAssertLessThanOrEqual(size.height, 350)
     }
 
     func testKeyboardSelectionAndExplicitSendDoNotStopAnActiveTurn() {
@@ -170,7 +225,7 @@ private struct MiniApproval: View {
                      mode: .standard, setMode: { _ in }, references: [], policy: .ai,
                      setPolicy: { _ in }, running: true, palette: Palette(.light, accent: .clay, glass: false),
                      showConfiguration: {}, send: {}, stop: {}, chat: Conversation(), runtime: runtime,
-                     command: { _ in }, append: { _ in }, canSteer: true)
+                     prompts: PromptLibrary(runtime: runtime), command: { _ in }, append: { _ in }, canSteer: true)
         }.frame(width: 326)
     }
 }
@@ -254,7 +309,7 @@ private struct QueuePreview: View {
                      mode: .standard, setMode: { _ in }, references: [], policy: .ai,
                      setPolicy: { _ in }, running: true, palette: palette,
                      showConfiguration: {}, send: {}, stop: {}, chat: Conversation(), runtime: runtime,
-                     command: { _ in }, append: { _ in }, canSteer: queue.canSteer)
+                     prompts: PromptLibrary(runtime: runtime), command: { _ in }, append: { _ in }, canSteer: queue.canSteer)
         }
     }
 }

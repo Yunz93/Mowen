@@ -116,44 +116,32 @@ private struct MarkdownRow: View {
         case .code(let language, let text):
             CodePanel(language: language, text: text, compact: compact, size: max(11, size - 2))
         case .table(let table):
-            ScrollView(.horizontal) {
-                Grid(horizontalSpacing: 0, verticalSpacing: 0) {
-                    ForEach(table.rows.indices, id: \.self) { row in
-                        GridRow {
-                            ForEach(table.columns.indices, id: \.self) { column in
-                                let alignment = alignment(for: table.columns[column])
-                                inline(table.rows[row][column])
-                                    .font(.system(size: size - 1, weight: row == 0 ? .semibold : .regular))
-                                    .lineSpacing(3)
-                                    .frame(maxWidth: compact ? 208 : 320, alignment: alignment)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .padding(.horizontal, compact ? 9 : 12).padding(.vertical, 8)
-                                    .gridCellAnchor(columnAnchor(for: table.columns[column]))
+            MarkdownTable(columns: table.columns.count, compact: compact, size: size) {
+                ForEach(table.rows.indices, id: \.self) { row in
+                    ForEach(table.columns.indices, id: \.self) { column in
+                        let align = alignment(for: table.columns[column])
+                        inline(table.rows[row][column])
+                            .font(.system(size: size - 1, weight: row == 0 ? .semibold : .regular))
+                            .lineLimit(nil).lineSpacing(3)
+                            .multilineTextAlignment(align == .topTrailing ? .trailing : align == .top ? .center : .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, compact ? 9 : 12).padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, minHeight: size + 16, maxHeight: .infinity, alignment: align)
+                            .background(row == 0 ? palette.bubble : Color.clear, in: Rectangle())
+                            .overlay(alignment: .bottom) {
+                                if row + 1 < table.rows.count { InkRule() }
                             }
-                        }
-                        .background(row == 0 ? palette.bubble : Color.clear, in: Rectangle())
-                        if row < table.rows.count - 1 { InkRule().gridCellUnsizedAxes(.horizontal) }
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .inkSurface(9)
             }
-        }
-    }
-
-    private func columnAnchor(for column: PresentationIntent.TableColumn) -> UnitPoint {
-        switch column.alignment {
-        case .right: return .topTrailing
-        case .center: return .top
-        default: return .topLeading
         }
     }
 
     private func alignment(for column: PresentationIntent.TableColumn) -> Alignment {
         switch column.alignment {
-        case .right: return .trailing
-        case .center: return .center
-        default: return .leading
+        case .right: return .topTrailing
+        case .center: return .top
+        default: return .topLeading
         }
     }
 
@@ -164,6 +152,93 @@ private struct MarkdownRow: View {
             styled[run.range].backgroundColor = palette.bubble
         }
         return Text(styled)
+    }
+}
+
+private struct MarkdownTable<Cells: View>: View {
+    let columns: Int
+    let compact: Bool
+    let size: CGFloat
+    @ViewBuilder let cells: () -> Cells
+    @State private var viewport: CGFloat = 0
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            MarkdownTableLayout(columns: columns, columnLimit: compact ? 216 : 340,
+                                viewport: viewport, readableWidth: max(120, size * 7)) { cells() }
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .inkSurface(10)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(for: CGFloat.self) { floor($0.size.width) } action: { viewport = $0 }
+    }
+}
+
+// A horizontal scroll view offers unbounded width. Measure wrapping only
+// after the final column widths are known, including padding and inline fonts.
+struct MarkdownTableLayout: Layout {
+    let columns: Int
+    let columnLimit: CGFloat
+    let viewport: CGFloat
+    let readableWidth: CGFloat
+
+    // Keep short columns intact. Only shrink if the whole table can fit
+    // without forcing long paragraphs into very narrow columns.
+    func fittedWidths(_ widths: [CGFloat]) -> [CGFloat] {
+        let excess = widths.reduce(0, +) - viewport
+        guard viewport > 0, excess > 0 else { return widths }
+        let available = widths.map { max(0, $0 - readableWidth) }
+        let total = available.reduce(0, +)
+        guard total >= excess else { return widths }
+        return zip(widths, available).map { width, room in
+            floor(width - excess * (room / total))
+        }
+    }
+
+    struct Metrics {
+        let viewport: CGFloat
+        let widths: [CGFloat]
+        let heights: [CGFloat]
+    }
+
+    func makeCache(subviews: Subviews) -> Metrics {
+        guard columns > 0, !subviews.isEmpty else { return Metrics(viewport: viewport, widths: [], heights: []) }
+        var widths = Array(repeating: CGFloat(44), count: columns)
+        for (index, cell) in subviews.enumerated() {
+            let column = index % columns
+            if widths[column] < columnLimit {
+                widths[column] = min(columnLimit, max(widths[column], ceil(cell.sizeThatFits(.unspecified).width)))
+            }
+        }
+        widths = fittedWidths(widths)
+        var heights = Array(repeating: CGFloat.zero, count: (subviews.count + columns - 1) / columns)
+        for (index, cell) in subviews.enumerated() {
+            let width = widths[index % columns]
+            let height = cell.sizeThatFits(.init(width: width, height: nil)).height
+            let row = index / columns
+            heights[row] = max(heights[row], ceil(height))
+        }
+        return Metrics(viewport: viewport, widths: widths, heights: heights)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Metrics) -> CGSize {
+        if cache.viewport != viewport { cache = makeCache(subviews: subviews) }
+        return CGSize(width: cache.widths.reduce(0, +), height: cache.heights.reduce(0, +))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Metrics) {
+        var y = bounds.minY
+        for (row, height) in cache.heights.enumerated() {
+            var x = bounds.minX
+            for (column, width) in cache.widths.enumerated() {
+                let index = row * columns + column
+                guard index < subviews.count else { return }
+                subviews[index].place(at: CGPoint(x: x, y: y), anchor: .topLeading,
+                                      proposal: .init(width: width, height: height))
+                x += width
+            }
+            y += height
+        }
     }
 }
 

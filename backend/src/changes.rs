@@ -287,7 +287,7 @@ pub fn remove_project(root: &Path, project: Uuid) -> std::io::Result<()> {
         let name = item.file_name();
         let Some(name) = name.to_str() else { continue };
         if item.file_type()?.is_file()
-            && (matches!(name, "enabled" | "actions.txt")
+            && (matches!(name, "enabled" | "actions.txt" | "templates.json")
                 || name
                     .strip_suffix(".json")
                     .is_some_and(|id| Uuid::parse_str(id).is_ok()))

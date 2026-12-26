@@ -36,9 +36,8 @@ struct ModelConfiguration: View {
                     HStack {
                         Text(tr("已连接服务商")).font(.inkTitle(13))
                         Spacer(minLength: 8)
-                        Picker(tr("服务商"), selection: $provider) {
-                            ForEach(groups) { item in Text(verbatim: item.name).tag(item.id) }
-                        }.labelsHidden().lineLimit(1)
+                        InkChoice(title: tr("服务商"), selection: $provider, options: groups.map(\.id),
+                                  compact: compact) { id in groups.first { $0.id == id }?.name ?? id }
                     }
                     PanelGroup {
                         ScrollView {
@@ -75,7 +74,6 @@ struct ModelConfiguration: View {
         }
         .padding(InkLayout.panelInset(compact))
         .frame(width: compact ? ChatLayout.compactWidth : 454)
-        .background(palette.canvas)
         .onAppear(perform: reload)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in reload() }
     }
@@ -95,11 +93,10 @@ struct ModelConfiguration: View {
                     Text(model.oauth ? "OAuth" : (model.catalog == nil ? tr("兼容接口") : tr("API 密钥")))
                         .font(.system(size: 11)).foregroundStyle(palette.muted).fixedSize()
                 }
-                Image(systemName: "checkmark").fontWeight(.semibold)
-                    .foregroundStyle(palette.accent).fixedSize().opacity(selected ? 1 : 0)
+                ChoiceMark().opacity(selected ? 1 : 0)
             }
-            .lineLimit(1).frame(height: rowHeight).contentShape(Rectangle())
-            .navigationHighlight()
+            .lineLimit(1).padding(.horizontal, 8).frame(height: rowHeight).contentShape(Rectangle())
+            .navigationHighlight(selected: selected)
         }
         .buttonStyle(.plain).help(model.model + " · " + model.endpoint)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -108,17 +105,8 @@ struct ModelConfiguration: View {
     private var thinkingControl: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(tr("思考强度")).font(.inkTitle(13))
-            HStack(spacing: 2) {
-                ForEach(chat.service.levels, id: \.self) { level in
-                    let selected = level == (chat.thinking ?? .off)
-                    Button { store.think(level) } label: {
-                        Text(level.label).font(.system(size: compact ? 12 : 13, weight: selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? palette.accent : palette.ink)
-                            .frame(maxWidth: .infinity, minHeight: compact ? 26 : 30)
-                            .contentShape(Rectangle()).navigationHighlight(selected: selected)
-                    }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
-                }
-            }.padding(3).inkSurface()
+            InkChoice(title: tr("思考强度"), selection: Binding(get: { chat.thinking ?? .off }, set: store.think),
+                      options: chat.service.levels, segmented: true, compact: compact, showsMenuTitle: false) { $0.label }
         }
     }
 

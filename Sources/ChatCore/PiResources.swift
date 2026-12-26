@@ -59,6 +59,9 @@ package struct PiResource: Codable, Identifiable {
     package var enabled: Bool
     package var relativePath: String?
     package var git: Bool?
+
+    package var hasPlugin: Bool { kind == "插件" || kind == "插件与技能" }
+    var hasSkills: Bool { kind == "技能" || kind == "插件与技能" }
 }
 
 extension PiRuntime {

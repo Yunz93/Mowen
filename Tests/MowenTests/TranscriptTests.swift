@@ -37,6 +37,42 @@ final class TranscriptTests: XCTestCase {
 }
 
 extension TranscriptTests {
+    func testTableFitsShortColumnsWithoutCrushingWideTables() {
+        let layout = MarkdownTableLayout(columns: 3, columnLimit: 216, viewport: 326, readableWidth: 140)
+        XCTAssertEqual(layout.fittedWidths([104, 216, 56]), [104, 166, 56])
+        XCTAssertEqual(layout.fittedWidths([75, 60, 56]), [75, 60, 56])
+        XCTAssertEqual(layout.fittedWidths([216, 216, 216]), [216, 216, 216])
+        XCTAssertEqual(layout.fittedWidths([200, 200, 46]), [140, 140, 46])
+    }
+
+    @MainActor
+    func testTableRowsGrowAtTheirActualColumnWidth() {
+        for compact in [false, true] {
+            let width: CGFloat = compact ? 238 : 620
+            let bounds = CGSize(width: width, height: 4_000)
+            let header = "| Name | Details | Count |\n| --- | --- | ---: |\n"
+            let short = "| A | OK | 1 |\n"
+            let long = "| B | **" + String(repeating: "自动换行的长文本", count: 8) + "** | 2 |\n"
+            let code = "| C | `" + String(repeating: "veryLongIdentifier", count: 5) + "` | 3 |\n"
+            func view(_ rows: String, size: Int = 15) -> MessageMarkdown {
+                MessageMarkdown(text: header + rows, compact: compact, fontSize: size, streaming: true)
+            }
+            let host = NSHostingController(rootView: view(short + short))
+            let baseline = host.sizeThatFits(in: bounds).height
+            host.rootView = view(long + short)
+            let wrapped = host.sizeThatFits(in: bounds)
+            XCTAssertLessThanOrEqual(wrapped.width, width)
+            XCTAssertGreaterThan(wrapped.height, baseline + 15)
+            host.rootView = view(long + code)
+            let both = host.sizeThatFits(in: bounds).height
+            XCTAssertGreaterThan(both, wrapped.height + 15)
+            host.rootView = view(long + code, size: 24)
+            XCTAssertGreaterThan(host.sizeThatFits(in: bounds).height, both)
+            host.rootView = view(short + short)
+            XCTAssertEqual(host.sizeThatFits(in: bounds).height, baseline, accuracy: 1)
+        }
+    }
+
     @MainActor
     func testLongParagraphWrapsAndWideBlocksScrollInMini() {
         func size(_ source: String) -> CGSize {

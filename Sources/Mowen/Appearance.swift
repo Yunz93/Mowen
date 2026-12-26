@@ -38,16 +38,20 @@ struct Palette {
     let dark: Bool
     let brand: Brand
 
-    init(_ scheme: ColorScheme, accent tone: InkAccent, glass: Bool) {
+    init(_ scheme: ColorScheme, accent tone: InkAccent, glass: Bool, reduceTransparency: Bool = false) {
         let dark = scheme == .dark
         self.dark = dark
         brand = Brand(accent: tone, dark: dark)
-        self.glass = glass
+        self.glass = glass && !reduceTransparency
         canvas = Color(rgb: dark ? 0x1c1d20 : 0xfcfcfd)
         sidebar = Color(rgb: dark ? 0x17181b : 0xf2f3f5)
         paper = Color(rgb: dark ? 0x26272b : 0xffffff)
         ink = Color(rgb: dark ? 0xeeeff2 : 0x202125)
-        muted = Color(rgb: dark ? 0xadafb8 : 0x656872)
+        if self.glass {
+            muted = Color(rgb: dark ? 0xc3c6cf : 0x535660)
+        } else {
+            muted = Color(rgb: dark ? 0xadafb8 : 0x656872)
+        }
         rule = Color(rgb: dark ? 0x37383e : 0xe5e6e9)
         accent = tone.color(dark: dark)
         fill = tone.color(dark: false)
@@ -109,33 +113,15 @@ private struct FloatingSurface: ViewModifier {
     let radius: CGFloat
     @Environment(\.inkPalette) private var palette
 
-    @ViewBuilder func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        if !palette.glass {
-            content.background(palette.paper, in: shape).overlay(shape.strokeBorder(palette.rule))
-        } else {
-            #if compiler(>=6.2)
-            if #available(macOS 26.0, *) {
-                content.glassEffect(.regular, in: shape)
+    func body(content: Content) -> some View {
+        content.background {
+            if palette.glass {
+                GlassPlate(radius: radius)
             } else {
-                material(content, shape)
+                let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+                shape.fill(palette.paper).overlay(shape.strokeBorder(palette.rule))
             }
-            #else
-            material(content, shape)
-            #endif
         }
-    }
-
-    private func material(_ content: Content, _ shape: RoundedRectangle) -> some View {
-        content
-            .background {
-                shape.fill(.thinMaterial)
-                    .overlay(shape.fill(palette.paper.opacity(0.44)))
-                    .overlay(shape.strokeBorder(
-                        LinearGradient(colors: [.white.opacity(palette.dark ? 0.24 : 0.95), palette.rule],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing)))
-                    .shadow(color: .black.opacity(0.09), radius: 9, y: 4)
-            }
     }
 }
 
@@ -143,7 +129,7 @@ extension View {
     func floatingSurface(_ radius: CGFloat) -> some View { modifier(FloatingSurface(radius: radius)) }
 }
 
-// The sidebar samples the desktop. The reading column remains opaque.
+// The system provides the live, blurred backdrop behind each window.
 struct DesktopMaterial: NSViewRepresentable {
     func makeNSView(context: Context) -> NSVisualEffectView {
         let effect = NSVisualEffectView()
@@ -168,8 +154,14 @@ private struct InkSurface: ViewModifier {
     let radius: CGFloat
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        content.background(palette.paper, in: shape)
-            .overlay(shape.strokeBorder(palette.rule).allowsHitTesting(false))
+        content.background(palette.paper.opacity(palette.glass ? 0.64 : 1), in: shape)
+            .overlay {
+                if palette.glass {
+                    GlassRim(radius: radius)
+                } else {
+                    shape.strokeBorder(palette.rule).allowsHitTesting(false)
+                }
+            }
     }
 }
 
@@ -285,11 +277,8 @@ struct LanguagePicker: View {
     @Bindable var settings = LanguageSettings.shared
 
     var body: some View {
-        Picker(tr("语言"), selection: $settings.selection) {
-            ForEach(AppLanguage.allCases, id: \.self) { option in
-                Text(option.label).tag(option)
-            }
-        }.labelsHidden().pickerStyle(.menu).fixedSize()
+        InkChoice(title: tr("语言"), selection: $settings.selection, options: AppLanguage.allCases,
+                  compact: true) { $0.label }
     }
 }
 
@@ -315,13 +304,13 @@ struct MessageFontPicker: View {
             Spacer(minLength: 4)
             Text(verbatim: "Aa").font(.system(size: MessageFontSize.points(value, compact: compact)))
                 .foregroundStyle(.secondary).accessibilityHidden(true)
-            Picker(tr("消息字号"), selection: Binding(get: { value }, set: { selection = $0 })) {
-                Text(verbatim: compact ? tr("默认") : "\(tr("默认")) · \(Int(normal)) pt").tag(MessageFontSize.automatic)
-                Divider()
-                ForEach(MessageFontSize.choices, id: \.self) { size in
-                    Text(verbatim: "\(size) pt").tag(size)
+            InkChoice(title: tr("消息字号"), selection: Binding(get: { value }, set: { selection = $0 }),
+                      options: [MessageFontSize.automatic] + Array(MessageFontSize.choices), compact: true) { points in
+                if points == MessageFontSize.automatic {
+                    return compact ? tr("默认") : "\(tr("默认")) · \(Int(normal)) pt"
                 }
-            }.labelsHidden().pickerStyle(.menu).controlSize(compact ? .small : .regular).fixedSize()
+                return "\(points) pt"
+            }
         }
     }
 }
@@ -348,9 +337,8 @@ struct AppearanceSettings: View {
                 if compact {
                     HStack {
                         Image(systemName: "circle.lefthalf.filled").accessibilityHidden(true)
-                        Picker(tr("外观"), selection: $theme) {
-                            ForEach(Theme.allCases, id: \.self) { Text(tr($0.rawValue)).tag($0) }
-                        }.labelsHidden().pickerStyle(.segmented)
+                        InkChoice(title: tr("外观"), selection: $theme, options: Theme.allCases,
+                                  segmented: true, compact: true) { tr($0.rawValue) }
                     }.frame(height: rowHeight)
                 } else {
                     HStack(spacing: 16) {
@@ -409,7 +397,6 @@ struct AppearanceSettings: View {
         .labelStyle(SettingsLabelStyle())
         .padding(InkLayout.panelInset(compact))
         .frame(width: compact ? ChatLayout.compactWidth : ChatLayout.panelWidth)
-        .background(palette.canvas)
     }
 
     private func preview(_ item: Theme) -> some View {
@@ -447,7 +434,7 @@ struct AppearanceSettings: View {
         HStack {
             Label(title, systemImage: symbol)
             Spacer()
-            Toggle(title, isOn: preference).labelsHidden().toggleStyle(.switch).controlSize(.small)
+            Toggle(title, isOn: preference).labelsHidden().toggleStyle(.switch).controlSize(.small).tint(palette.accent)
         }.frame(height: rowHeight)
     }
 

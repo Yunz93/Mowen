@@ -90,7 +90,7 @@ package struct ReplyBlock: Equatable {
                 while table.rows.count <= row {
                     table.rows.append(Array(repeating: AttributedString(), count: columns.count))
                 }
-                table.rows[row][column] = inline(text)
+                table.rows[row][column] = inline(text, tableCell: true)
                 continue
             }
             flushTable()
@@ -109,9 +109,15 @@ package struct ReplyBlock: Equatable {
         return blocks
     }
 
-    private static func inline(_ text: AttributedSubstring) -> AttributedString {
+    private static func inline(_ text: AttributedSubstring, tableCell: Bool = false) -> AttributedString {
         var result = AttributedString()
         for run in text.runs {
+            if tableCell, run.inlinePresentationIntent?.contains(.inlineHTML) == true {
+                let html = String(text[run.range].characters)
+                result.append(AttributedString(html.replacingOccurrences(
+                    of: #"<br\s*/?>"#, with: "\n", options: [.regularExpression, .caseInsensitive])))
+                continue
+            }
             if run.inlinePresentationIntent?.contains(.softBreak) == true {
                 result.append(AttributedString("\n"))
                 continue

@@ -2,13 +2,13 @@ import ChatCore
 import SwiftUI
 
 enum QuickAction: Identifiable {
-    case file(URL, URL), skill(URL), prompt(QuickPrompt), command(String, String)
+    case file(URL, URL), skill(AgentSkill), prompt(QuickPrompt), command(String, String)
 
     var id: String {
         switch self {
         case let .file(url, root): return WorkspaceFiles.relative(url, root: root)
-        case let .skill(url): return tr("技能 · ") + url.deletingLastPathComponent().lastPathComponent
-        case let .prompt(template): return "/" + template.id + "   " + template.title
+        case let .skill(skill): return tr("技能 · ") + skill.name
+        case let .prompt(template): return template.shortcut.map { "/" + $0 + "   " + template.title } ?? template.title
         case let .command(name, label): return "/" + name + "   " + label
         }
     }
@@ -22,18 +22,32 @@ enum QuickAction: Identifiable {
         }
     }
 
-    static func find(_ token: String, chat: Conversation, runtime: PiRuntime) async throws -> [Self] {
+    static func find(_ token: String, chat: Conversation, runtime: PiRuntime,
+                     templates: [QuickPrompt] = QuickPrompt.templates,
+                     home: URL = FileManager.default.homeDirectoryForCurrentUser) async throws -> [Self] {
         let query = String(token.dropFirst())
         if token.hasPrefix("/") {
             let commands: [Self] = [.command("compact", tr("压缩上下文")), .command("files", tr("打开文件")),
                                     .command("git", tr("查看改动")), .command("terminal", tr("打开终端"))]
-            return (QuickPrompt.templates.map(Self.prompt) + commands).filter {
+            var matches = (templates.map(Self.prompt) + commands).filter {
                 query.isEmpty || $0.id.localizedCaseInsensitiveContains(query)
             }
+            // A custom title such as "Git notes" must not shadow the /git command.
+            if let exact = matches.firstIndex(where: { action in
+                switch action {
+                case let .prompt(item): return item.shortcut == query.lowercased()
+                case let .command(name, _): return name == query.lowercased()
+                default: return false
+                }
+            }), exact > 0 {
+                let action = matches.remove(at: exact)
+                matches.insert(action, at: 0)
+            }
+            return matches
         }
         let lookup = Task.detached(priority: .userInitiated) {
             let root = try runtime.workspace(for: chat)
-            let skills = chat.mode == .chat ? [] : (try runtime.skillFiles()).map(Self.skill).filter {
+            let skills = chat.mode == .chat ? [] : (try runtime.agentSkills(home: home)).map(Self.skill).filter {
                 query.isEmpty || $0.id.localizedCaseInsensitiveContains(query)
             }
             return skills + WorkspaceFiles.paths(at: root, query: query, limit: 40).map { Self.file($0, root) }

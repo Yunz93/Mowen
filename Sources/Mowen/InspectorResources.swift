@@ -34,7 +34,9 @@ struct InspectorResources: View {
     @Bindable var draft: RulesDraft
     @State private var discard = false
     let installer: PiRuntime
+    let prompts: PromptLibrary
     let panelPresented: Bool
+    let chatOnly: Bool
     let manage: (Bool) -> Void
     let attach: (Attachment) -> Void
     let insert: (String) -> Void
@@ -46,9 +48,8 @@ struct InspectorResources: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Picker(tr("资源"), selection: $draft.category) {
-                ForEach(["约定", "技能", "插件", "模板", "MCP"], id: \.self) { Text(tr($0)).tag($0) }
-            }.labelsHidden().pickerStyle(.segmented)
+            InkChoice(title: tr("资源"), selection: $draft.category, options: ["约定", "技能", "插件", "模板", "MCP"],
+                      segmented: true, compact: true) { tr($0) }
             if draft.category == "约定" {
                 HStack {
                     Label("AGENTS.md", systemImage: "doc.text").font(.inkTitle(13))
@@ -72,18 +73,7 @@ struct InspectorResources: View {
                     catch { status = error.localizedDescription }
                 }.disabled(draft.editing.isEmpty)
             } else if draft.category == "模板" {
-                ForEach(QuickPrompt.templates) { item in
-                    Button { insert(item.body) } label: {
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack {
-                                Text(item.title).font(.inkTitle(13))
-                                Spacer()
-                                Text("/" + item.id).foregroundStyle(palette.accent)
-                            }
-                            Text(item.body).font(.callout).foregroundStyle(palette.muted)
-                        }.padding(12).inkSurface()
-                    }.buttonStyle(.plain).help(tr("添加到输入框"))
-                }
+                PromptTemplates(library: prompts, compact: false, insert: insert)
             } else if draft.category == "MCP" {
                 HStack {
                     Text(tr("已配置的服务")).font(.inkTitle(13))
@@ -92,28 +82,30 @@ struct InspectorResources: View {
                 }
                 if servers.isEmpty { Text(tr("暂无 MCP 服务")).foregroundStyle(palette.muted) }
                 ForEach(servers, id: \.self) { server in Label(server, systemImage: "server.rack") }
+            } else if draft.category == "技能" {
+                AgentSkillsList(installer: installer, chatOnly: chatOnly, panelPresented: panelPresented, attach: attach)
             } else {
                 HStack {
                     Text(tr("Pi 引擎") + " " + installer.activeVersion).font(.inkTitle(13))
                     Spacer()
                     Button(tr("安装与更新…")) { manage(false) }
                 }
-                let matches = items.filter { $0.kind.contains(draft.category) }
+                let matches = items.filter(\.hasPlugin)
                 ScrollView {
                     if matches.isEmpty {
-                        Text(draft.category == "技能" ? tr("暂无技能") : tr("暂无插件")).foregroundStyle(palette.muted).padding(.top, 24)
+                        Text(tr("暂无插件")).foregroundStyle(palette.muted).padding(.top, 24)
                     } else {
                         PanelGroup {
                             ForEach(matches) { item in
                                 HStack {
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text(item.name).fontWeight(.medium).lineLimit(2)
-                                        Text(tr(item.version)).font(.caption).foregroundStyle(palette.muted)
+                                        Text([tr(item.kind), tr(item.version)].joined(separator: " · ")).font(.caption).foregroundStyle(palette.muted)
                                     }
                                     Spacer()
                                     Toggle(item.name, isOn: Binding(get: { item.enabled }, set: { _ in
                                         if item.enabled { toggle(item) } else { selected = item }
-                                    })).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                                    })).labelsHidden().toggleStyle(.switch).controlSize(.small).tint(palette.accent)
                                 }.padding(.vertical, 12)
                                 if matches.last?.id != item.id { InkRule() }
                             }
@@ -151,6 +143,8 @@ struct InspectorResources: View {
     }
 
     private func reload() {
+        items = []
+        servers = []
         do { items = try installer.resources(); servers = try installer.mcpNames() }
         catch { status = tr("无法读取资源清单。") }
     }
@@ -158,5 +152,92 @@ struct InspectorResources: View {
     private func toggle(_ item: PiResource) {
         do { try installer.toggle(item); reload() }
         catch { status = error.localizedDescription }
+    }
+}
+
+private struct AgentSkillsList: View {
+    let installer: PiRuntime
+    let chatOnly: Bool
+    let panelPresented: Bool
+    let attach: (Attachment) -> Void
+    @Environment(\.inkPalette) private var palette
+    @State private var query = ""
+    @State private var skills: [AgentSkill] = []
+    @State private var loading = true
+    @State private var refresh = UUID()
+    @State private var error: String?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(palette.muted)
+            TextField(tr("搜索本机技能"), text: $query).textFieldStyle(.plain)
+            if !query.isEmpty {
+                IconControl(symbol: "xmark.circle.fill", title: tr("清除"), size: 20) { query = "" }
+            }
+            IconControl(symbol: "arrow.clockwise", title: tr("刷新"), size: 24) { refresh = UUID() }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 5).inkSurface()
+
+        if let error { Text(error).font(.callout).foregroundStyle(.red) }
+        let matches = skills.filter {
+            query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) ||
+                $0.summary.localizedCaseInsensitiveContains(query)
+        }
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                if loading {
+                    ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding()
+                } else if matches.isEmpty && error == nil {
+                    Text(query.isEmpty ? tr("未发现技能。可将技能安装到 ~/.agents/skills 后刷新。") : tr("未找到匹配的技能。"))
+                        .font(.callout).foregroundStyle(palette.muted).padding(.top, 12)
+                } else {
+                    ForEach(matches) { skill in
+                        row(skill)
+                        if skill.id != matches.last?.id { InkRule() }
+                    }
+                }
+            }
+        }
+        Text(chatOnly ? tr("纯聊天不加载技能、插件或 MCP。") : tr("引用只会将 SKILL.md 添加到草稿。发送前可移除。"))
+            .font(.caption).foregroundStyle(palette.muted)
+            .onChange(of: panelPresented) { if !panelPresented { refresh = UUID() } }
+            .task(id: refresh) { await load() }
+    }
+
+    private func load() async {
+        error = nil
+        loading = true
+        let lookup = Task.detached(priority: .userInitiated) { try installer.agentSkills() }
+        do {
+            let result = try await withTaskCancellationHandler { try await lookup.value } onCancel: { lookup.cancel() }
+            guard !Task.isCancelled else { return }
+            skills = result
+        } catch {
+            guard !Task.isCancelled else { return }
+            self.error = tr("无法读取资源清单。")
+        }
+        loading = false
+    }
+
+    private func row(_ skill: AgentSkill) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Image(systemName: "sparkles").foregroundStyle(palette.accent)
+                Text(verbatim: skill.name).font(.inkTitle(13)).lineLimit(1).help(skill.name)
+                Spacer(minLength: 0)
+                IconControl(symbol: "folder", title: tr("在访达中显示"), size: 24) {
+                    NSWorkspace.shared.activateFileViewerSelecting([skill.file])
+                }
+                IconControl(symbol: "plus", title: tr("添加到输入框"), size: 24) {
+                    do {
+                        attach(try installer.skillReference(skill))
+                        error = nil
+                    } catch { self.error = error.localizedDescription }
+                }.disabled(chatOnly)
+            }
+            Text(verbatim: skill.summary).font(.callout).lineLimit(2).help(skill.summary)
+            Text(verbatim: skill.source).font(.caption).foregroundStyle(palette.muted).help(skill.file.path)
+        }
+        .padding(.vertical, 9)
     }
 }

@@ -107,57 +107,38 @@ extension Notification.Name {
     static let fileRestored = Notification.Name("MowenFileRestored")
 }
 
-struct ProjectActions: View {
+struct ProjectCheckpoints: View {
     let project: LocalProject
     let runtime: PiRuntime
     let compact: Bool
     let busy: Bool
-    let insert: (String) -> Void
     @State private var clearing = false
     @State private var confirmClear = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.inkPalette) private var palette
     @State private var checkpoints = false
-    @State private var custom = ""
     @State private var error: String?
     private var folder: URL { TurnReport.folder(runtime, project: project.id) }
     private var flag: URL { folder.appendingPathComponent("enabled") }
-    private var actions: URL { folder.appendingPathComponent("actions.txt") }
     private var root: URL { URL(fileURLWithPath: project.directory, isDirectory: true) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            PanelHeader(title: tr("项目常用操作"), symbol: "bolt", compact: compact) {
+            PanelHeader(title: tr("任务检查点"), symbol: "clock.arrow.circlepath", compact: compact) {
                 IconControl(symbol: "xmark", title: tr("关闭")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
             Text(verbatim: project.name).font(.headline).lineLimit(1)
-            Toggle(tr("保存本项目的任务检查点"), isOn: Binding(get: { checkpoints }, set: change))
+            Toggle(isOn: Binding(get: { checkpoints }, set: change)) {
+                Text(tr("保存本项目的任务检查点")).frame(maxWidth: .infinity, alignment: .leading)
+            }.toggleStyle(.switch).controlSize(.small).tint(palette.accent)
             Text(tr("默认关闭。开启后将变动前的普通文本保存在本机，每个文件最多 512 KB，每轮最多 8 MB。关闭后不再保存新副本。"))
                 .font(.caption).foregroundStyle(palette.muted)
             Button(tr("清除本项目的变化记录和检查点…")) { confirmClear = true }
                 .buttonStyle(.link).disabled(busy || clearing)
-            Divider()
-            Text(tr("常用命令会填入输入框，发送前可以修改。")).font(.callout)
-            HStack {
-                ForEach([tr("构建项目"), tr("运行测试"), tr("启动项目")], id: \.self) { item in
-                    Button(item) { choose(item) }
-                }
-            }
-            TextField(tr("自定义命令，每行一条"), text: $custom, axis: .vertical)
-                .lineLimit(2...4).inkField()
-            HStack {
-                Menu(tr("使用命令")) {
-                    ForEach(Array(custom.split(separator: "\n").prefix(12).enumerated()), id: \.offset) { _, line in
-                        Button(String(line)) { choose(String(line)) }
-                    }
-                }.disabled(custom.isEmpty)
-                Button(tr("保存")) { save() }
-            }
             if let error { Text(error).font(.caption).foregroundStyle(.red) }
         }
         .padding(InkLayout.panelInset(compact))
         .frame(width: compact ? ChatLayout.compactWidth : 454)
-        .background(palette.canvas)
         .inkConfirmation(tr("清除文件变化记录？"), isPresented: $confirmClear, symbol: "trash",
                          confirm: tr("清除"), destructive: true, compact: compact,
                          message: tr("将永久删除本项目的变化记录与检查点，不影响项目文件和对话。")) {
@@ -175,18 +156,12 @@ struct ProjectActions: View {
         }
         .onAppear {
             if let id = try? TurnReport.folderID(root) { checkpoints = (try? String(contentsOf: flag)) == id }
-            custom = (try? String(contentsOf: actions)) ?? ""
         }
     }
 
-    private func choose(_ value: String) { dismiss(); insert(value) }
     private func prepare() throws {
         guard folder.resolvingSymlinksInPath().path == folder.path else { throw SetupError("工作目录已失效，请重新选择。") }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-    }
-    private func save() {
-        do { try prepare(); try custom.write(to: actions, atomically: true, encoding: .utf8); dismiss() }
-        catch { self.error = error.localizedDescription }
     }
     private func change(_ enabled: Bool) {
         do {

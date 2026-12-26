@@ -16,7 +16,7 @@ Mowen uses SwiftUI for the interface and Rust for session management and local p
 
 [Download the universal DMG](https://github.com/Yunz93/Mowen/releases/latest) · [Watch the demo](https://mowen.yunz93.dev/?lang=en) · [Download the video (1080p)](https://github.com/Yunz93/Mowen/releases/download/v1.0.1/Mowen-Pi-Agent-Mac-v1.0.1.mp4)
 
-### Install v1.1.0 on macOS 14 or later
+### Install v1.2.0 on macOS 14 or later
 
 The app and disk image are signed with Developer ID but **have not been notarized by Apple**. If macOS reports malware or damage, or automatically moves Mowen to the Trash, stop and [check the warning](https://support.apple.com/en-us/102445).
 
@@ -58,19 +58,19 @@ The interface switches immediately and remembers your choice. Pi uses the select
 | Conversations | Search history and branch from a reply. While Pi works, queue a follow-up with ⌘↩ or steer the current turn with ⌥⌘↩. You can also steer with a queued text message on the right. Attach images, text, PDFs and Word documents. |
 | Markdown | Both windows render your messages and Pi’s replies, including lists, quotes, tables and code. Copy a code block on its own or copy the original Markdown for the entire message. |
 | Model controls | Choose a provider, then a model verified with the current credentials. Adjust the thinking level and Fast mode where supported. Fast may cost more. |
-| Project actions | Open **… → Project actions** to insert a build, test, start or custom prompt. Edit it before sending. Expand **Files changed this turn** under a reply to inspect local changes. |
+| Prompt templates | Create a template for one project or all chats under **Resources → Prompts**. Type `/` to find it by name, or use **+ → Prompt templates** in either window. Project templates include build, test and start prompts. Inserting a template only updates the draft. |
 | Drafts and files | Open several files in tabs. Unsent messages and unsaved edits are saved locally. When you quit, keep the drafts, save all edits or cancel. |
 | Project sidebar | Preview Markdown, code, tables and documents. Edit UTF-8 files and save with **⌘S**. Reference files with `@`, review staged and unstaged changes side by side, and send line comments back to Pi. Run zsh sessions or preview a local server. |
-| Resources | Manage skills, extensions, prompt templates and MCP servers. Inspect project instructions before adding them to a message. |
+| Resources | Find installed Agent Skills and add one to a draft with `@`. Manage Pi plugins separately, browse MCP servers, and review project instructions. |
 | Mini window | Press **⇧⌘M** to keep a compact window above other apps. Switch back without losing your draft or interrupting the response. |
 
 Use **⌘N** for a new conversation, **⌘K** to search and **⌘,** for settings.
 
 ### Optional checkpoints
 
-Checkpoints are **off by default**. Enable them in **Project actions** before starting a task. Mowen saves original UTF-8 text locally, up to 512 KiB per file and 8 MiB per turn. Review each file and confirm its restore separately. Restoring a newly created file moves it to the Trash. Later edits block a restore.
+Checkpoints are **off by default**. Enable them in **… → Task checkpoints** before starting a task. Mowen saves original UTF-8 text locally, up to 512 KiB per file and 8 MiB per turn. Review each file and confirm its restore separately. Restoring a newly created file moves it to the Trash. Later edits block a restore.
 
-The change list compares the project before and after a turn, so it can include manual edits. It skips hidden paths, common dependencies, links and known sensitive filenames. Scans stop at 5,000 entries. Incomplete scans disable restore. Turning checkpoints off stops new copies. Clear previous records in **Project actions**. Removing a project also clears its reports, checkpoints and saved commands.
+The change list compares the project before and after a turn, so it can include manual edits. It skips hidden paths, common dependencies, links and known sensitive filenames. Scans stop at 5,000 entries. Incomplete scans disable restore. Turning checkpoints off stops new copies. Clear previous records in **… → Task checkpoints**. Removing a project also clears its reports, checkpoints and project templates.
 
 ## Trust, approvals and local data
 

@@ -204,15 +204,10 @@ struct InspectorTerminal: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 5) {
-                Menu {
-                    Picker(tr("终端"), selection: $tabs.selected) {
-                        ForEach(tabs.sessions, id: \.number) { shell in
-                            Text("zsh · \(shell.number)  \(shell.status)").tag(shell.number)
-                        }
-                    }.pickerStyle(.inline)
-                } label: {
-                    Label("zsh · \(session.number)", systemImage: "terminal")
-                }.menuStyle(.borderlessButton).fixedSize().font(.callout).help(tr("切换终端"))
+                InkChoice(title: tr("终端"), selection: $tabs.selected, options: tabs.sessions.map(\.number),
+                          compact: true, symbol: "terminal", summary: "zsh · \(session.number)") { number in
+                    "zsh · \(number)  " + (tabs.sessions.first { $0.number == number }?.status ?? "")
+                }.fixedSize().help(tr("切换终端"))
                 IconControl(symbol: "plus", title: tr("新建终端"), size: 24, action: tabs.add)
                 Spacer()
                 if !session.status.isEmpty {

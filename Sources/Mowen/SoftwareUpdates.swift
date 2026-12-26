@@ -67,7 +67,6 @@ struct SoftwareUpdates: View {
         }
         .padding(InkLayout.panelInset(compact))
         .frame(width: compact ? ChatLayout.compactWidth : ChatLayout.panelWidth)
-        .background(palette.canvas)
         .interactiveDismissDisabled(installing)
         .onAppear { if task == nil && appStatus.isEmpty { check() } }
         .onDisappear { if !installing { task?.cancel() } }

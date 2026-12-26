@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0
+
+- Create, edit and delete prompt templates for one project or all chats. Existing project commands appear alongside built-in templates. Selecting a template fills the draft so you can review it before sending.
+- Search locally installed Agent Skills separately from Pi extensions. Use `@` to reference a skill in a chat.
+- Switch between the standard and Mini windows without losing your draft or selection. The transition respects Reduce Motion.
+- Use consistent selection controls across the app. On macOS 26, the composer and toolbar groups use Liquid Glass. Reduce Transparency keeps the interface opaque.
+- Fixed overlapping text in Markdown tables with wrapped lines and mixed font sizes.
+
 ## 1.1.0
 
 - Connect a provider with OAuth or an API key and choose from models verified with the current credentials.

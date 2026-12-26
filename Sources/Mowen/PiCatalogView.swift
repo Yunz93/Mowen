@@ -100,7 +100,6 @@ struct PiCatalogView: View {
         .padding(InkLayout.panelInset(compact))
         .frame(width: compact ? ChatLayout.compactWidth : ChatLayout.panelWidth,
                height: compact ? 356 : 480, alignment: .topLeading)
-        .background(palette.canvas)
         .task(id: revision) { await reload() }
         .onDisappear { cancel(); directory.reset() }
         .inkConfirmation(tr("删除密钥"), isPresented: $removeKey, symbol: "key",
@@ -134,9 +133,10 @@ struct PiCatalogView: View {
             HStack {
                 Text(tr("服务商")).font(.inkTitle(13))
                 Spacer(minLength: 6)
-                Picker(tr("服务商"), selection: Binding(get: { provider }, set: { select($0) })) {
-                    ForEach(providers) { Text(verbatim: $0.name).tag($0.id) }
-                }.labelsHidden().lineLimit(1)
+                InkChoice(title: tr("服务商"), selection: Binding(get: { provider }, set: { select($0) }),
+                          options: providers.map(\.id), compact: compact) { id in
+                    providers.first { $0.id == id }?.name ?? id
+                }
                 if welcome { IconControl(symbol: "puzzlepiece.extension", title: tr("Pi 引擎与扩展"), action: showPi) }
             }
             if item.methods.count > 1 {
@@ -145,9 +145,8 @@ struct PiCatalogView: View {
                         Text(tr("连接方式")).font(.inkTitle(13))
                         Spacer()
                     }
-                    Picker(tr("连接方式"), selection: Binding(get: { method }, set: { choose($0) })) {
-                        ForEach(item.methods, id: \.self) { Text($0.title).tag($0) }
-                    }.labelsHidden().pickerStyle(.segmented)
+                    InkChoice(title: tr("连接方式"), selection: Binding(get: { method }, set: { choose($0) }),
+                              options: item.methods, segmented: true, compact: compact) { $0.title }
                 }.frame(maxWidth: .infinity)
             }
             if method == .oauth, let vendor = item.vendor, !signed {
@@ -225,11 +224,11 @@ struct PiCatalogView: View {
                                 Spacer()
                                 Text(item.images ? tr("图文") : tr("文本"))
                                     .font(.caption).foregroundStyle(palette.muted).fixedSize()
-                                Image(systemName: "checkmark").foregroundStyle(palette.accent)
-                                    .opacity(directory.selected == item.id ? 1 : 0)
+                                ChoiceMark().opacity(directory.selected == item.id ? 1 : 0)
                             }.padding(7).contentShape(Rectangle())
-                                .inkRow(selected: directory.selected == item.id)
+                                .navigationHighlight(selected: directory.selected == item.id)
                         }.buttonStyle(.plain)
+                            .accessibilityAddTraits(directory.selected == item.id ? .isSelected : [])
                     }
                 }
             }.id(search)

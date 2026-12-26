@@ -16,10 +16,17 @@ package struct ProjectGroup: Identifiable {
     }
 }
 
-package struct QuickPrompt: Identifiable, Sendable {
+package struct QuickPrompt: Identifiable, Sendable, Codable, Equatable {
     package let id: String
     package let title: String
     package let body: String
+    package var shortcut: String? { UUID(uuidString: id) == nil ? id : nil }
+
+    package static var projectTemplates: [Self] {
+        [("build", tr("构建项目")), ("run-tests", tr("运行测试")), ("start", tr("启动项目"))]
+            .map { Self(id: $0.0, title: $0.1, body: $0.1) }
+    }
+
     package static var review: Self {
         Self(id: "review", title: tr("审查改动"), body: tr("请审查当前工作区的改动，按风险排序，指出文件、行号和验证建议。"))
     }
@@ -92,27 +99,6 @@ package extension WorkspaceFiles {
 }
 
 package extension PiRuntime {
-    func skillFiles() throws -> [URL] {
-        let root = parent.appendingPathComponent("Resources").resolvingSymlinksInPath()
-        return try resources().filter { $0.enabled && $0.kind.contains("技能") }.flatMap { item -> [URL] in
-            let base = root.appendingPathComponent(item.id.uuidString).resolvingSymlinksInPath()
-            guard base.deletingLastPathComponent().path == root.path else { return [] }
-            let path = item.relativePath ?? (item.npm ? "node_modules/" + item.name : "")
-            let folder = base.appendingPathComponent(path).resolvingSymlinksInPath()
-            guard folder.path == base.path || folder.path.hasPrefix(base.path + "/") else { return [] }
-            return WorkspaceFiles.paths(at: folder, query: "SKILL.md").filter {
-                !$0.hasDirectoryPath && $0.lastPathComponent == "SKILL.md"
-            }
-        }
-    }
-
-    func skillReference(_ file: URL) throws -> Attachment {
-        guard try skillFiles().contains(file) else { throw SetupError("技能已停用或更新。") }
-        let bytes = try WorkspaceFiles.data(file, root: parent.appendingPathComponent("Resources"), limit: 128 * 1024)
-        guard let text = String(data: bytes, encoding: .utf8) else { throw SetupError("技能内容无效。") }
-        return try Attachment(name: tr("技能 · ") + file.deletingLastPathComponent().lastPathComponent, text: text)
-    }
-
     func mcpNames() throws -> [String] {
         let raw = try JSONSerialization.jsonObject(with: Data(mcpText().utf8)) as? [String: Any]
         guard let servers = raw?["mcpServers"] as? [String: Any] else { throw SetupError("无法读取 MCP 服务。") }

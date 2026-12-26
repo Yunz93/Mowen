@@ -2,11 +2,33 @@ import SwiftUI
 import AppKit
 import ChatCore
 
+/// Keep the conversation at its final width while AppKit moves the window edges.
+struct WindowTransition {
+    static let duration = 0.24
+    let frame: CGRect
+    let animated: Bool
+
+    @MainActor
+    init(window: NSWindow, frame: CGRect, reduceMotion: Bool) {
+        self.frame = frame
+        animated = !reduceMotion && window.isVisible && !window.isMiniaturized && !window.inLiveResize
+            && window.frame != frame && window.screen?.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) == true
+    }
+}
+
+extension View {
+    func windowViewport(_ change: WindowTransition?, layout: WindowLayout) -> some View {
+        let minimum = change == nil ? layout.minimum : WindowLayout.miniMinimum
+        return frame(width: change?.frame.width, height: change?.frame.height)
+            .frame(minWidth: minimum.width, maxWidth: .infinity,
+                   minHeight: minimum.height, maxHeight: .infinity, alignment: .topTrailing)
+    }
+}
+
 /// Keep a weak reference to this scene's window, even when a sheet has key focus.
 @MainActor
 final class DesktopWindow {
     weak var window: NSWindow?
-    private var resize: Task<Void, Never>?
     private var standardBacking: (color: NSColor, opaque: Bool, transparentTitle: Bool)?
 
     // SwiftUI clips the contents, but the window behind them must also be clear.
@@ -26,20 +48,92 @@ final class DesktopWindow {
         }
     }
 
-    func apply(_ layout: WindowLayout, frame: CGRect, pinned: Bool, afterResize: @escaping () -> Void) {
-        resize?.cancel()
+    func apply(_ layout: WindowLayout, change: WindowTransition, pinned: Bool, afterResize: @escaping () -> Void) {
+        // Crossfade the layer tree without rasterizing the transcript on the main thread.
+        if change.animated {
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = WindowTransition.duration * 0.65
+            window?.contentView?.layer?.add(fade, forKey: "windowMode")
+        }
         setMiniBacking(layout.isMini)
         window?.level = layout.isMini && pinned ? .floating : .normal
-        // Let SwiftUI replace the split view and its minimum size before shrinking.
-        resize = Task { @MainActor [weak window] in
-            await Task.yield()
-            guard !Task.isCancelled, let window, !window.styleMask.contains(.fullScreen) else { return }
-            window.contentMinSize = layout.minimum
-            window.setFrame(frame, display: true)
-            window.contentView?.layoutSubtreeIfNeeded()
-            window.invalidateShadow()
-            afterResize()
+        // Let SwiftUI install the fixed viewport before the first resize notification.
+        DispatchQueue.main.async { [weak window] in
+            guard let window, !window.styleMask.contains(.fullScreen) else { afterResize(); return }
+            window.contentMinSize = WindowLayout.miniMinimum
+            let finish = { @MainActor in
+                window.contentMinSize = layout.minimum
+                window.contentView?.layoutSubtreeIfNeeded()
+                window.invalidateShadow()
+                afterResize()
+            }
+            guard change.animated else {
+                window.setFrame(change.frame, display: true)
+                finish()
+                return
+            }
+            WindowResize(window: window, target: change.frame, completion: finish).start()
         }
+    }
+}
+
+/// Start the clock on the first display tick. A busy SwiftUI layout pass before
+/// that tick must not consume part of the animation or skip the opening frames.
+@MainActor
+private final class WindowResize {
+    private let window: NSWindow
+    private let origin: CGRect
+    private let target: CGRect
+    private let completion: () -> Void
+    private var link: CADisplayLink?
+    private var lastTick: CFTimeInterval?
+    private var elapsed: CFTimeInterval = 0
+
+    init(window: NSWindow, target: CGRect, completion: @escaping () -> Void) {
+        self.window = window
+        origin = window.frame
+        self.target = target
+        self.completion = completion
+    }
+
+    func start() {
+        let display = window.displayLink(target: self, selector: #selector(step))
+        link = display
+        display.add(to: .main, forMode: .common)
+        // A window moved off all displays stops receiving display ticks.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { [weak self] in self?.finish() }
+    }
+
+    @objc private func step(_ display: CADisplayLink) {
+        guard window.isVisible, !window.inLiveResize, !window.styleMask.contains(.fullScreen) else {
+            finish()
+            return
+        }
+        let now = CACurrentMediaTime()
+        if let lastTick { elapsed += min(now - lastTick, 1.0 / 30) }
+        lastTick = now
+        let t = elapsed / WindowTransition.duration
+        guard t < 1 else { finish(); return }
+        let eased = t * t * (3 - 2 * t)
+        func edge(_ a: CGFloat, _ b: CGFloat) -> CGFloat {
+            ((a + (b - a) * eased) * window.backingScaleFactor).rounded() / window.backingScaleFactor
+        }
+        // Round edges, not origin and size separately, to keep shared edges still.
+        let x = edge(origin.minX, target.minX), y = edge(origin.minY, target.minY)
+        let frame = CGRect(x: x, y: y, width: edge(origin.maxX, target.maxX) - x,
+                           height: edge(origin.maxY, target.maxY) - y)
+        if frame != window.frame { window.setFrame(frame, display: true) }
+    }
+
+    private func finish() {
+        guard let link else { return }
+        link.invalidate()
+        self.link = nil
+        if !window.styleMask.contains(.fullScreen), !window.inLiveResize {
+            window.setFrame(target, display: true)
+        }
+        completion()
     }
 }
 

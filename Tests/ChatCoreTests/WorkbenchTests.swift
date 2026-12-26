@@ -56,10 +56,10 @@ final class WorkbenchTests: XCTestCase {
         let runtime = PiRuntime(parent: base)
         #endif
         try await runtime.add(local: skill)
-        let installed = try XCTUnwrap(runtime.skillFiles().first)
+        let installed = try XCTUnwrap(runtime.agentSkills(home: base).first)
         XCTAssertEqual(try runtime.skillReference(installed).name, LanguageSettings.shared.resolved == .english ? "Skill · sample" : "技能 · sample")
         try runtime.toggle(XCTUnwrap(runtime.resources().first))
-        XCTAssertTrue(try runtime.skillFiles().isEmpty)
+        XCTAssertTrue(try runtime.agentSkills(home: base).isEmpty)
         XCTAssertThrowsError(try runtime.skillReference(installed))
     }
 
