@@ -68,6 +68,7 @@ struct ChatInspector: View {
     @State private var root: URL?
     @State private var problem: String?
     @State private var resetting = false
+    @State private var revision = UUID()
     private var chat: Conversation { store.library.current }
 
     var body: some View {
@@ -146,20 +147,23 @@ struct ChatInspector: View {
                 .shadow(color: .black.opacity(drawer ? 0.1 : 0), radius: 14, x: -5)
         }
         .overlay(alignment: .leading) { Rectangle().fill(palette.rule).frame(width: 1) }
+        .onChange(of: store.workspaceRuns(for: chat)) { previous, current in
+            if !previous.isSubset(of: current) { revision = UUID() }
+        }
         .onChange(of: chat.workspace, initial: true) {
             do { root = try store.installer.workspace(for: chat); problem = nil }
             catch { root = nil; problem = "无法打开工作目录，请重新选择。" }
         }
-        .alert("恢复默认会话目录？", isPresented: $resetting) {
-            Button("取消", role: .cancel) {}
-            Button("恢复默认") { changeFolder(nil) }
-        } message: { Text("将结束当前终端，Pi 下次使用会话文件夹。原目录中的文件不受影响。") }
+        .inkConfirmation("恢复默认会话目录", isPresented: $resetting, symbol: "folder",
+                         confirm: "恢复默认", message: "将结束当前终端。Pi 下次使用会话文件夹，原目录中的文件不受影响。") {
+            changeFolder(nil)
+        }
     }
 
     @ViewBuilder private func tools(_ root: URL) -> some View {
         switch tab {
-        case .files: InspectorFiles(root: root, attach: attach)
-        case .git: InspectorGit(git: WorkspaceGit(root: root), review: sessions.review(chat.id), insert: insert)
+        case .files: InspectorFiles(root: root, revision: revision, attach: attach)
+        case .git: InspectorGit(git: WorkspaceGit(root: root), revision: revision, review: sessions.review(chat.id), insert: insert)
         case .terminal: TerminalPanel(tabs: sessions.terminal(chat.id, root: root))
         case .resources:
             InspectorResources(root: root, installer: store.installer, panelPresented: panelPresented,

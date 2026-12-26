@@ -39,7 +39,7 @@ struct PiCatalogView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            PanelHeader(title: "Pi 模型目录", compact: compact) {
+            PanelHeader(title: "Pi 模型目录", symbol: "square.grid.2x2", compact: compact) {
                 Button(task != nil ? "取消" : "返回") {
                     if task != nil { cancel() } else { back() }
                 }
@@ -110,23 +110,21 @@ struct PiCatalogView: View {
         }
         .onChange(of: search) { selected = "" }
         .onDisappear { cancel() }
-        .alert("删除此服务商保存在钥匙串中的密钥？", isPresented: $removeKey) {
-            Button("取消", role: .cancel) {}
-            Button("删除", role: .destructive) {
-                do {
-                    try Keychain.remove("pi:" + provider)
-                    key = ""; saved = false; status = "密钥已删除。"
-                } catch { status = "删除失败，请检查钥匙串。" }
-            }
+        .inkConfirmation("删除密钥", isPresented: $removeKey, symbol: "key",
+                         confirm: "删除密钥", destructive: true, compact: compact,
+                         detail: vendor?.name, message: "将删除此服务商保存在本机钥匙串中的密钥。") {
+            do {
+                try Keychain.remove("pi:" + provider)
+                key = ""; saved = false; status = "密钥已删除。"
+            } catch { status = "删除失败，请检查钥匙串。" }
         }
-        .alert("退出此服务商的 Pi 登录？", isPresented: $signingOut) {
-            Button("取消", role: .cancel) {}
-            Button("退出账号", role: .destructive) {
-                task = Task {
-                    defer { task = nil }
-                    do { try await store.installer.logout(provider); await reload() }
-                    catch { status = "退出失败，请重试。" }
-                }
+        .inkConfirmation("退出 Pi 登录", isPresented: $signingOut, symbol: "rectangle.portrait.and.arrow.right",
+                         confirm: "退出账号", destructive: true, compact: compact,
+                         detail: vendor?.name, message: "将退出此服务商的 Pi 账号。") {
+            task = Task {
+                defer { task = nil }
+                do { try await store.installer.logout(provider); await reload() }
+                catch { status = "退出失败，请重试。" }
             }
         }
     }

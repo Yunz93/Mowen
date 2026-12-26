@@ -27,6 +27,9 @@ package final class ChatStore {
     }
 
     package func running(_ id: UUID) -> Bool { active.contains(id) }
+    package func workspaceRuns(for chat: Conversation) -> Set<UUID> {
+        library.workspaceRuns(for: chat, active: active)
+    }
     package func shutdown() { dispatch(Command(op: "shutdown")) }
     package func setWorkspace(_ url: URL?) {
         dispatch(Command(op: "workspace", directory: url?.resolvingSymlinksInPath().path))

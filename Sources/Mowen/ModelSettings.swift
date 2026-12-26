@@ -147,7 +147,7 @@ struct ModelSettings: View {
 
     private var credentials: some View {
         VStack(alignment: .leading, spacing: compact ? 10 : 16) {
-            PanelHeader(title: "连接模型", compact: compact) {
+            PanelHeader(title: "连接模型", symbol: "link", compact: compact) {
                 Button("Pi 模型目录") { showingCatalog = true }.disabled(busy)
                 if welcome {
                     Button("返回") { choosing = true; key = ""; error = "" }.disabled(busy)
@@ -176,13 +176,13 @@ struct ModelSettings: View {
                         .onSubmit { verify() }
                     if hasKey {
                         Button("移除此接口的密钥", role: .destructive) { confirmDelete = true }
-                            .confirmationDialog("移除后，使用此接口的所有模型都需要重新连接。", isPresented: $confirmDelete) {
-                                Button("移除密钥", role: .destructive) {
-                                    do {
-                                        try Keychain.remove(service.endpoint)
-                                        key = ""; hasKey = false; error = ""
-                                    } catch { self.error = error.localizedDescription }
-                                }
+                            .inkConfirmation("移除接口密钥", isPresented: $confirmDelete, symbol: "key",
+                                             confirm: "移除密钥", destructive: true, compact: compact,
+                                             detail: service.url?.host, message: "移除后，使用此接口的所有模型都需要重新连接。") {
+                                do {
+                                    try Keychain.remove(service.endpoint)
+                                    key = ""; hasKey = false; error = ""
+                                } catch { self.error = error.localizedDescription }
                             }
                     }
                     PanelGroup {

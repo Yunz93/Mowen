@@ -20,7 +20,7 @@ struct GitDiffView: View {
                     Text("没有文件差异。").foregroundStyle(palette.muted)
                 } else {
                     review(diffs, large: false)
-                        .sheet(isPresented: $enlarged) {
+                        .inkSheet(isPresented: $enlarged) {
                             let screen = NSScreen.main?.visibleFrame.size ?? CGSize(width: 1100, height: 800)
                             review(diffs, large: true)
                                 .padding(18)
@@ -128,7 +128,7 @@ private struct SplitDiff: View {
                 }
             }
         }
-        .sheet(item: $comment) { note in
+        .inkSheet(item: $comment) { note in
             ReviewEditor(note: note) { review.notes.append($0) }
         }
         .clipShape(RoundedRectangle(cornerRadius: InkLayout.panelRadius, style: .continuous))

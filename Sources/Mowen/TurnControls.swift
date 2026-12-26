@@ -2,6 +2,12 @@ import SwiftUI
 import ChatCore
 
 struct ToolSummary: View {
+    static func elapsed(_ milliseconds: Double) -> String {
+        if milliseconds < 1 { return "不足 1 毫秒" }
+        if milliseconds < 1000 { return "\(Int(milliseconds)) 毫秒" }
+        return String(format: "%.1f 秒", milliseconds / 1000)
+    }
+
     let steps: [ToolStep]
     @State private var expanded = false
     @Environment(\.inkPalette) private var palette
@@ -18,12 +24,12 @@ struct ToolSummary: View {
                                     "find":"查找文件"][step.name] ?? step.name)
                     Spacer()
                     if let approval = step.approval { Text(approval).font(.caption) }
-                    Text("\(step.ms) 毫秒").monospacedDigit()
+                    Text(Self.elapsed(Double(step.ms))).monospacedDigit()
                 }.padding(.vertical, 3)
             }
         } label: {
-            let seconds = steps.reduce(0.0) { $0 + Double($1.ms) / 1000 }
-            Text("执行了 \(steps.count) 个步骤 · 共 \(seconds, specifier: "%.1f") 秒")
+            let elapsed = Self.elapsed(steps.reduce(0.0) { $0 + Double($1.ms) })
+            Text("执行了 \(steps.count) 个步骤 · 共\(elapsed)")
                 .contentShape(Rectangle()).onTapGesture { expanded.toggle() }
         }
         .font(.callout).foregroundStyle(palette.muted)
@@ -64,6 +70,7 @@ struct QueueBar: View {
                             }
                         }.padding(12)
                     }.frame(width: 282, height: min(260, CGFloat(messages.count) * 68 + 8))
+                        .inkOutline(WindowCorners.popover).presentationCornerRadius(WindowCorners.popover)
                 }
                 Text(verbatim: title(first)).lineLimit(1).foregroundStyle(palette.muted)
                 Spacer()

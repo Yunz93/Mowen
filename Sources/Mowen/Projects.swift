@@ -10,42 +10,40 @@ struct ProjectSetup: View {
     @Environment(\.inkPalette) private var palette
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            PanelHeader(title: "新建项目", compact: false) {
-                IconControl(symbol: "xmark", title: "关闭") { dismiss() }.keyboardShortcut(.cancelAction)
-            }
+        ActionDialog(title: "新建项目", symbol: "folder.badge.plus", confirm: "创建并新建对话",
+                     enabled: folder != nil, defaultAction: true, action: create) {
             Button(action: chooseFolder) {
                 HStack(spacing: 12) {
-                    Image(systemName: "folder").font(.title2).foregroundStyle(palette.accent)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(folder?.lastPathComponent ?? "选择本地文件夹").font(.headline)
-                        Text(folder?.path ?? "项目中的对话将使用同一个工作目录")
-                            .font(.callout).foregroundStyle(palette.muted).lineLimit(1).truncationMode(.middle)
+                    Image(systemName: "folder.fill").font(.system(size: 20)).foregroundStyle(palette.accent)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: folder?.lastPathComponent ?? "选择本地文件夹")
+                            .font(.inkTitle(14)).lineLimit(1).truncationMode(.middle)
+                        Text(verbatim: folder?.path ?? "项目内的对话共用此工作目录")
+                            .font(.system(size: 12)).foregroundStyle(palette.muted)
+                            .lineLimit(1).truncationMode(.middle)
                     }
-                    Spacer()
-                    Image(systemName: "chevron.right").foregroundStyle(palette.muted)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(palette.muted)
                 }.padding(14).inkSurface().contentShape(Rectangle())
             }.buttonStyle(.plain).help(folder?.path ?? "选择本地文件夹")
-            VStack(alignment: .leading, spacing: 6) {
-                Toggle("信任此文件夹", isOn: $trusted).disabled(folder == nil)
-                Text("项目中的所有对话都可直接读写、编辑和检索普通文件，仍遵守只读和禁用工具设置。")
-                    .padding(.leading, 20).font(.callout).foregroundStyle(palette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle(isOn: $trusted) {
+                    Text("信任此文件夹").font(.inkTitle(13)).frame(maxWidth: .infinity, alignment: .leading)
+                }.toggleStyle(.switch).controlSize(.small).tint(palette.accent).disabled(folder == nil)
+                Text("项目内所有对话可直接读写和检索普通文件。仍遵守只读和禁用工具设置。")
+                    .font(.system(size: 12)).foregroundStyle(palette.muted)
             }
             InkRule()
-            Label("默认由 AI 替你批准低风险操作，可能产生额外用量。删除、越界和外发仍会询问。", systemImage: "checkmark.shield")
-                .font(.callout).foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
+            Label("默认由 AI 审核低风险操作，可能增加用量。删除、越界访问和外发仍需你确认。", systemImage: "checkmark.shield")
+                .font(.system(size: 12)).foregroundStyle(palette.muted)
             if let error { Text(error).foregroundStyle(.red).font(.callout) }
-            HStack {
-                Spacer()
-                Button("取消") { dismiss() }
-                Button("创建并新建对话") {
-                    guard let folder else { return }
-                    if store.addProject(folder, trusted: trusted) { dismiss() }
-                    else { error = store.storageError }
-                }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(folder == nil)
-            }
-        }.padding(22).frame(width: 432).background(palette.canvas)
+        }
+    }
+
+    private func create() {
+        guard let folder else { return }
+        if store.addProject(folder, trusted: trusted) { dismiss() }
+        else { error = store.storageError }
     }
 
     private func chooseFolder() {
@@ -96,17 +94,28 @@ struct ProjectHeading: View {
             }
         }.foregroundStyle(palette.ink).padding(.leading, 8).padding(.trailing, 4)
             .frame(height: 34).navigationHighlight()
-            .alert(project.trusted ? "撤销文件夹信任？" : "信任此文件夹？", isPresented: $confirmTrust) {
-                Button("取消", role: .cancel) {}
-                Button(project.trusted ? "撤销信任" : "信任文件夹") { store.trustProject(project.id, trusted: !project.trusted) }
-            } message: {
-                Text(project.directory + "\n" + (project.trusted
-                    ? "将停止项目中正在运行的 AI 任务，后续文件操作按各对话策略审核。"
-                    : "此项目的所有对话都可直接读写、编辑和检索普通文件。从下一轮开始生效。"))
+            .inkSheet(isPresented: $confirmTrust) {
+                ActionDialog(title: project.trusted ? "撤销文件夹信任" : "信任此文件夹",
+                             symbol: project.trusted ? "shield.slash" : "checkmark.shield",
+                             confirm: project.trusted ? "撤销信任" : "信任文件夹",
+                             destructive: project.trusted, action: {
+                    confirmTrust = false
+                    store.trustProject(project.id, trusted: !project.trusted)
+                }) {
+                    Text(verbatim: project.directory).textSelection(.enabled).font(.inkCode(12)).foregroundStyle(palette.muted)
+                    Text(project.trusted
+                         ? "将停止项目中正在运行的 AI 任务，后续文件操作按各对话策略审核。"
+                         : "此项目的所有对话都可直接读写、编辑和检索普通文件。从下一轮开始生效。")
+                }
             }
-            .alert("移除项目「\(project.name)」？", isPresented: $confirmRemoval) {
-                Button("取消", role: .cancel) {}
-                Button("移除项目", role: .destructive) { store.removeProject(project.id) }
-            } message: { Text("撤销文件夹信任，保留本地文件、对话及各自的工作目录。") }
+            .inkSheet(isPresented: $confirmRemoval) {
+                ActionDialog(title: "移除项目", symbol: "folder.badge.minus", confirm: "移除项目", destructive: true, action: {
+                    confirmRemoval = false
+                    store.removeProject(project.id)
+                }) {
+                    Text(verbatim: project.name).font(.inkTitle(14))
+                    Text("将撤销文件夹信任，保留本地文件、对话及各自的工作目录。")
+                }
+            }
     }
 }

@@ -23,21 +23,41 @@ struct PiSetup: View {
     @State private var pending: Action?
     private enum Action {
         case mcp, git(String), local(URL), npm(PackageInfo), update(PiResource), remove(PiResource)
-        var title: String {
+        var button: String {
             switch self {
-            case .mcp: return "保存 MCP 配置"
-            case .git(let url): return "从仓库安装 " + url
-            case .local(let url): return "安装 " + url.lastPathComponent
-            case .npm(let item): return "安装 " + item.name + " " + item.version
-            case .update(let item): return "更新 " + item.name
-            case .remove(let item): return "移除 " + item.name
+            case .mcp: return "保存并启用"
+            case .update: return "更新"
+            case .remove: return "移除"
+            default: return "安装"
             }
         }
+        var subject: String? {
+            switch self {
+            case .mcp: return nil
+            case .git(let url): return url
+            case .local(let url): return url.path
+            case .npm(let item): return item.name + " " + item.version
+            case .update(let item), .remove(let item): return item.name
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .mcp: return "server.rack"
+            case .remove: return "trash"
+            default: return "puzzlepiece.extension"
+            }
+        }
+        var isRemoval: Bool {
+            if case .remove = self { return true }
+            return false
+        }
+        var dialogTitle: String { subject == nil ? "保存 MCP 配置" : button + "资源" }
+        var title: String { subject.map { button + " " + $0 } ?? dialogTitle }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            PanelHeader(title: "Pi 引擎与扩展", compact: compact) {
+            PanelHeader(title: "Pi 引擎与扩展", symbol: "puzzlepiece.extension", compact: compact) {
                 Button("返回", action: done).disabled(task != nil)
             }
             Picker("功能", selection: Binding(get: { page }, set: { page = $0; status = "" })) {
@@ -73,17 +93,22 @@ struct PiSetup: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
             if case let .success(url) = result { pending = .local(url) }
         }
-        .alert(pending?.title ?? "", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
-               presenting: pending) { action in
-            Button("取消", role: .cancel) {}
-            Button("确认") { apply(action) }
-        } message: { action in
-            if case .mcp = action {
-                Text("MCP 服务可在下次使用默认或完整工具时启动本机命令或连接网络。请核对来源。")
-            } else if case .remove = action {
-                Text("从墨问移除，保留原始文件。")
-            } else {
-                Text("插件可直接执行本机代码、读取对话和凭据。工具审批不能隔离插件代码。技能可影响模型行为。请仅使用可信来源。")
+        .inkSheet(isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
+            if let action = pending {
+                ActionDialog(title: action.dialogTitle, symbol: action.symbol, confirm: action.button,
+                             destructive: action.isRemoval, compact: compact, action: {
+                    pending = nil
+                    apply(action)
+                }) {
+                    if let name = action.subject { DialogDetail(name) }
+                    if case .mcp = action {
+                        Text("MCP 服务可在下次使用默认或完整工具时启动本机命令或连接网络。请核对来源。")
+                    } else if action.isRemoval {
+                        Text("从墨问移除，保留原始文件。")
+                    } else {
+                        Text("插件可直接执行本机代码、读取对话和凭据。工具审批不能隔离插件代码。技能可影响模型行为。请仅使用可信来源。")
+                    }
+                }
             }
         }
     }

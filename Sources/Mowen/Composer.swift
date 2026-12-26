@@ -99,7 +99,7 @@ struct Composer: View {
         }
         .padding(compact ? 8 : 14)
         .modifier(ComposerSurface(compact: compact, focused: typing.wrappedValue, targeted: targeted))
-        .sheet(isPresented: $showingApproval) {
+        .inkSheet(isPresented: $showingApproval) {
             ApprovalSettings(compact: compact, chat: chat, project: project, setMode: setMode, setPolicy: setPolicy)
                 .disabled(running)
         }
@@ -376,6 +376,7 @@ struct Thumbnail: View {
             }.buttonStyle(.plain).help("查看图片")
                 .popover(isPresented: $preview) {
                     Image(nsImage: image).resizable().scaledToFit().frame(width: 520, height: 420)
+                        .inkOutline(WindowCorners.popover).presentationCornerRadius(WindowCorners.popover)
                 }
         }
     }

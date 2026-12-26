@@ -9,6 +9,25 @@ final class WorkspaceTests: XCTestCase {
         return root
     }
 
+    func testWorkspaceRunsTrackSiblingsButNotOtherProjectsOrPrivateSessions() {
+        var library = Library()
+        let first = library.current
+        var second = Conversation()
+        var third = Conversation()
+        var fourth = Conversation()
+        second.workspace = "/tmp/game"
+        third.workspace = second.workspace
+        fourth.workspace = "/tmp/other"
+        library.chats += [second, third, fourth, Conversation()]
+        let active = Set(library.chats.map(\.id))
+        XCTAssertEqual(library.workspaceRuns(for: first, active: active), [first.id])
+        let before = library.workspaceRuns(for: second, active: active)
+        XCTAssertEqual(before, [second.id, third.id])
+        let after = library.workspaceRuns(for: second, active: active.subtracting([third.id]))
+        XCTAssertEqual(before.subtracting(after), [third.id])
+        XCTAssertTrue(library.workspaceRuns(for: second, active: []).isEmpty)
+    }
+
     @MainActor
     func testWorkspaceSurvivesReopeningAndIsNotGlobal() async throws {
         let root = try scratch()
@@ -121,5 +140,26 @@ final class WorkspaceTests: XCTestCase {
         try FileManager.default.removeItem(at: file)
         let deletion = try XCTUnwrap(git.diff(change).last)
         XCTAssertEqual(deletion.rows.last, .change(indexLine, nil))
+
+        // Removing a file from the index and recreating it produces two status records for one path.
+        _ = try fixtureGit(["rm", "--cached", "-f", "--", file.lastPathComponent])
+        try Data("replacement\n".utf8).write(to: file)
+        let recreated = try XCTUnwrap(git.summary())
+        XCTAssertEqual(recreated.changes.count, 1)
+        let versions = try git.diff(XCTUnwrap(recreated.changes.first))
+        XCTAssertEqual(versions.map(\.source), [.staged, .untracked])
+        XCTAssertThrowsError(try git.apply(.restore(recreated.changes), expected: recreated))
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "replacement\n")
+        XCTAssertEqual(try git.summary(), recreated)
+
+        // A later conflict must not leave an earlier path partially restored.
+        let other = root.appendingPathComponent("A.txt")
+        try Data("keep me\n".utf8).write(to: other)
+        let batch = try XCTUnwrap(git.summary())
+        let regular = try XCTUnwrap(batch.changes.first { $0.path == other.lastPathComponent })
+        let conflict = try XCTUnwrap(batch.changes.first { $0.recreated })
+        XCTAssertThrowsError(try git.apply(.restore([regular, conflict]), expected: batch))
+        XCTAssertEqual(try String(contentsOf: other, encoding: .utf8), "keep me\n")
+        XCTAssertEqual(try git.summary(), batch)
     }
 }

@@ -182,6 +182,13 @@ package struct Library: Codable, Equatable {
         selected = chat.id
     }
 
+    // Independent chats without a selected folder each have a private session directory.
+    package func workspaceRuns(for chat: Conversation, active: Set<UUID>) -> Set<UUID> {
+        if active.isEmpty { return [] }
+        guard let folder = chat.workspace else { return active.intersection([chat.id]) }
+        return Set(chats.lazy.filter { active.contains($0.id) && $0.workspace == folder }.map(\.id))
+    }
+
     package var current: Conversation { chats.first { $0.id == selected } ?? chats[0] }
 }
 

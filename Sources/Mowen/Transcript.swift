@@ -1,6 +1,16 @@
 import SwiftUI
 import ChatCore
 
+extension Binding where Value == Bool {
+    // The outgoing lazy stack may report its end disappearing after the new chat appears.
+    func transcriptFollow(for id: UUID, selected: @escaping () -> UUID) -> Binding<Bool> {
+        Binding(get: { wrappedValue }, set: { value in
+            guard selected() == id else { return }
+            wrappedValue = value
+        })
+    }
+}
+
 struct Transcript: View {
     let chat: Conversation
     let running: Bool
@@ -45,7 +55,7 @@ struct Transcript: View {
                     .padding(.trailing, compact ? 2 : ChatLayout.gutter)
                     .frame(maxWidth: .infinity)
                 }
-                .onAppear { reader.scrollTo("end", anchor: .bottom) }
+                .onAppear { following = true; reader.scrollTo("end", anchor: .bottom) }
                 .onChange(of: chat.messages.last?.id) { following = true; reader.scrollTo("end", anchor: .bottom) }
                 // The approval panel reduces the viewport, and actions appear only after streaming.
                 .onChange(of: approvalID) {

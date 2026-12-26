@@ -43,19 +43,13 @@ struct ReviewEditor: View {
     @Environment(\.inkPalette) private var palette
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(note.location).font(.headline).lineLimit(2)
-            Text(verbatim: note.quote).font(.system(.callout, design: .monospaced))
-                .lineLimit(4).foregroundStyle(palette.muted)
+        ActionDialog(title: "添加审查意见", symbol: "text.bubble", confirm: "添加评论",
+                     enabled: !note.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                     defaultAction: true, action: { save(note); dismiss() }) {
+            Text(verbatim: note.location).font(.inkTitle(13)).lineLimit(2)
+            Text(verbatim: note.quote).font(.inkCode(12)).lineLimit(4).foregroundStyle(palette.muted)
             TextField("添加审查意见…", text: $note.body, axis: .vertical)
                 .lineLimit(3...7).inkField()
-            HStack {
-                Spacer()
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("添加评论") { save(note); dismiss() }
-                    .disabled(note.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .keyboardShortcut(.defaultAction)
-            }
-        }.padding(20).frame(width: 390).background(palette.canvas)
+        }
     }
 }

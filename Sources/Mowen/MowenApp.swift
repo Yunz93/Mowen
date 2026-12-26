@@ -2,7 +2,7 @@ import SwiftUI
 import ChatCore
 
 enum Panel: String, Identifiable {
-    case search, appearance, configuration, models, welcome, pi, mcp
+    case search, appearance, configuration, models, welcome, pi, mcp, compactContext, delegate, fullScreenNotice
     var id: String { rawValue }
 }
 
@@ -86,16 +86,13 @@ struct ChatWindow: View {
     @State private var sessions = WorkspaceSessions()
     @State private var following = true
     @State private var resizeFollowID = UUID()
-    @State private var fullScreenNotice = false
     @State private var renaming: Conversation?
     @State private var newName = ""
     @State private var deleting: Conversation?
     @State private var drafts: [UUID: Draft] = [:]
     @State private var warning: String?
     @State private var importing = false
-    @State private var delegating = false
     @State private var assignment = ""
-    @State private var confirmCompact = false
     @AppStorage("didSeeConnectionGuide") private var seenGuide = false
     @State private var hasKey = false
     @State private var pending: (chat: UUID, retry: Bool, suggestion: String?)?
@@ -170,6 +167,7 @@ struct ChatWindow: View {
         .background {
             if palette.glass { DesktopMaterial() } else { palette.sidebar }
         }
+        .inkOutline(mini ? WindowCorners.mini : 0)
         .ignoresSafeArea(.container, edges: .top)
         .background(WindowAnchor(desktop: desktop).frame(width: 0, height: 0))
         .onChange(of: palette.brand, initial: true) { _, brand in
@@ -189,7 +187,7 @@ struct ChatWindow: View {
             if Provider.needsWelcome(seen: seenGuide, locked: store.locked, library: store.library),
                !(chat.service.oauth || Keychain.contains(chat.service.account)) { panel = .welcome }
         }
-        .sheet(item: $panel, onDismiss: {
+        .inkSheet(item: $panel, onDismiss: {
             pending = nil
             hasKey = (chat.service.oauth || Keychain.contains(chat.service.account))
             if !drawerOpen, panel == nil {
@@ -199,36 +197,26 @@ struct ChatWindow: View {
         }) { item in
             sheet(item).preferredColorScheme(theme.scheme)
         }
-        .alert("请先退出全屏，再切换窗口模式。", isPresented: $fullScreenNotice) {
-            Button("知道了", role: .cancel) {}
-        }
-        .alert("压缩当前对话的上下文？", isPresented: $confirmCompact) {
-            Button("取消", role: .cancel) {}
-            Button("压缩") {
-                do {
-                    let key = try chat.service.oauth ? "oauth" : Keychain.read(chat.service.account)
-                    if key.isEmpty { panel = .models } else { store.compact(key: key) }
-                } catch { warning = "无法读取凭据。" }
+        .inkSheet(item: $renaming) { _ in
+            ActionDialog(title: "重命名对话", symbol: "pencil", confirm: "保存",
+                         compact: mini, defaultAction: true, action: saveName) {
+                TextField("对话名称", text: $newName).inkField().onSubmit(saveName)
             }
-        } message: { Text("Pi 会调用当前模型总结较早的内容，可能计费。原始消息仍保留。") }
-        .alert("启动只读子任务", isPresented: $delegating) {
-            TextField("说明要独立检查的内容", text: $assignment)
-            Button("取消", role: .cancel) {}
-            Button("启动") {
-                withKey { key in
-                    if store.delegate(assignment, key: key) { assignment = "" }
-                }
-            }.disabled(assignment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        } message: { Text("使用当前模型和审批策略，单独运行。仅发送任务说明，完成后可将结果带回主对话。") }
-        .alert("重命名对话", isPresented: presented($renaming), presenting: renaming) { item in
-            TextField("对话名称", text: $newName)
-            Button("保存") { store.rename(item.id, name: newName) }
-            Button("取消", role: .cancel) {}
+            .preferredColorScheme(theme.scheme)
         }
-        .alert("删除对话？", isPresented: presented($deleting), presenting: deleting) { item in
-            Button("删除", role: .destructive) { store.delete(item.id); drafts[item.id] = nil }
-            Button("取消", role: .cancel) {}
-        } message: { item in Text("“\(item.title)”的消息和附件将从本机删除。工具已写入的文件会保留。") }
+        .inkSheet(item: $deleting) { item in
+            ActionDialog(title: "删除对话", symbol: "trash", confirm: "删除对话",
+                         destructive: true, compact: mini, action: {
+                deleting = nil
+                store.delete(item.id)
+                drafts[item.id] = nil
+            }) {
+                Text(verbatim: item.title).font(.inkTitle(14))
+                Text("本机上的消息和附件将被删除。工具已写入的文件会保留。")
+                    .foregroundStyle(palette.muted)
+            }
+            .preferredColorScheme(theme.scheme)
+        }
         .environment(\.inkPalette, palette)
         .foregroundStyle(palette.ink)
         .tint(palette.accent)
@@ -326,6 +314,26 @@ struct ChatWindow: View {
 
     @ViewBuilder private func sheet(_ item: Panel) -> some View {
         switch item {
+        case .fullScreenNotice:
+            ActionDialog(title: "切换窗口模式", symbol: "rectangle.on.rectangle", confirm: "知道了",
+                         compact: mini, notice: true, action: { panel = nil }) {
+                Text("请先退出全屏，再切换窗口模式。")
+            }
+        case .compactContext:
+            ActionDialog(title: "压缩上下文", symbol: "arrow.down.right.and.arrow.up.left", confirm: "压缩",
+                         compact: mini, action: {
+                withKey { key in store.compact(key: key) }
+                if panel == .compactContext { panel = nil }
+            }) {
+                Text("Pi 会调用当前模型总结较早的内容，可能计费。原始消息仍保留。")
+            }
+        case .delegate:
+            ActionDialog(title: "启动只读子任务", symbol: "arrow.triangle.branch", confirm: "启动",
+                         enabled: !assignment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                         compact: mini, defaultAction: true, action: startDelegate) {
+                Text("使用当前模型和审批策略，单独运行。仅发送任务说明，完成后可将结果带回主对话。")
+                TextField("说明要独立检查的内容", text: $assignment).inkField().onSubmit(startDelegate)
+            }
         case .search:
             HistorySearch(chats: ordered, compact: mini, select: store.select)
         case .appearance:
@@ -447,7 +455,7 @@ struct ChatWindow: View {
                     Text("已压缩 \(usage.compactions) 次")
                 }
                 if chat.hasCompletedReply {
-                    Button("压缩上下文…") { confirmCompact = true }.disabled(store.running(chat.id))
+                    Button("压缩上下文…") { panel = .compactContext }.disabled(store.running(chat.id))
                     Divider()
                 }
                 if chat.workspace != nil {
@@ -459,7 +467,7 @@ struct ChatWindow: View {
                         Button("将结果带回主对话") { returnResult(parent) }.disabled(store.running(chat.id))
                     }
                 } else {
-                    Button("启动只读子任务…") { delegating = true }
+                    Button("启动只读子任务…") { panel = .delegate }
                         .disabled(chat.policy == .disabled || chat.mode == .chat)
                 }
                 Divider()
@@ -485,7 +493,8 @@ struct ChatWindow: View {
                    palette: palette, compact: mini,
                    failure: store.failures[chat.id], retry: { submit(retry: true) },
                    fork: store.fork, suggest: { submit(suggestion: $0) }, seed: insertStarter, addImage: { importing = true },
-                   following: $following, resizeFollowID: resizeFollowID)
+                   following: $following.transcriptFollow(for: chat.id) { store.library.selected },
+                   resizeFollowID: resizeFollowID)
             .id(chat.id)
     }
 
@@ -544,7 +553,7 @@ struct ChatWindow: View {
     }
 
     private func quickCommand(_ name: String) {
-        if name == "compact" { confirmCompact = true; return }
+        if name == "compact" { panel = .compactContext; return }
         inspectorTab = name == "terminal" ? .terminal : name == "git" ? .git : .files
         if mini { toggleMode() }
         if !inspectorOpen { toggleInspector() }
@@ -557,6 +566,14 @@ struct ChatWindow: View {
             warning = nil
             typing = true
         }
+    }
+
+    private func startDelegate() {
+        guard panel == .delegate, !assignment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        withKey { key in
+            if store.delegate(assignment, key: key) { assignment = "" }
+        }
+        if panel == .delegate { panel = nil }
     }
 
     private func withKey(_ body: (String) -> Void) {
@@ -614,7 +631,7 @@ struct ChatWindow: View {
 
     private func toggleMode() {
         guard let window = desktop.window, let screen = window.screen ?? NSScreen.main else { return }
-        guard !window.styleMask.contains(.fullScreen) else { fullScreenNotice = true; return }
+        guard !window.styleMask.contains(.fullScreen) else { panel = .fullScreenNotice; return }
         // Capture the user's reading position before SwiftUI reflows the transcript.
         let pinnedChat = following ? chat.id : nil
         let frame = layout.toggle(from: window.frame, visibleScreens: NSScreen.screens.map(\.visibleFrame),
@@ -625,9 +642,11 @@ struct ChatWindow: View {
         typing = true
     }
 
-    private func rename(_ item: Conversation) { newName = item.title; renaming = item }
-
-    private func presented(_ binding: Binding<Conversation?>) -> Binding<Bool> {
-        Binding(get: { binding.wrappedValue != nil }, set: { if !$0 { binding.wrappedValue = nil } })
+    private func saveName() {
+        guard let item = renaming else { return }
+        renaming = nil
+        store.rename(item.id, name: newName)
     }
+
+    private func rename(_ item: Conversation) { newName = item.title; renaming = item }
 }

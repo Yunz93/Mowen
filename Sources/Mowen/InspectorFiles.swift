@@ -4,6 +4,7 @@ import Quartz
 
 struct InspectorFiles: View {
     let root: URL
+    let revision: UUID
     @Environment(\.inkPalette) private var palette
     let attach: (Attachment) -> Void
     @State private var expanded = Set<URL>()
@@ -64,7 +65,7 @@ struct InspectorFiles: View {
             }.inspectorBar()
             if let problem { Text(problem).font(.caption).foregroundStyle(.red).padding(8) }
             if let selection {
-                FilePreview(root: root, file: selection).id(selection)
+                FilePreview(root: root, file: selection).id(selection).id(revision)
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
@@ -77,6 +78,7 @@ struct InspectorFiles: View {
                 }
             }
         }
+        .onChange(of: revision) { refresh = revision }
         .task(id: query) {
             if !query.filter.isEmpty { try? await Task.sleep(for: .milliseconds(150)) }
             guard !Task.isCancelled else { return }

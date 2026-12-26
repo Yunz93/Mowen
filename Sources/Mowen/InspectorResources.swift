@@ -107,12 +107,14 @@ struct InspectorResources: View {
         }
         .onChange(of: panelPresented, initial: true) { if !panelPresented { reload() } }
         .onChange(of: category) { status = "" }
-        .alert("启用资源？", isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } }),
-               presenting: selected) { item in
-            Button("取消", role: .cancel) {}
-            Button("启用") { toggle(item) }
-        } message: { item in
-            Text("请确认信任“\(item.name)”。插件可执行本机代码，技能可影响模型行为。")
+        .inkSheet(item: $selected) { item in
+            ActionDialog(title: "启用资源", symbol: "puzzlepiece.extension", confirm: "启用", action: {
+                selected = nil
+                toggle(item)
+            }) {
+                DialogDetail(item.name)
+                Text("请确认你信任此资源。插件可执行本机代码，技能可影响模型行为。")
+            }
         }
     }
 

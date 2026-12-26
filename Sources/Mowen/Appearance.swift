@@ -247,12 +247,13 @@ struct IconControl: View {
 
 struct PanelHeader<Trailing: View>: View {
     let title: String
+    let symbol: String
     let compact: Bool
     @ViewBuilder let trailing: () -> Trailing
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(title).font(.inkTitle(compact ? 17 : 20)).lineLimit(1).layoutPriority(1)
+            DialogHeading(title: title, symbol: symbol, compact: compact).lineLimit(1).layoutPriority(1)
             Spacer(minLength: 0)
             trailing()
         }.frame(minHeight: 30)
@@ -294,7 +295,7 @@ struct AppearanceSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? 10 : 16) {
-            PanelHeader(title: "设置", compact: compact) {
+            PanelHeader(title: "设置", symbol: "gearshape", compact: compact) {
                 IconControl(symbol: "xmark", title: "关闭") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             PanelGroup {

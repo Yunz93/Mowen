@@ -85,7 +85,7 @@ struct HistorySidebar: View {
         .font(.system(size: 13))
         .padding(.horizontal, 12).padding(.bottom, 12)
         .frame(width: 224)
-        .sheet(isPresented: $addingProject) { ProjectSetup(store: store) }
+        .inkSheet(isPresented: $addingProject) { ProjectSetup(store: store) }
         .background(palette.sidebar.opacity(palette.glass ? 0.44 : 1))
     }
 
@@ -180,20 +180,19 @@ struct HistorySearch: View {
     var body: some View {
         VStack(spacing: 12) {
             HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").foregroundStyle(palette.muted)
+                Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .medium)).foregroundStyle(palette.accent)
                 TextField("搜索标题或正文", text: $query).textFieldStyle(.plain).focused($focused)
                     .font(.system(size: 15))
                     .onSubmit { if let chat = matches.first { choose(chat.id) } }
                 IconControl(symbol: "xmark", title: "关闭") { dismiss() }.keyboardShortcut(.cancelAction)
-            }.padding(.leading, 8)
-            Divider()
+            }.padding(.leading, 12).padding(.trailing, 4).padding(.vertical, 4).inkSurface()
             ScrollView {
                 LazyVStack(spacing: 2) {
                     ForEach(matches) { chat in
                         Button { choose(chat.id) } label: {
                             HStack(spacing: 10) {
-                                Image(systemName: chat.pinned ? "pin" : "bubble.left")
-                                    .foregroundStyle(palette.muted).frame(width: 18)
+                                Image(systemName: chat.pinned ? "pin.fill" : "bubble.left")
+                                    .foregroundStyle(chat.pinned ? palette.accent : palette.muted).frame(width: 18)
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(chat.title).lineLimit(1).fontWeight(.medium)
                                     if let snippet = chat.searchPreview(query) {

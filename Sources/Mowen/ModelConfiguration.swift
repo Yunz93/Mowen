@@ -15,7 +15,7 @@ struct ModelConfiguration: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? 10 : 16) {
-            PanelHeader(title: "模型配置", compact: compact) {
+            PanelHeader(title: "模型配置", symbol: "slider.horizontal.3", compact: compact) {
                 IconControl(symbol: "xmark", title: "关闭") { dismiss() }
                     .keyboardShortcut(.cancelAction)
             }

@@ -36,6 +36,7 @@ package struct GitChange: Identifiable, Equatable, Sendable {
     package let path: String
     package let status: String
     package var untracked: Bool { status == "??" }
+    package var recreated: Bool { status == "D?" }
 }
 
 package struct GitSummary: Equatable, Sendable {
@@ -84,9 +85,25 @@ package struct WorkspaceGit: Sendable {
     package func summary() throws -> GitSummary? {
         guard FileManager.default.fileExists(atPath: root.appendingPathComponent(".git").path) else { return nil }
         let data = try run(["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"])
-        let changes = try data.split(separator: "\0").map { record -> GitChange in
+        let records = try data.split(separator: "\0").map { record -> GitChange in
             guard record.count > 3, record.dropFirst(2).first == " " else { throw SetupError("无法解析 Git 状态。") }
             return GitChange(path: String(record.dropFirst(3)), status: String(record.prefix(2)))
+        }
+        // Porcelain reports a staged deletion and its untracked replacement separately.
+        // One row per path keeps the two versions together and avoids duplicate SwiftUI IDs.
+        var changes: [GitChange] = []
+        var positions: [String: Int] = [:]
+        for record in records {
+            if let i = positions[record.path] {
+                let other = changes[i]
+                guard other.path.utf8.elementsEqual(record.path.utf8),
+                      (other.status == "D " && record.untracked) || (record.status == "D " && other.untracked)
+                else { throw SetupError("存在重名路径，请在终端检查 Git 状态。") }
+                changes[i] = GitChange(path: record.path, status: "D?")
+            } else {
+                positions[record.path] = changes.count
+                changes.append(record)
+            }
         }
         let branch = try run(["branch", "--show-current"]).trimmingCharacters(in: .newlines)
         let raw = (try? run(["remote", "get-url", "origin"]))?.trimmingCharacters(in: .newlines) ?? ""
@@ -108,15 +125,18 @@ package struct WorkspaceGit: Sendable {
     package func diff(_ change: GitChange) throws -> [GitDiff] {
         let args = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
                     "--output-indicator-new=+", "--output-indicator-old=-", "--output-indicator-context= "]
-        if change.untracked {
-            let patch = try run(args + ["--no-index", "--", "/dev/null", change.path], accepting: [0, 1])
-            return [GitDiff(source: .untracked, patch: patch)]
-        }
-        let staged = try run(args + ["--cached", "--", change.path])
-        let working = try run(args + ["--", change.path])
         var diffs: [GitDiff] = []
-        if !staged.isEmpty { diffs.append(GitDiff(source: .staged, patch: staged)) }
-        if !working.isEmpty { diffs.append(GitDiff(source: .working, patch: working)) }
+        if !change.untracked {
+            let staged = try run(args + ["--cached", "--", change.path])
+            if !staged.isEmpty { diffs.append(GitDiff(source: .staged, patch: staged)) }
+        }
+        if change.untracked || change.recreated {
+            let patch = try run(args + ["--no-index", "--", "/dev/null", change.path], accepting: [0, 1])
+            diffs.append(GitDiff(source: .untracked, patch: patch))
+        } else {
+            let working = try run(args + ["--", change.path])
+            if !working.isEmpty { diffs.append(GitDiff(source: .working, patch: working)) }
+        }
         return diffs
     }
 
@@ -136,6 +156,11 @@ package struct WorkspaceGit: Sendable {
                       !entry.path.hasPrefix("/"), !entry.path.split(separator: "/").contains("..") else {
                     throw SetupError("文件状态已改变。")
                 }
+                if entry.status.hasPrefix("D"), try WorktreeStamp(root.appendingPathComponent(entry.path)) != nil {
+                    throw SetupError("已暂存删除的路径上有新内容，请先在终端处理该路径。未撤销任何改动。")
+                }
+            }
+            for entry in entries {
                 if entry.untracked || entry.status.hasPrefix("A") {
                     if !entry.untracked { _ = try run(["rm", "--cached", "-f", "--", entry.path]) }
                     let file = root.appendingPathComponent(entry.path)

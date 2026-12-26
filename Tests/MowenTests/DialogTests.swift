@@ -1,0 +1,51 @@
+import SwiftUI
+import XCTest
+@testable import ChatCore
+@testable import Mowen
+
+final class DialogTests: XCTestCase {
+    func testCommitSummarySeparatesDestinationAndLiteralMessage() {
+        let subject = "Release *beta*\n保留换行"
+        for push in [false, true] {
+            let changes = [GitChange(path: "A.md", status: "??")]
+            let prompt = GitPrompt(.commit(subject, push: push), changes: changes)
+            XCTAssertEqual(prompt.detail, subject)
+            XCTAssertEqual(prompt.push, push)
+            XCTAssertEqual(prompt.confirm, push ? "提交并推送" : "提交")
+            XCTAssertTrue(prompt.message.contains("1 项"))
+            XCTAssertTrue(prompt.message.contains("未跟踪文件"))
+            XCTAssertEqual(prompt.message.contains("推送"), push)
+            XCTAssertFalse(prompt.destructive)
+        }
+        XCTAssertTrue(GitPrompt(.push, changes: []).push)
+        XCTAssertFalse(GitPrompt(.initialize, changes: []).push)
+    }
+
+    func testRestoreShowsRiskAndTarget() {
+        let file = GitChange(path: "目录/草稿.md", status: " M")
+        XCTAssertFalse(GitPrompt(.commit("调整", push: false), changes: [file]).message.contains("未跟踪"))
+        let single = GitPrompt(.restore([file]), changes: [file])
+        XCTAssertTrue(single.destructive)
+        XCTAssertEqual(single.detail, file.path)
+        XCTAssertTrue(single.message.contains("丢失"))
+        let batch = GitPrompt(.restore([file, GitChange(path: "B", status: "??")]), changes: [])
+        XCTAssertTrue(batch.destructive)
+        XCTAssertTrue(batch.message.contains("2 项"))
+        XCTAssertNil(batch.detail)
+    }
+
+    @MainActor
+    func testLongGitDetailsStayInsideShortWindow() {
+        func measure(_ text: String) -> CGSize {
+            let root = URL(fileURLWithPath: "/tmp/五子棋")
+            let dialog = GitConfirmation(action: .commit(text, push: false), root: root, summary: nil) {}
+            return NSHostingView(rootView: dialog).fittingSize
+        }
+        let short = measure("提交")
+        let long = measure(String(repeating: "多行说明 Long subject\n", count: 100))
+        XCTAssertEqual(short.width, 454, accuracy: 1)
+        XCTAssertEqual(long.width, short.width, accuracy: 1)
+        XCTAssertGreaterThan(long.height, short.height)
+        XCTAssertLessThanOrEqual(long.height, 450)
+    }
+}

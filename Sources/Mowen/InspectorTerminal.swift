@@ -213,10 +213,10 @@ struct InspectorTerminal: View {
                 IconControl(symbol: "xmark", title: "关闭终端", size: 24) {
                     if session.status.hasPrefix("已退出") { tabs.close(session) } else { closing = true }
                 }
-                .alert("关闭这个终端？", isPresented: $closing) {
-                    Button("取消", role: .cancel) {}
-                    Button("关闭", role: .destructive) { tabs.close(session) }
-                } message: { Text("此终端内正在运行的命令可能会中断。") }
+                .inkConfirmation("关闭终端", isPresented: $closing, symbol: "terminal",
+                                 confirm: "关闭终端", destructive: true, message: "此终端内正在运行的命令可能会中断。") {
+                    tabs.close(session)
+                }
             }.foregroundStyle(palette.muted).inspectorBar()
             WebSurface(view: session.view)
                 .onChange(of: palette.brand, initial: true) { session.updateTheme(palette) }
