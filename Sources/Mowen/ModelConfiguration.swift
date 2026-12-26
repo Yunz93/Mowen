@@ -15,8 +15,8 @@ struct ModelConfiguration: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? 10 : 16) {
-            PanelHeader(title: "模型配置", symbol: "slider.horizontal.3", compact: compact) {
-                IconControl(symbol: "xmark", title: "关闭") { dismiss() }
+            PanelHeader(title: tr("模型配置"), symbol: "slider.horizontal.3", compact: compact) {
+                IconControl(symbol: "xmark", title: tr("关闭")) { dismiss() }
                     .keyboardShortcut(.cancelAction)
             }
             Group {
@@ -48,11 +48,11 @@ struct ModelConfiguration: View {
             InkRule()
             Button(action: more) {
                 HStack {
-                    Text("更多模型")
+                    Text(tr("更多模型"))
                     Spacer()
                     Image(systemName: "chevron.right").font(.caption)
                 }.foregroundStyle(palette.muted).frame(height: rowHeight).contentShape(Rectangle())
-            }.buttonStyle(.plain).help("打开模型与密钥设置")
+            }.buttonStyle(.plain).help(tr("打开模型与密钥设置"))
         }
     }
 
@@ -79,7 +79,7 @@ struct ModelConfiguration: View {
 
     private var thinkingControl: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("思考强度").font(.inkTitle(13))
+            Text(tr("思考强度")).font(.inkTitle(13))
             HStack(spacing: 2) {
                 ForEach(chat.service.levels, id: \.self) { level in
                     let selected = level == (chat.thinking ?? .off)
@@ -99,8 +99,8 @@ struct ModelConfiguration: View {
             HStack(spacing: 8) {
                 Image(systemName: "bolt.fill").foregroundStyle(chat.fast ? palette.accent : palette.muted)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Fast 模式").font(.inkTitle(13))
-                    Text("优先处理，可能增加用量").font(.callout).foregroundStyle(palette.muted)
+                    Text(tr("Fast 模式")).font(.inkTitle(13))
+                    Text(tr("优先处理，可能增加用量")).font(.callout).foregroundStyle(palette.muted)
                 }
                 Spacer(minLength: 0)
             }

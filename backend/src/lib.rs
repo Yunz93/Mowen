@@ -81,6 +81,9 @@ enum Command {
     },
     Save,
     Poll,
+    Language {
+        english: bool,
+    },
     Select {
         id: Uuid,
     },
@@ -153,6 +156,7 @@ impl Drop for Run {
 }
 
 struct Backend {
+    reply_in_english: bool,
     file: PathBuf,
     library: Library,
     runs: HashMap<Uuid, Run>,
@@ -187,6 +191,7 @@ impl Backend {
             .build()
             .map_err(|_| "无法启动后端。")?;
         Ok(Self {
+            reply_in_english: false,
             file,
             library,
             runs: HashMap::new(),
@@ -312,6 +317,11 @@ impl Backend {
             chat.updated = model::now();
         }
         let mut body = transport::body(chat, compact);
+        body["language"] = json!(if self.reply_in_english {
+            "en"
+        } else {
+            "zh-Hans"
+        });
         body["trustedFolder"] = json!(trusted_folder);
         self.failures.remove(&id);
         let (tx, rx) = mpsc::channel(128);
@@ -447,9 +457,14 @@ impl Backend {
             }
             if let Some(text) = supplement {
                 let i = chat.messages.len() - 2;
+                let prefix = if self.reply_in_english {
+                    "Additional instructions: "
+                } else {
+                    "补充要求："
+                };
                 chat.messages[i]
                     .text
-                    .push_str(&format!("\n\n补充要求：{text}"));
+                    .push_str(&format!("\n\n{prefix}{text}"));
             }
         }
         let save = !finished.is_empty() || snapshot;
@@ -543,6 +558,10 @@ impl Backend {
                 return Ok(json!({}));
             }
             Command::Poll => return self.poll(),
+            Command::Language { english } => {
+                self.reply_in_english = english;
+                return Ok(self.response(false, vec![]));
+            }
             Command::Save => {}
             Command::Shutdown => {
                 self.runs.clear();
@@ -613,7 +632,12 @@ impl Backend {
                     .ok_or("请选择已完成的回复。")?;
                 let mut fork = model::Chat::new(source.service.clone());
                 fork.parent = Some(current);
-                fork.name = "分支 · ".to_owned() + &source.name;
+                let prefix = if self.reply_in_english {
+                    "Branch · "
+                } else {
+                    "分支 · "
+                };
+                fork.name = prefix.to_owned() + &source.name;
                 if source.name.is_empty() {
                     fork.name += &source.messages[0].text.chars().take(18).collect::<String>();
                 }
@@ -801,7 +825,12 @@ impl Backend {
                 }
                 let mut child = model::Chat::new(parent.service.clone());
                 child.name = format!(
-                    "子任务 · {}",
+                    "{} · {}",
+                    if self.reply_in_english {
+                        "Subtask"
+                    } else {
+                        "子任务"
+                    },
                     item.text.chars().take(22).collect::<String>()
                 );
                 child.supervisor = Some(current);

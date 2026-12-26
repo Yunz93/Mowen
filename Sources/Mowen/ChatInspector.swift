@@ -81,20 +81,20 @@ struct ChatInspector: View {
                             .frame(width: 36, height: 32)
                             .navigationHighlight(selected: tab == item)
                             .contentShape(Rectangle())
-                    }.buttonStyle(.plain).help(item.rawValue).accessibilityLabel(item.rawValue)
+                    }.buttonStyle(.plain).help(tr(item.rawValue)).accessibilityLabel(tr(item.rawValue))
                         .accessibilityAddTraits(tab == item ? .isSelected : [])
                 }
                 Spacer()
                 if !drawer {
-                    IconControl(symbol: pinned ? "pin.fill" : "pin", title: pinned ? "取消固定右栏" : "固定右栏，下次启动保持展开") {
+                    IconControl(symbol: pinned ? "pin.fill" : "pin", title: pinned ? tr("取消固定右栏") : tr("固定右栏，下次启动保持展开")) {
                         pinned.toggle()
                     }.foregroundStyle(pinned ? palette.accent : palette.muted)
                 }
-                IconControl(symbol: "xmark", title: "关闭右栏", action: close)
+                IconControl(symbol: "xmark", title: tr("关闭右栏"), action: close)
                     .foregroundStyle(palette.muted).keyboardShortcut(.cancelAction)
                     .background {
                         if drawer {
-                            Button("收起右栏", action: close)
+                            Button(tr("收起右栏"), action: close)
                                 .keyboardShortcut("i", modifiers: [.command, .shift])
                                 .frame(width: 0, height: 0).clipped().accessibilityHidden(true)
                         }
@@ -108,25 +108,25 @@ struct ChatInspector: View {
                     if let project = store.library.currentProject {
                         Label(project.name, systemImage: project.trusted ? "checkmark.shield" : "folder")
                             .lineLimit(1).truncationMode(.middle).help(project.directory)
-                        if project.trusted { Text("已信任").foregroundStyle(palette.accent) }
+                        if project.trusted { Text(tr("已信任")).foregroundStyle(palette.accent) }
                     } else {
                         Button { chooseFolder() } label: {
                             HStack(spacing: 7) {
                                 Image(systemName: "folder")
-                                Text(chat.workspace == nil ? "会话文件夹" : root?.lastPathComponent ?? "重新选择文件夹")
+                                Text(chat.workspace == nil ? tr("会话文件夹") : root?.lastPathComponent ?? tr("重新选择文件夹"))
                                     .lineLimit(1).truncationMode(.middle)
                                 Image(systemName: "chevron.down").font(.caption2)
                             }.contentShape(Rectangle())
-                        }.buttonStyle(.plain).disabled(store.running(chat.id)).help(root?.path ?? "选择工作目录")
+                        }.buttonStyle(.plain).disabled(store.running(chat.id)).help(root?.path ?? tr("选择工作目录"))
                     }
                     Spacer()
                     if let root {
-                        IconControl(symbol: "arrow.up.forward.square", title: "在访达中打开", size: 24) {
+                        IconControl(symbol: "arrow.up.forward.square", title: tr("在访达中打开"), size: 24) {
                             NSWorkspace.shared.open(root)
                         }
                     }
                     if chat.workspace != nil && chat.project == nil {
-                        Button("恢复默认") { resetting = true }.controlSize(.small).disabled(store.running(chat.id))
+                        Button(tr("恢复默认")) { resetting = true }.controlSize(.small).disabled(store.running(chat.id))
                     }
                 }.font(.callout).foregroundStyle(palette.muted)
                     .padding(.horizontal, InkLayout.inset).frame(height: 38)
@@ -152,10 +152,10 @@ struct ChatInspector: View {
         }
         .onChange(of: chat.workspace, initial: true) {
             do { root = try store.installer.workspace(for: chat); problem = nil }
-            catch { root = nil; problem = "无法打开工作目录，请重新选择。" }
+            catch { root = nil; problem = tr("无法打开工作目录，请重新选择。") }
         }
-        .inkConfirmation("恢复默认会话目录", isPresented: $resetting, symbol: "folder",
-                         confirm: "恢复默认", message: "将结束当前终端。Pi 下次使用会话文件夹，原目录中的文件不受影响。") {
+        .inkConfirmation(tr("恢复默认会话目录"), isPresented: $resetting, symbol: "folder",
+                         confirm: tr("恢复默认"), message: tr("将结束当前终端。Pi 下次使用会话文件夹，原目录中的文件不受影响。")) {
             changeFolder(nil)
         }
     }
@@ -177,8 +177,8 @@ struct ChatInspector: View {
         picker.canChooseDirectories = true
         picker.canChooseFiles = false
         picker.allowsMultipleSelection = false
-        picker.prompt = "使用此文件夹"
-        picker.message = "仅选择可信目录。此对话的 Pi、Git 和终端将使用该目录，当前终端会结束。"
+        picker.prompt = tr("使用此文件夹")
+        picker.message = tr("仅选择可信目录。此对话的 Pi、Git 和终端将使用该目录，当前终端会结束。")
         let id = chat.id
         guard picker.runModal() == .OK, let url = picker.url, chat.id == id else { return }
         changeFolder(url)
@@ -210,14 +210,14 @@ struct InspectorDivider: View {
                     .frame(width: 2).allowsHitTesting(false)
             }
             .onHover { hovered = $0 }
-            .help("拖动调整右栏宽度，双击恢复默认")
+            .help(tr("拖动调整右栏宽度，双击恢复默认"))
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("右栏宽度")
-            .accessibilityValue("\(Int(width)) 点")
+            .accessibilityLabel(tr("右栏宽度"))
+            .accessibilityValue(tr("%@ 点", String(Int(width))))
             .accessibilityAdjustableAction { direction in
                 resize(width + (direction == .increment ? 24 : -24))
             }
-            .accessibilityAction(named: "恢复默认宽度") { resize(nil) }
+            .accessibilityAction(named: tr("恢复默认宽度")) { resize(nil) }
     }
 }
 

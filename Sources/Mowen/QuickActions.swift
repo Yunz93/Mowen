@@ -7,7 +7,7 @@ enum QuickAction: Identifiable {
     var id: String {
         switch self {
         case let .file(url, root): return WorkspaceFiles.relative(url, root: root)
-        case let .skill(url): return "技能 · " + url.deletingLastPathComponent().lastPathComponent
+        case let .skill(url): return tr("技能 · ") + url.deletingLastPathComponent().lastPathComponent
         case let .prompt(template): return "/" + template.id + "   " + template.title
         case let .command(name, label): return "/" + name + "   " + label
         }
@@ -25,8 +25,8 @@ enum QuickAction: Identifiable {
     static func find(_ token: String, chat: Conversation, runtime: PiRuntime) async throws -> [Self] {
         let query = String(token.dropFirst())
         if token.hasPrefix("/") {
-            let commands: [Self] = [.command("compact", "压缩上下文"), .command("files", "打开文件"),
-                                    .command("git", "查看改动"), .command("terminal", "打开终端")]
+            let commands: [Self] = [.command("compact", tr("压缩上下文")), .command("files", tr("打开文件")),
+                                    .command("git", tr("查看改动")), .command("terminal", tr("打开终端"))]
             return (QuickPrompt.templates.map(Self.prompt) + commands).filter {
                 query.isEmpty || $0.id.localizedCaseInsensitiveContains(query)
             }

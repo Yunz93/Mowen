@@ -662,6 +662,21 @@ fn real_pi_reuse_restore_fork_and_modes() {
         backend.library.chats[0].usage.as_ref().unwrap().compactions,
         1
     );
+    // A language switch must update the live Pi system prompt, not the conversation history.
+    let snapshot = json!(backend.library);
+    let switch = serde_json::from_str(r#"{"op":"language","english":true}"#).unwrap();
+    backend.execute(switch).unwrap();
+    assert_eq!(json!(backend.library), snapshot);
+    let en = turn(&mut backend, "keep-this-message");
+    assert!(en["messages"][0]
+        .to_string()
+        .contains("Reply concisely in English"));
+    backend
+        .execute(Command::Language { english: false })
+        .unwrap();
+    let zh = turn(&mut backend, "继续");
+    assert!(zh["messages"][0].to_string().contains("默认用中文"));
+    assert!(zh["messages"].to_string().contains("keep-this-message"));
     let sessions = root.join("Agent/sessions").join(id.to_string());
     assert!(fs::read_dir(&sessions).unwrap().count() > 0);
     backend.execute(Command::Delete { id }).unwrap();

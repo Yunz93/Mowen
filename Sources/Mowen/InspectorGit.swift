@@ -20,25 +20,25 @@ struct InspectorGit: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Label(summary?.branch ?? "Git", systemImage: "arrow.triangle.branch")
+                    Label(summary?.displayBranch ?? "Git", systemImage: "arrow.triangle.branch")
                         .font(.inkTitle(13)).lineLimit(1).truncationMode(.middle)
                     Spacer()
                     if busy { ProgressView().controlSize(.small) }
-                    IconControl(symbol: "arrow.clockwise", title: "刷新 Git 状态", size: 26) { refresh() }
+                    IconControl(symbol: "arrow.clockwise", title: tr("刷新 Git 状态"), size: 26) { refresh() }
                 }
                 if let error { Text(error).font(.callout).foregroundStyle(.red) }
                 ReviewPanel(review: review, insert: insert)
                 if let summary {
-                    Text(summary.remote.isEmpty ? "尚未设置 origin" : summary.remote)
+                    Text(summary.remote.isEmpty ? tr("尚未设置 origin") : summary.remote)
                         .font(.caption).foregroundStyle(palette.muted).textSelection(.enabled)
                     if summary.changes.isEmpty {
-                        Label("工作区干净", systemImage: "checkmark.circle").foregroundStyle(palette.muted)
-                        if !summary.remote.isEmpty { Button("推送…") { pending = .push } }
+                        Label(tr("工作区干净"), systemImage: "checkmark.circle").foregroundStyle(palette.muted)
+                        if !summary.remote.isEmpty { Button(tr("推送…")) { pending = .push } }
                     } else {
                         HStack {
-                            Text("未提交 · \(summary.changes.count)").font(.inkTitle(13))
+                            Text(tr("未提交 · %@", String(summary.changes.count))).font(.inkTitle(13))
                             Spacer()
-                            Button("全部撤销…") { pending = .restore(summary.changes) }
+                            Button(tr("全部撤销…")) { pending = .restore(summary.changes) }
                         }
                         LazyVStack(spacing: 0) {
                             ForEach(summary.changes) { change in
@@ -48,7 +48,7 @@ struct InspectorGit: View {
                                     } label: {
                                         HStack(spacing: 7) {
                                             Image(systemName: expanded == change ? "chevron.down" : "chevron.right").font(.caption)
-                                            Text(change.recreated ? "重建" : change.untracked ? "新" : change.status.trimmingCharacters(in: .whitespaces))
+                                            Text(change.recreated ? tr("重建") : change.untracked ? tr("新") : change.status.trimmingCharacters(in: .whitespaces))
                                                 .font(.caption.bold()).foregroundStyle(palette.accent)
                                             Text(verbatim: change.path).lineLimit(1).truncationMode(.middle)
                                             Spacer()
@@ -56,10 +56,10 @@ struct InspectorGit: View {
                                     }.buttonStyle(.plain).help(change.path)
                                     let viewed = review.viewed.contains(change.path)
                                     IconControl(symbol: viewed ? "checkmark.circle.fill" : "circle",
-                                                title: viewed ? "标记为未查看" : "标记为已查看", size: 25) {
+                                                title: viewed ? tr("标记为未查看") : tr("标记为已查看"), size: 25) {
                                         if viewed { review.viewed.remove(change.path) } else { review.viewed.insert(change.path) }
                                     }.foregroundStyle(viewed ? palette.accent : palette.muted)
-                                    IconControl(symbol: "arrow.uturn.backward", title: "撤销此文件…", size: 25) {
+                                    IconControl(symbol: "arrow.uturn.backward", title: tr("撤销此文件…"), size: 25) {
                                         pending = .restore([change])
                                     }
                                 }
@@ -67,17 +67,17 @@ struct InspectorGit: View {
                                 InkRule()
                             }
                         }
-                        TextField("提交说明", text: $message, axis: .vertical).lineLimit(2...5).inkField()
+                        TextField(tr("提交说明"), text: $message, axis: .vertical).lineLimit(2...5).inkField()
                         HStack {
-                            Button("提交…") { pending = .commit(message, push: false) }.buttonStyle(.borderedProminent)
+                            Button(tr("提交…")) { pending = .commit(message, push: false) }.buttonStyle(.borderedProminent)
                             if !summary.remote.isEmpty {
-                                Button("提交并推送…") { pending = .commit(message, push: true) }
+                                Button(tr("提交并推送…")) { pending = .commit(message, push: true) }
                             }
                         }.disabled(message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 } else if loaded && error == nil {
-                    Text("当前文件夹没有 Git 仓库。").foregroundStyle(palette.muted)
-                    Button("初始化仓库…") { pending = .initialize }
+                    Text(tr("当前文件夹没有 Git 仓库。")).foregroundStyle(palette.muted)
+                    Button(tr("初始化仓库…")) { pending = .initialize }
                 }
             }.padding(InkLayout.inset).disabled(busy)
         }
@@ -146,7 +146,7 @@ struct GitConfirmation: View {
             VStack(alignment: .leading, spacing: 8) {
                 detail("folder", root.path)
                 if let summary {
-                    detail("arrow.triangle.branch", summary.branch)
+                    detail("arrow.triangle.branch", summary.displayBranch)
                     if prompt.push { detail("network", summary.remote) }
                 }
             }
@@ -179,31 +179,31 @@ struct GitPrompt {
     init(_ action: WorkspaceGit.Action, changes: [GitChange]) {
         switch action {
         case .restore(let files):
-            title = "撤销改动"
+            title = tr("撤销改动")
             symbol = "arrow.uturn.backward"
-            confirm = "撤销改动"
+            confirm = tr("撤销改动")
             destructive = true
-            message = "将撤销 \(files.count) 项改动。已跟踪文件的未提交修改将丢失，新文件将移到废纸篓。"
+            message = tr("将撤销 %@ 项改动。已跟踪文件的未提交修改将丢失，新文件将移到废纸篓。", String(files.count))
             if files.count == 1 { detail = files[0].path }
         case .initialize:
-            title = "初始化 Git 仓库"
+            title = tr("初始化 Git 仓库")
             symbol = "folder.badge.plus"
-            confirm = "初始化"
-            message = "在此目录中创建本地 Git 仓库。"
+            confirm = tr("初始化")
+            message = tr("在此目录中创建本地 Git 仓库。")
         case .push:
-            title = "推送到远端"
+            title = tr("推送到远端")
             symbol = "arrow.up.circle"
-            confirm = "推送"
+            confirm = tr("推送")
             push = true
-            message = "将当前分支的本地提交推送到上方远端仓库。"
+            message = tr("将当前分支的本地提交推送到上方远端仓库。")
         case .commit(let text, let publish):
-            title = publish ? "提交并推送" : "提交改动"
+            title = publish ? tr("提交并推送") : tr("提交改动")
             symbol = publish ? "arrow.up.circle" : "checkmark.circle"
-            confirm = publish ? "提交并推送" : "提交"
+            confirm = publish ? tr("提交并推送") : tr("提交")
             push = publish
             let hasNewFiles = changes.contains { $0.untracked || $0.recreated }
-            message = "将暂存并提交 \(changes.count) 项改动" + (hasNewFiles ? "，包含未跟踪文件。" : "。")
-                + (publish ? "随后推送到上方远端仓库。" : "")
+            message = tr("将暂存并提交 %@ 项改动", String(changes.count)) + (hasNewFiles ? tr("，包含未跟踪文件。") : tr("。"))
+                + (publish ? tr("随后推送到上方远端仓库。") : "")
             detail = text
         }
     }

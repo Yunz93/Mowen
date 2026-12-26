@@ -49,9 +49,10 @@ function resources() {
     });
 }
 
-function content(message) {
+function content(message, language) {
     const files = message.files ?? [];
-    const text = files.length ? message.text + "\n\n附件（以下为文件内容）\n" + JSON.stringify(files) : message.text;
+    const heading = language === "en" ? "Attachments (file contents)" : "附件（以下为文件内容）";
+    const text = files.length ? message.text + "\n\n" + heading + "\n" + JSON.stringify(files) : message.text;
     return [{ type: "text", text }, ...(message.images ?? []).map(data => ({ type:"image", mimeType:"image/jpeg", data }))];
 }
 
@@ -133,8 +134,10 @@ function guard(pi, policy, mode, context) {
                 const allow = await reviewAction(context.runtime,context.model,context.intent,event);
                 send({type:"tool", name:""});
                 if (allow && local() && detail === JSON.stringify(event.input,null,2)) return approved("AI 已批准");
-                reason = "AI 未确认安全，请人工核对。";
-            } else { reason = "操作超出自动审批范围，请人工核对。"; }
+                reason = context.english ? "AI could not confirm this action is safe. Please review it." : "AI 未确认安全，请人工核对。";
+            } else {
+                reason = context.english ? "This action needs manual review." : "操作超出自动审批范围，请人工核对。";
+            }
         }
         if (!await ask({name:event.toolName, detail:reason ? reason + "\n" + detail : detail}))
             return {block:true, reason:"用户拒绝执行该工具。"};
@@ -202,7 +205,7 @@ async function sessionFile(id) {
     return SessionManager.findById(cwd, id, sessionDir(id)) ?? (await SessionManager.listAll(sessionDir(id))).find(item => item.id === id)?.path;
 }
 
-async function restore({parent, completed, messages}, model) {
+async function restore({parent, completed, messages, language}, model) {
     const dir = sessionDir(chat);
     mkdirSync(dir, {recursive:true, mode:0o700});
     const file = await sessionFile(chat);
@@ -232,13 +235,35 @@ async function restore({parent, completed, messages}, model) {
     else if (entries.length) manager.resetLeaf();
     for (let i = count * 2; i < completed.length * 2; i++) {
         const message = messages[i];
-        const entry = {role:message.role, timestamp:Date.now(), content:content(message)};
+        const entry = {role:message.role, timestamp:Date.now(), content:content(message, language)};
         if (entry.role === "assistant") Object.assign(entry, {api:model.api, model:model.id,
             provider:model.provider, stopReason:"stop", usage:{...zero,totalTokens:0,cost:{...zero,total:0}}});
         manager.appendMessage(entry);
         if (i % 2) manager.appendCustomEntry(checkpoint, completed[(i-1)/2]);
     }
     return manager;
+}
+
+function systemPrompt({language, trustedFolder, policy}, disabled) {
+    const en = language === "en";
+    const parts = [en
+        ? "You are Mowen. Reply concisely in English unless the user requests a different language."
+        : "你是墨问。默认用中文简洁回答，用户指定其他语言时遵循其要求。"];
+    if (disabled) {
+        parts.push(en ? "Tools are disabled." : "此对话已禁用工具。");
+    } else {
+        if (trustedFolder) parts.push(en ? "Ordinary project file operations are trusted." : "项目内普通文件操作已获信任。");
+        if (policy === "ai") {
+            parts.push(en ? "Other tools need independent review or user approval. Risky actions need explicit user approval."
+                : "其余工具由独立审核或用户批准，危险操作须手动确认。");
+        } else if (policy === "risk") {
+            parts.push(en ? "Low-risk reads inside the working folder may run automatically." : "会话目录内的低风险读取可自动执行。");
+        } else {
+            parts.push(en ? "Other tools require user approval." : "其余工具需用户批准。");
+        }
+    }
+    parts.push(en ? "Never bypass a denial." : "拒绝后不得绕过。");
+    return parts.join(en ? " " : "");
 }
 
 async function start(request, signature, paths) {
@@ -250,18 +275,14 @@ async function start(request, signature, paths) {
         mode === "full" ? {tools:["+grep","+find","+ls"]} : {};
     const settingsManager = SettingsManager.inMemory({retry:{enabled:false}, providerRetry:{maxRetries:0},
         defaultProjectTrust:"never", compaction:{enabled:true}});
-    const instruction = disabled ? "此对话已禁用工具。" :
-        (request.trustedFolder ? "项目内普通文件操作已获信任。" : "") +
-        (policy === "ai" ? "其余工具由独立审核或用户批准，危险操作须手动确认。" :
-        policy === "risk" ? "会话目录内的低风险读取可自动执行。" : "其余工具需用户批准。");
-    const review = {identity:request.trustedFolder, runtime:modelRuntime, model, fast:request.fast, decisions:new Map()};
+    const review = {identity:request.trustedFolder, english:request.language === "en", runtime:modelRuntime, model, fast:request.fast, decisions:new Map()};
     const factories = [];
     if (!disabled && mode !== "read" && config("mcp.json")) factories.push(createMcpExtension());
     factories.push(pi => guard(pi,disabled ? "disabled" : policy,mode,review));
     const resourceLoader = new DefaultResourceLoader({
         cwd, agentDir, settingsManager, noContextFiles:true, noThemes:true, noPromptTemplates:true,
         noExtensions:true, noSkills:true, additionalExtensionPaths:paths, extensionFactories:factories,
-        appendSystemPrompt:["你是墨问。默认用中文简洁回答。" + instruction + "拒绝后不得绕过。"]
+        appendSystemPrompt:[systemPrompt(request, disabled)]
     });
     await resourceLoader.reload();
     if (resourceLoader.getExtensions().errors.length) fail("resources");
@@ -296,7 +317,7 @@ async function run(request) {
     }
     const {endpoint,model,catalog,thinking,mode,policy,completed,key,compact} = request;
     const paths = mode === "chat" ? [] : resources();
-    const signature = JSON.stringify([endpoint,model,catalog,mode,policy,request.fast,request.trustedFolder,paths,config("mcp.json"),catalog?.oauth ? config("auth.json") : null]);
+    const signature = JSON.stringify([endpoint,model,catalog,mode,policy,request.language,request.fast,request.trustedFolder,paths,config("mcp.json"),catalog?.oauth ? config("auth.json") : null]);
     if (!live || live.signature !== signature || live.last !== completed.at(-1) || live.key !== key) {
         if (live) { live.session.dispose(); await live.modelRuntime.dispose(); }
         live = await start(request, signature, paths);
@@ -320,7 +341,7 @@ async function run(request) {
         const steering = new Map();
         onSteer = frame => {
             if (frame.reply !== request.reply || !session.isStreaming) return;
-            const prompt = "补充要求：" + frame.text;
+            const prompt = (request.language === "en" ? "Additional instructions: " : "补充要求：") + frame.text;
             steering.set(prompt,frame.id);
             session.steer(prompt).catch(() => steering.delete(prompt));
         };
@@ -352,7 +373,7 @@ async function run(request) {
             }
         });
         try {
-            const [prompt, ...images] = content(request.messages.at(-1));
+            const [prompt, ...images] = content(request.messages.at(-1), request.language);
             await session.prompt(prompt.text, {images});
             if (failure) modelError(failure);
             if (!text.trim()) fail("empty");

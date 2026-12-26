@@ -102,9 +102,10 @@ struct ModelSettings: View {
 
     private var welcomePage: some View {
         VStack(spacing: 14) {
-            InkMark(size: 40)
-            Text("你好，我是墨问").font(.inkTitle(23))
-            Text("选择服务商填写密钥，或在 Pi 模型目录中登录。")
+            InkMark(size: 40).frame(maxWidth: .infinity)
+                .overlay(alignment: .trailing) { LanguagePicker() }
+            Text(tr("你好，我是墨问")).font(.inkTitle(23))
+            Text(tr("选择服务商填写密钥，或在 Pi 模型目录中登录。"))
                 .font(.callout).foregroundStyle(palette.muted)
             PanelGroup {
                 ForEach(Provider.allCases) { item in
@@ -113,7 +114,7 @@ struct ModelSettings: View {
                         choosing = false
                     } label: {
                         HStack {
-                            Text(item.rawValue).fontWeight(.medium)
+                            Text(tr(item.rawValue)).fontWeight(.medium)
                             Spacer()
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(palette.muted)
                         }.frame(height: 40).contentShape(Rectangle())
@@ -122,16 +123,16 @@ struct ModelSettings: View {
                 }
                 Button { showingCatalog = true } label: {
                     HStack {
-                        Label("Pi 模型目录与登录", systemImage: "square.grid.2x2")
+                        Label(tr("Pi 模型目录与登录"), systemImage: "square.grid.2x2")
                         Spacer()
                         Image(systemName: "chevron.right").font(.caption)
                     }.foregroundStyle(palette.accent).frame(height: 42).contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }.padding(.vertical, 4)
             HStack {
-                Button("Pi 引擎与扩展") { showingPi = true }.buttonStyle(.link)
+                Button(tr("Pi 引擎与扩展")) { showingPi = true }.buttonStyle(.link)
                 Spacer()
-                Button("稍后设置") { finish(false) }.keyboardShortcut(.cancelAction)
+                Button(tr("稍后设置")) { finish(false) }.keyboardShortcut(.cancelAction)
             }
         }.padding(InkLayout.panelInset(false)).frame(width: ChatLayout.panelWidth)
     }
@@ -147,38 +148,38 @@ struct ModelSettings: View {
 
     private var credentials: some View {
         VStack(alignment: .leading, spacing: compact ? 10 : 16) {
-            PanelHeader(title: "连接模型", symbol: "link", compact: compact) {
-                Button("Pi 模型目录") { showingCatalog = true }.disabled(busy)
+            PanelHeader(title: tr("连接模型"), symbol: "link", compact: compact) {
+                Button(tr("Pi 模型目录")) { showingCatalog = true }.disabled(busy)
                 if welcome {
-                    Button("返回") { choosing = true; key = ""; error = "" }.disabled(busy)
+                    Button(tr("返回")) { choosing = true; key = ""; error = "" }.disabled(busy)
                 }
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Picker("服务商", selection: Binding(get: { provider }, set: { choose($0) })) {
-                        ForEach(Provider.allCases) { Text($0.rawValue).tag($0) }
+                    Picker(tr("服务商"), selection: Binding(get: { provider }, set: { choose($0) })) {
+                        ForEach(Provider.allCases) { Text(tr($0.rawValue)).tag($0) }
                     }
                     InkRule()
                     if provider == .custom { fields }
                     else {
-                        DisclosureGroup("高级设置", isExpanded: $advanced) { fields.padding(.top, 8) }
+                        DisclosureGroup(tr("高级设置"), isExpanded: $advanced) { fields.padding(.top, 8) }
                     }
                     HStack {
-                        Text("API 密钥").fontWeight(.medium)
+                        Text(tr("API 密钥")).fontWeight(.medium)
                         Spacer()
                         if let url = provider.keyPage {
-                            Link("获取密钥 ↗", destination: url)
+                            Link(tr("获取密钥 ↗"), destination: url)
                         }
                     }
-                    SecureField("API 密钥", text: $key,
-                                prompt: Text(hasKey ? "留空使用已保存的密钥" : "粘贴服务商提供的密钥"))
+                    SecureField(tr("API 密钥"), text: $key,
+                                prompt: Text(hasKey ? tr("留空使用已保存的密钥") : tr("粘贴服务商提供的密钥")))
                         .labelsHidden().inkField().focused($enteringKey)
                         .onSubmit { verify() }
                     if hasKey {
-                        Button("移除此接口的密钥", role: .destructive) { confirmDelete = true }
-                            .inkConfirmation("移除接口密钥", isPresented: $confirmDelete, symbol: "key",
-                                             confirm: "移除密钥", destructive: true, compact: compact,
-                                             detail: service.url?.host, message: "移除后，使用此接口的所有模型都需要重新连接。") {
+                        Button(tr("移除此接口的密钥"), role: .destructive) { confirmDelete = true }
+                            .inkConfirmation(tr("移除接口密钥"), isPresented: $confirmDelete, symbol: "key",
+                                             confirm: tr("移除密钥"), destructive: true, compact: compact,
+                                             detail: service.url?.host, message: tr("移除后，使用此接口的所有模型都需要重新连接。")) {
                                 do {
                                     try Keychain.remove(service.endpoint)
                                     key = ""; hasKey = false; error = ""
@@ -187,8 +188,8 @@ struct ModelSettings: View {
                     }
                     PanelGroup {
                         VStack(alignment: .leading, spacing: 7) {
-                            Label("验证成功后，密钥保存在本机钥匙串。", systemImage: "lock")
-                            Text("Pi 会向 \(service.url?.host ?? "所填接口") 发送「只回复 OK」，可能产生少量费用。聊天时会发送当前会话的历史和附件。")
+                            Label(tr("验证成功后，密钥保存在本机钥匙串。"), systemImage: "lock")
+                            Text(tr("Pi 会向 %@ 发送「只回复 OK」，可能产生少量费用。聊天时会发送当前会话的历史和附件。", service.url?.host ?? tr("所填接口")))
                                 .fixedSize(horizontal: false, vertical: true)
                         }.font(.callout).foregroundStyle(palette.muted).padding(.vertical, 12)
                     }
@@ -196,15 +197,15 @@ struct ModelSettings: View {
             }.disabled(busy)
             if !error.isEmpty { Text(error).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
             HStack {
-                Button(busy ? "停止验证" : (welcome ? "稍后设置" : "取消")) {
+                Button(busy ? tr("停止验证") : (welcome ? tr("稍后设置") : tr("取消"))) {
                     if busy { verification?.cancel() } else { finish(false) }
                 }.keyboardShortcut(.cancelAction)
                 Spacer()
                 if busy {
                     ProgressView().controlSize(.small)
-                    Text("正在验证…")
+                    Text(tr("正在验证…"))
                 } else {
-                    Button(resume ? "验证并发送" : (welcome ? "验证并开始" : "验证并保存")) { verify() }
+                    Button(resume ? tr("验证并发送") : (welcome ? tr("验证并开始") : tr("验证并保存"))) { verify() }
                         .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
                 }
             }
@@ -219,10 +220,10 @@ struct ModelSettings: View {
 
     private var fields: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("完整 HTTPS 接口").font(.caption)
+            Text(tr("完整 HTTPS 接口")).font(.caption)
             TextField("https://…/v1/chat/completions", text: $endpoint).inkField()
-            Text("模型名称").font(.caption)
-            TextField("模型名称", text: $model).inkField()
+            Text(tr("模型名称")).font(.caption)
+            TextField(tr("模型名称"), text: $model).inkField()
         }
     }
 
@@ -232,7 +233,7 @@ struct ModelSettings: View {
         let target = service
         guard target.url != nil, !target.model.isEmpty else {
             advanced = true
-            error = "请填写完整的 HTTPS 接口和模型名称。"
+            error = tr("请填写完整的 HTTPS 接口和模型名称。")
             return
         }
         error = ""
@@ -241,17 +242,17 @@ struct ModelSettings: View {
             defer { verification = nil }
             do {
                 let token = try input.isEmpty ? Keychain.read(target.endpoint) : input
-                guard !token.isEmpty else { error = "请先粘贴 API 密钥。"; enteringKey = true; return }
+                guard !token.isEmpty else { error = tr("请先粘贴 API 密钥。"); enteringKey = true; return }
                 try await store.verify(target, key: token)
                 try Task.checkCancellation()
                 if !input.isEmpty { try Keychain.save(token, for: target.endpoint); hasKey = true }
                 guard store.configure(target) else {
-                    error = store.storageError ?? "模型设置未保存，请重试。"
+                    error = store.storageError ?? tr("模型设置未保存，请重试。")
                     return
                 }
                 key = ""
                 finish(true)
-            } catch is CancellationError { self.error = "已停止验证，尚未保存。" }
+            } catch is CancellationError { self.error = tr("已停止验证，尚未保存。") }
             catch { self.error = error.localizedDescription }
         }
     }

@@ -1,9 +1,9 @@
 import Foundation
 
 package struct SetupError: LocalizedError {
-    let message: String
-    package init(_ message: String) { self.message = message }
-    package var errorDescription: String? { message }
+    private let key: String
+    package init(_ key: String) { self.key = key }
+    package var errorDescription: String? { tr(key) }
 }
 
 package enum Provider: String, CaseIterable, Identifiable {

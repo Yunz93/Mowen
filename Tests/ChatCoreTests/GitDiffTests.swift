@@ -18,12 +18,12 @@ final class GitDiffTests: XCTestCase {
         +more
         """)
         XCTAssertEqual(diff.rows, [
-            .range(before: "第 20–23 行", after: "第 22–24 行"),
+            .range(before: tr("第 %@–%@ 行", "20", "23"), after: tr("第 %@–%@ 行", "22", "24")),
             .context(.init(number: 20, text: "same"), .init(number: 22, text: "same")),
             .change(.init(number: 21, text: "first"), .init(number: 23, text: "new")),
             .change(.init(number: 22, text: "second"), nil),
             .context(.init(number: 23, text: "end"), .init(number: 24, text: "end")),
-            .range(before: "第 120 行", after: "第 121–122 行"),
+            .range(before: tr("第 %@ 行", "120"), after: tr("第 %@–%@ 行", "121", "122")),
             .change(.init(number: 120, text: "obsolete"), .init(number: 121, text: "line")),
             .change(nil, .init(number: 122, text: "more"))
         ])
@@ -42,16 +42,16 @@ final class GitDiffTests: XCTestCase {
 
     func testPureAdditionAndDeletionStayOnOneSide() {
         let added = GitDiff(source: .untracked, patch: "@@ -0,0 +1 @@\n+杭州")
-        XCTAssertEqual(added.rows, [.range(before: "—", after: "第 1 行"), .change(nil, .init(number: 1, text: "杭州"))])
+        XCTAssertEqual(added.rows, [.range(before: "—", after: tr("第 %@ 行", "1")), .change(nil, .init(number: 1, text: "杭州"))])
         let deleted = GitDiff(source: .staged, patch: "@@ -7 +6,0 @@\n-file")
-        XCTAssertEqual(deleted.rows, [.range(before: "第 7 行", after: "—"), .change(.init(number: 7, text: "file"), nil)])
+        XCTAssertEqual(deleted.rows, [.range(before: tr("第 %@ 行", "7"), after: "—"), .change(.init(number: 7, text: "file"), nil)])
     }
 
     func testNonTextDiffs() {
         func parse(_ patch: String) -> [GitDiff.Row] { GitDiff(source: .staged, patch: patch).rows }
-        XCTAssertEqual(parse("new file mode 100644\nBinary files /dev/null and b/x differ"), [.notice("二进制文件变化，无法逐行比较。")])
-        XCTAssertEqual(parse("old mode 100644\nnew mode 100755"), [.notice("文件模式  100644 → 100755")])
-        XCTAssertEqual(parse("new file mode 100644"), [.notice("新增空文件。")])
-        XCTAssertEqual(parse("deleted file mode 100644"), [.notice("删除空文件。")])
+        XCTAssertEqual(parse("new file mode 100644\nBinary files /dev/null and b/x differ"), [.notice(tr("二进制文件变化，无法逐行比较。"))])
+        XCTAssertEqual(parse("old mode 100644\nnew mode 100755"), [.notice(tr("文件模式  %@ → %@", "100644", "100755"))])
+        XCTAssertEqual(parse("new file mode 100644"), [.notice(tr("新增空文件。"))])
+        XCTAssertEqual(parse("deleted file mode 100644"), [.notice(tr("删除空文件。"))])
     }
 }

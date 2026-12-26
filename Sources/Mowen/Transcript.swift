@@ -29,7 +29,7 @@ struct Transcript: View {
     var body: some View {
         if chat.messages.isEmpty {
             if compact {
-                Text("想聊点什么？").font(.system(size: 16, weight: .medium)).foregroundStyle(palette.muted)
+                Text(tr("想聊点什么？")).font(.system(size: 16, weight: .medium)).foregroundStyle(palette.muted)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 welcome
@@ -75,7 +75,7 @@ struct Transcript: View {
                 }
                 .overlay(alignment: .bottom) {
                     if !following {
-                        IconControl(symbol: "arrow.down", title: "回到最新消息") {
+                        IconControl(symbol: "arrow.down", title: tr("回到最新消息")) {
                             reader.scrollTo("end", anchor: .bottom)
                         }.floatingSurface(18).padding(8)
                     }
@@ -87,10 +87,10 @@ struct Transcript: View {
     private var welcome: some View {
         VStack(spacing: 14) {
             InkMark(size: 56)
-            Text("从哪里开始？").font(.inkTitle(28))
+            Text(tr("从哪里开始？")).font(.inkTitle(28))
             HStack(spacing: 9) {
-                Suggestion(title: "添加附件", symbol: "paperclip", action: addImage)
-                Suggestion(title: "引用文件", symbol: "at") { seed("@") }
+                Suggestion(title: tr("添加附件"), symbol: "paperclip", action: addImage)
+                Suggestion(title: tr("引用文件"), symbol: "at") { seed("@") }
                 Suggestion(title: QuickPrompt.review.title, symbol: "arrow.triangle.branch") {
                     seed(QuickPrompt.review.body)
                 }
@@ -167,7 +167,7 @@ private struct MessageRow: View {
                         .background(palette.bubble, in: UnevenRoundedRectangle(
                             topLeadingRadius: compact ? 15 : 18, bottomLeadingRadius: compact ? 15 : 18,
                             bottomTrailingRadius: compact ? 7 : 5, topTrailingRadius: compact ? 15 : 18))
-                        .contextMenu { Button("复制消息", action: copyText) }
+                        .contextMenu { Button(tr("复制消息"), action: copyText) }
                 }
             } else {
                 if let steps = message.steps, !steps.isEmpty {
@@ -187,9 +187,9 @@ private struct MessageRow: View {
                 }
                 if !streaming && (message.interrupted || failure != nil) {
                     HStack {
-                        Text(failure ?? "生成已停止").font(.callout).foregroundStyle(palette.muted)
+                        Text(tr(failure ?? "生成已停止")).font(.callout).foregroundStyle(palette.muted)
                         if controls == .retryLink, let retry {
-                            Button("重试", action: retry).buttonStyle(.link)
+                            Button(tr("重试"), action: retry).buttonStyle(.link)
                         }
                     }
                 }
@@ -217,16 +217,16 @@ private struct MessageRow: View {
 
     private var replyMenu: some View {
         Menu {
-            Button("复制回复", action: copyText)
-            if !message.interrupted { Button("从这里创建分支", action: fork) }
-            if let retry { Button("重新生成", action: retry) }
+            Button(tr("复制回复"), action: copyText)
+            if !message.interrupted { Button(tr("从这里创建分支"), action: fork) }
+            if let retry { Button(tr("重新生成"), action: retry) }
         } label: {
             Image(systemName: "ellipsis")
                 .foregroundStyle(palette.muted)
                 .frame(width: MiniLayout.menuWidth, height: 18).contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: MiniLayout.menuWidth)
-        .accessibilityLabel("回复操作")
+        .accessibilityLabel(tr("回复操作"))
         .focused($menuFocused)
         .opacity(hovered || menuFocused ? 1 : 0)
     }
@@ -242,26 +242,26 @@ private struct MessageRow: View {
     private var actions: some View {
         HStack(spacing: 3) {
             if !message.text.isEmpty {
-                IconControl(symbol: copied ? "checkmark" : "doc.on.doc", title: "复制回复",
+                IconControl(symbol: copied ? "checkmark" : "doc.on.doc", title: tr("复制回复"),
                             size: 28, action: copyText)
                     .task(id: copied) {
                         if copied { try? await Task.sleep(for: .seconds(1)); copied = false }
                     }
             }
             if let retry {
-                IconControl(symbol: "arrow.clockwise", title: "重新生成", size: 28, action: retry)
+                IconControl(symbol: "arrow.clockwise", title: tr("重新生成"), size: 28, action: retry)
             }
             if !message.interrupted {
                 Menu {
-                    Button("从这里创建分支", action: fork)
+                    Button(tr("从这里创建分支"), action: fork)
                     Divider()
-                    Button("再短一点") { suggest("再短一点") }
-                    Button("换个更轻松的语气") { suggest("换个更轻松的语气") }
+                    Button(tr("再短一点")) { suggest(tr("再短一点")) }
+                    Button(tr("换个更轻松的语气")) { suggest(tr("换个更轻松的语气")) }
                 } label: {
                     Image(systemName: "ellipsis").frame(width: 28, height: 28)
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 28)
-                .accessibilityLabel("更多回复操作")
+                .accessibilityLabel(tr("更多回复操作"))
             }
         }
         .foregroundStyle(palette.muted).tint(palette.muted).padding(.leading, -6)

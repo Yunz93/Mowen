@@ -281,6 +281,18 @@ private struct SettingsLabelStyle: LabelStyle {
     }
 }
 
+struct LanguagePicker: View {
+    @Bindable var settings = LanguageSettings.shared
+
+    var body: some View {
+        Picker(tr("语言"), selection: $settings.selection) {
+            ForEach(AppLanguage.allCases, id: \.self) { option in
+                Text(option.label).tag(option)
+            }
+        }.labelsHidden().pickerStyle(.menu).fixedSize()
+    }
+}
+
 struct AppearanceSettings: View {
     @AppStorage("inkTheme") private var theme = Theme.system
     @AppStorage("inkAccent") private var accent = InkAccent.clay
@@ -295,17 +307,16 @@ struct AppearanceSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? 10 : 16) {
-            PanelHeader(title: "设置", symbol: "gearshape", compact: compact) {
-                IconControl(symbol: "xmark", title: "关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+            PanelHeader(title: tr("设置"), symbol: "gearshape", compact: compact) {
+                IconControl(symbol: "xmark", title: tr("关闭")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
             PanelGroup {
                 if compact {
                     HStack {
-                        Label("外观", systemImage: "circle.lefthalf.filled")
-                        Spacer()
-                        Picker("外观", selection: $theme) {
-                            ForEach(Theme.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                        }.labelsHidden().pickerStyle(.segmented).frame(width: 202)
+                        Image(systemName: "circle.lefthalf.filled").accessibilityHidden(true)
+                        Picker(tr("外观"), selection: $theme) {
+                            ForEach(Theme.allCases, id: \.self) { Text(tr($0.rawValue)).tag($0) }
+                        }.labelsHidden().pickerStyle(.segmented)
                     }.frame(height: rowHeight)
                 } else {
                     HStack(spacing: 16) {
@@ -313,17 +324,17 @@ struct AppearanceSettings: View {
                             Button { theme = item } label: {
                                 VStack(spacing: 6) {
                                     preview(item)
-                                    Text(item.rawValue).font(.system(size: 12, weight: theme == item ? .semibold : .regular))
+                                    Text(tr(item.rawValue)).font(.system(size: 12, weight: theme == item ? .semibold : .regular))
                                         .foregroundStyle(theme == item ? palette.accent : palette.ink)
                                 }
-                            }.buttonStyle(.plain).accessibilityLabel(item.rawValue)
+                            }.buttonStyle(.plain).accessibilityLabel(tr(item.rawValue))
                                 .accessibilityAddTraits(theme == item ? .isSelected : [])
                         }
                     }.padding(.vertical, 14)
                 }
                 InkRule()
-                HStack(spacing: 14) {
-                    Label("强调色", systemImage: "paintpalette")
+                HStack(spacing: compact ? 8 : 14) {
+                    Label(tr("强调色"), systemImage: "paintpalette")
                     Spacer()
                     ForEach(InkAccent.allCases, id: \.self) { tone in
                         Button { accent = tone } label: {
@@ -331,24 +342,30 @@ struct AppearanceSettings: View {
                                 .overlay {
                                     if tone == accent { Image(systemName: "checkmark").font(.caption.bold()).foregroundStyle(.white) }
                                 }
-                        }.buttonStyle(.plain).accessibilityLabel(tone.rawValue).help(tone.rawValue)
+                        }.buttonStyle(.plain).accessibilityLabel(tr(tone.rawValue)).help(tr(tone.rawValue))
                             .accessibilityAddTraits(tone == accent ? .isSelected : [])
                     }
                 }.frame(height: rowHeight)
                 InkRule()
-                switchRow("液态玻璃", symbol: "square.on.square", preference: reduceTransparency ? .constant(false) : $glass)
+                HStack {
+                    Label(tr("语言"), systemImage: "globe")
+                    Spacer()
+                    LanguagePicker()
+                }.frame(height: rowHeight)
+                InkRule()
+                switchRow(tr("液态玻璃"), symbol: "square.on.square", preference: reduceTransparency ? .constant(false) : $glass)
                     .disabled(reduceTransparency)
                 if reduceTransparency {
-                    Text("系统已开启「降低透明度」，当前使用实色。").font(.caption)
+                    Text(tr("系统已开启「降低透明度」，当前使用实色。")).font(.caption)
                         .foregroundStyle(palette.muted).padding(.bottom, 6)
                 }
                 InkRule()
-                switchRow("迷你窗口置顶", symbol: "pin", preference: $pinned)
+                switchRow(tr("迷你窗口置顶"), symbol: "pin", preference: $pinned)
             }
             PanelGroup {
-                destination("模型与密钥", symbol: "key", action: models)
+                destination(tr("模型与密钥"), symbol: "key", action: models)
                 InkRule()
-                destination("Pi 引擎与扩展", symbol: "puzzlepiece.extension", action: pi)
+                destination(tr("Pi 引擎与扩展"), symbol: "puzzlepiece.extension", action: pi)
             }
         }
         .labelStyle(SettingsLabelStyle())

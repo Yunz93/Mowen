@@ -9,11 +9,11 @@
 ![Apple silicon and Intel](https://img.shields.io/badge/Mac-Apple_silicon_%C2%B7_Intel-226e63)
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/workspace-dark.jpg">
-  <img src="docs/images/workspace-light.jpg" alt="A Mowen project with three conversations, a Pi response about API tests and a live task board in the browser sidebar" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/workspace-en-dark.jpg">
+  <img src="docs/images/workspace-en-light.jpg" alt="Mowen in English with a Chinese conversation about API tests and a local task board open in the browser sidebar" width="100%">
 </picture>
 
-Mowen uses SwiftUI for the interface and Rust for session management and local processes. The app bundles one pinned version of Pi and Node.js. You can keep your existing command-line setup. The interface is currently in Simplified Chinese.
+Mowen uses SwiftUI for the interface and Rust for session management and local processes. The app bundles one pinned version of Pi and Node.js. You can keep your existing command-line setup. The interface is available in English and Simplified Chinese.
 
 ## Quick start
 
@@ -29,8 +29,14 @@ open dist/Mowen.app
 ```
 
 1. **Connect a model.** Choose a provider from the Pi catalog and use its supported sign-in method or your own API key. You can also enter a full HTTPS endpoint compatible with OpenAI Chat Completions. Verification sends a short request that may incur a charge.
-2. **Open a project.** Choose **新建项目** and select a local folder. Leave folder trust off while you explore. Use the **+** beside the project to start another conversation in the same folder.
-3. **Try a read-only task.** Select **只读** in the tool menu and ask Pi to find the test entry point and explain how to run one test. Press **⌘ Return** to send. Use **⇧⌘I** to inspect the files it mentions.
+2. **Open a project.** Choose **New project** and select a local folder. Leave folder trust off while you explore. Use the **+** beside the project to start another conversation in the same folder.
+3. **Try a read-only task.** Select **Read only** in the tool menu and ask Pi to find the test entry point and explain how to run one test. Press **⌘ Return** to send. Use **⇧⌘I** to inspect the files it mentions.
+
+## Language
+
+Choose **English** or **简体中文** on first launch or in **Settings → Language** (⌘,). The default, **System**, uses Simplified Chinese when your preferred macOS language is Chinese and English otherwise.
+
+The interface switches immediately and remembers your choice. Pi uses the selected language for new replies unless you ask for another language. Existing messages, drafts and files stay as they are.
 
 ## Working with Pi
 

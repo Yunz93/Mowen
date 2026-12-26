@@ -39,19 +39,19 @@ struct PiCatalogView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            PanelHeader(title: "Pi 模型目录", symbol: "square.grid.2x2", compact: compact) {
-                Button(task != nil ? "取消" : "返回") {
+            PanelHeader(title: tr("Pi 模型目录"), symbol: "square.grid.2x2", compact: compact) {
+                Button(task != nil ? tr("取消") : tr("返回")) {
                     if task != nil { cancel() } else { back() }
                 }
             }
             if login != nil { loginForm }
             else if let vendor {
-                Picker("服务商", selection: $provider) {
+                Picker(tr("服务商"), selection: $provider) {
                     ForEach(providers) { Text($0.name).tag($0.id) }
                 }.disabled(task != nil)
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(palette.muted)
-                    TextField("搜索模型", text: $search).textFieldStyle(.plain)
+                    TextField(tr("搜索模型"), text: $search).textFieldStyle(.plain)
                 }.inkField()
                 InkRule()
                 ScrollView {
@@ -61,7 +61,7 @@ struct PiCatalogView: View {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(verbatim: item.id).lineLimit(1).fontWeight(.medium).help(item.id)
-                                        Text((item.images ? "图文" : "文本") + " · " + item.levels.map(\.label).joined(separator: " / "))
+                                        Text((item.images ? tr("图文") : tr("文本")) + " · " + item.levels.map(\.label).joined(separator: " / "))
                                             .font(.caption).foregroundStyle(palette.muted).lineLimit(2)
                                     }
                                     Spacer()
@@ -72,30 +72,30 @@ struct PiCatalogView: View {
                         }
                     }
                 }
-                .overlay { if models.isEmpty { Text("没有匹配的模型").foregroundStyle(palette.muted) } }
+                .overlay { if models.isEmpty { Text(tr("没有匹配的模型")).foregroundStyle(palette.muted) } }
                 InkRule()
                 if vendor.oauth {
                     HStack {
-                        Button(vendor.signed ? "退出账号" : "浏览器登录") {
+                        Button(vendor.signed ? tr("退出账号") : tr("浏览器登录")) {
                             if vendor.signed { signingOut = true } else { signIn(vendor.id) }
                         }.disabled(task != nil || store.busy)
-                        Text(vendor.signed ? "已登录" : "由 Pi 在本机保存登录凭据").font(.caption)
+                        Text(vendor.signed ? tr("已登录") : tr("由 Pi 在本机保存登录凭据")).font(.caption)
                     }
                 }
                 if vendor.apiKey && !vendor.signed {
                     HStack {
-                        SecureField(saved ? "留空使用此服务商已保存的密钥" : "API 密钥", text: $key)
+                        SecureField(saved ? tr("留空使用此服务商已保存的密钥") : tr("API 密钥"), text: $key)
                             .inkField()
-                        if saved { Button("删除密钥") { removeKey = true } }
+                        if saved { Button(tr("删除密钥")) { removeKey = true } }
                     }.disabled(task != nil)
                 }
                 HStack {
-                    Text("验证会向所选服务发送简短请求，可能计费。").font(.caption).foregroundStyle(palette.muted)
+                    Text(tr("验证会向所选服务发送简短请求，可能计费。")).font(.caption).foregroundStyle(palette.muted)
                     Spacer()
-                    Button("验证并使用") { connect(vendor) }.buttonStyle(.borderedProminent)
+                    Button(tr("验证并使用")) { connect(vendor) }.buttonStyle(.borderedProminent)
                         .disabled(selected.isEmpty || task != nil || (!vendor.signed && !vendor.apiKey))
                 }
-            } else if status.isEmpty { ProgressView("正在读取内置模型…") }
+            } else if status.isEmpty { ProgressView(tr("正在读取内置模型…")) }
             if !status.isEmpty { Text(status).font(.callout).lineLimit(3) }
         }
         .padding(InkLayout.panelInset(compact))
@@ -110,21 +110,21 @@ struct PiCatalogView: View {
         }
         .onChange(of: search) { selected = "" }
         .onDisappear { cancel() }
-        .inkConfirmation("删除密钥", isPresented: $removeKey, symbol: "key",
-                         confirm: "删除密钥", destructive: true, compact: compact,
-                         detail: vendor?.name, message: "将删除此服务商保存在本机钥匙串中的密钥。") {
+        .inkConfirmation(tr("删除密钥"), isPresented: $removeKey, symbol: "key",
+                         confirm: tr("删除密钥"), destructive: true, compact: compact,
+                         detail: vendor?.name, message: tr("将删除此服务商保存在本机钥匙串中的密钥。")) {
             do {
                 try Keychain.remove("pi:" + provider)
-                key = ""; saved = false; status = "密钥已删除。"
-            } catch { status = "删除失败，请检查钥匙串。" }
+                key = ""; saved = false; status = tr("密钥已删除。")
+            } catch { status = tr("删除失败，请检查钥匙串。") }
         }
-        .inkConfirmation("退出 Pi 登录", isPresented: $signingOut, symbol: "rectangle.portrait.and.arrow.right",
-                         confirm: "退出账号", destructive: true, compact: compact,
-                         detail: vendor?.name, message: "将退出此服务商的 Pi 账号。") {
+        .inkConfirmation(tr("退出 Pi 登录"), isPresented: $signingOut, symbol: "rectangle.portrait.and.arrow.right",
+                         confirm: tr("退出账号"), destructive: true, compact: compact,
+                         detail: vendor?.name, message: tr("将退出此服务商的 Pi 账号。")) {
             task = Task {
                 defer { task = nil }
                 do { try await store.installer.logout(provider); await reload() }
-                catch { status = "退出失败，请重试。" }
+                catch { status = tr("退出失败，请重试。") }
             }
         }
     }
@@ -133,34 +133,34 @@ struct PiCatalogView: View {
         do {
             providers = try await store.installer.catalog().providers.sorted { $0.name < $1.name }
             if vendor == nil { provider = providers.first?.id ?? "" }
-        } catch { status = "无法读取内置 Pi 模型。" }
+        } catch { status = tr("无法读取内置 Pi 模型。") }
     }
 
     private func connect(_ vendor: PiCatalog.Vendor) {
         guard let entry = models.first(where: { $0.id == selected }) else { return }
         let service = Service(vendor: vendor, entry: entry, oauth: vendor.signed)
         let input = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        status = "正在验证…"
+        status = tr("正在验证…")
         task = Task {
             defer { task = nil }
             do {
                 let token = try service.oauth ? "oauth" : (input.isEmpty ? Keychain.read(service.account) : input)
-                guard !token.isEmpty else { status = "请填写密钥或登录。"; return }
+                guard !token.isEmpty else { status = tr("请填写密钥或登录。"); return }
                 try await store.verify(service, key: token)
                 try Task.checkCancellation()
                 if !service.oauth && !input.isEmpty { try Keychain.save(token, for: service.account) }
-                guard store.configure(service) else { status = "保存模型失败。"; return }
+                guard store.configure(service) else { status = tr("保存模型失败。"); return }
                 key = ""
                 finish(true)
-            } catch { status = (error as? SetupError)?.errorDescription ?? "验证已取消或连接失败。" }
+            } catch { status = (error as? SetupError)?.errorDescription ?? tr("验证已取消或连接失败。") }
         }
     }
 
     private var loginForm: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                if let link { Link("在浏览器中继续登录 ↗", destination: link) }
-                if !code.isEmpty { Text("设备码 " + code).textSelection(.enabled) }
+                if let link { Link(tr("在浏览器中继续登录 ↗"), destination: link) }
+                if !code.isEmpty { Text(tr("设备码 ") + code).textSelection(.enabled) }
                 if let prompt {
                     Text(verbatim: prompt.prompt ?? "")
                     if let choices = prompt.choices {
@@ -168,8 +168,8 @@ struct PiCatalogView: View {
                             Button(choices[i]) { respond(["index":i]) }
                         }
                     } else {
-                        SecureField("粘贴服务商返回的内容", text: $answer)
-                        Button("提交") { respond(["text":answer]) }.disabled(answer.isEmpty)
+                        SecureField(tr("粘贴服务商返回的内容"), text: $answer)
+                        Button(tr("提交")) { respond(["text":answer]) }.disabled(answer.isEmpty)
                     }
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
@@ -190,7 +190,7 @@ struct PiCatalogView: View {
     }
 
     private func signIn(_ id: String) {
-        status = "正在等待服务商授权…"
+        status = tr("正在等待服务商授权…")
         task = Task {
             defer {
                 task = nil; login = nil; pipe = nil; prompt = nil
@@ -207,7 +207,7 @@ struct PiCatalogView: View {
                 for try await line in output.fileHandleForReading.bytes.lines {
                     try Task.checkCancellation()
                     let event = try JSONDecoder().decode(LoginEvent.self, from: Data(line.utf8))
-                    if event.done == true { status = "已登录"; await reload(); return }
+                    if event.done == true { status = tr("已登录"); await reload(); return }
                     if let address = event.url, let url = URL(string: address), url.scheme == "https" {
                         link = url
                         code = event.code ?? ""
@@ -215,7 +215,7 @@ struct PiCatalogView: View {
                     if event.prompt != nil { prompt = event }
                 }
             } catch { if login?.isRunning == true { login?.terminate() } }
-            status = Task.isCancelled ? "登录已取消。" : "登录失败，请重试。"
+            status = Task.isCancelled ? tr("登录已取消。") : tr("登录失败，请重试。")
         }
     }
 }

@@ -55,10 +55,10 @@ package enum ApprovalPolicy: String, Codable, CaseIterable {
 
     package var label: String {
         switch self {
-        case .always: return "请求批准"
-        case .ai: return "替我批准"
-        case .risk: return "按风险询问"
-        case .disabled: return "禁用工具"
+        case .always: return tr("请求批准")
+        case .ai: return tr("替我批准")
+        case .risk: return tr("按风险询问")
+        case .disabled: return tr("禁用工具")
         }
     }
 
@@ -76,13 +76,13 @@ package enum Thinking: String, Codable, CaseIterable {
     case off, minimal, low, medium, high, xhigh, max
     package var label: String {
         switch self {
-        case .off: return "默认"
-        case .minimal: return "极低"
-        case .xhigh: return "极高"
-        case .max: return "最大"
-        case .low: return "低"
-        case .medium: return "中"
-        case .high: return "高"
+        case .off: return tr("默认")
+        case .minimal: return tr("极低")
+        case .xhigh: return tr("极高")
+        case .max: return tr("最大")
+        case .low: return tr("低")
+        case .medium: return tr("中")
+        case .high: return tr("高")
         }
     }
 }
@@ -110,10 +110,10 @@ package enum ToolMode: String, CaseIterable, Codable {
     case chat, read, standard, full
     package var label: String {
         switch self {
-        case .chat: return "纯聊天"
-        case .read: return "只读"
-        case .standard: return "默认工具"
-        case .full: return "完整工具"
+        case .chat: return tr("纯聊天")
+        case .read: return tr("只读")
+        case .standard: return tr("默认工具")
+        case .full: return tr("完整工具")
         }
     }
 }
@@ -149,8 +149,8 @@ package struct Conversation: Identifiable, Codable, Equatable {
 
     package var title: String {
         if !name.isEmpty { return name }
-        guard let first = messages.first else { return "新对话" }
-        return first.text.isEmpty ? (first.files?.first?.name ?? "图片对话") : String(first.text.prefix(30)).replacingOccurrences(of: "\n", with: " ")
+        guard let first = messages.first else { return tr("新对话") }
+        return first.text.isEmpty ? (first.files?.first?.name ?? tr("图片对话")) : String(first.text.prefix(30)).replacingOccurrences(of: "\n", with: " ")
     }
 
     package func matches(_ query: String) -> Bool {
@@ -201,9 +201,9 @@ package extension Conversation {
     func reference() throws -> Attachment {
         let entries = messages.filter { !$0.interrupted && !$0.text.isEmpty }
         let content = entries.suffix(40).map {
-            ($0.role == .user ? "用户：" : "回复：") + $0.text
+            ($0.role == .user ? tr("用户：") : tr("回复：")) + $0.text
         }.joined(separator: "\n")
-        return try Attachment(name: "对话引用 · " + String(title.prefix(40)),
+        return try Attachment(name: tr("对话引用 · ") + String(title.prefix(40)),
                               text: String(content.suffix(8000)))
     }
 }

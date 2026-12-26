@@ -51,7 +51,16 @@ final class TerminalSession: NSObject, ObservableObject, WKNavigationDelegate {
     private let writer = DispatchQueue(label: "mowen.terminal.input")
     private var handle: FileHandle?
     private var pid: Int32 = 0
-    @Published private(set) var status = "正在打开终端…"
+    enum State: Equatable { case opening, running, failed, exited(Int32) }
+    @Published private(set) var state = State.opening
+    var status: String {
+        switch state {
+        case .opening: tr("正在打开终端…")
+        case .running: ""
+        case .failed: tr("无法启动终端")
+        case .exited(let code): tr("已退出 · %@", String(code))
+        }
+    }
 
     init(root: URL, number: Int) {
         self.number = number
@@ -104,9 +113,9 @@ final class TerminalSession: NSObject, ObservableObject, WKNavigationDelegate {
         guard pid == 0 else { return }
         var fd: Int32 = -1
         let child = mw_shell(root.path, &fd, cols, rows)
-        guard child > 0 else { status = "无法启动终端"; return }
+        guard child > 0 else { state = .failed; return }
         pid = child
-        status = ""
+        state = .running
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         handle = file
         file.readabilityHandler = { [weak self] source in
@@ -129,7 +138,7 @@ final class TerminalSession: NSObject, ObservableObject, WKNavigationDelegate {
                 self.pid = 0
                 self.handle?.readabilityHandler = nil
                 self.handle = nil
-                self.status = "已退出 · \(exitCode)"
+                self.state = .exited(exitCode)
             }
         }
     }
@@ -178,7 +187,7 @@ struct TerminalPanel: View {
             if let session = tabs.sessions.first(where: { $0.number == tabs.selected }) {
                 InspectorTerminal(session: session, tabs: tabs).id(session.number)
             } else {
-                Button("新建终端", action: tabs.add).padding()
+                Button(tr("新建终端"), action: tabs.add).padding()
             }
         }
     }
@@ -193,28 +202,28 @@ struct InspectorTerminal: View {
         VStack(spacing: 0) {
             HStack(spacing: 5) {
                 Menu {
-                    Picker("终端", selection: $tabs.selected) {
+                    Picker(tr("终端"), selection: $tabs.selected) {
                         ForEach(tabs.sessions, id: \.number) { shell in
                             Text("zsh · \(shell.number)  \(shell.status)").tag(shell.number)
                         }
                     }.pickerStyle(.inline)
                 } label: {
                     Label("zsh · \(session.number)", systemImage: "terminal")
-                }.menuStyle(.borderlessButton).fixedSize().font(.callout).help("切换终端")
-                IconControl(symbol: "plus", title: "新建终端", size: 24, action: tabs.add)
+                }.menuStyle(.borderlessButton).fixedSize().font(.callout).help(tr("切换终端"))
+                IconControl(symbol: "plus", title: tr("新建终端"), size: 24, action: tabs.add)
                 Spacer()
                 if !session.status.isEmpty {
                     Text(session.status).font(.caption)
-                    if !session.status.contains("正在") { Button("重启") { session.start() } }
+                    if session.state != .opening { Button(tr("重启")) { session.start() } }
                 } else {
-                    IconControl(symbol: "stop.circle", title: "中断（Ctrl C）", size: 26) { session.write("\u{03}") }
-                    IconControl(symbol: "clear", title: "清屏", size: 26, action: session.clear)
+                    IconControl(symbol: "stop.circle", title: tr("中断（Ctrl C）"), size: 26) { session.write("\u{03}") }
+                    IconControl(symbol: "clear", title: tr("清屏"), size: 26, action: session.clear)
                 }
-                IconControl(symbol: "xmark", title: "关闭终端", size: 24) {
-                    if session.status.hasPrefix("已退出") { tabs.close(session) } else { closing = true }
+                IconControl(symbol: "xmark", title: tr("关闭终端"), size: 24) {
+                    if case .exited = session.state { tabs.close(session) } else { closing = true }
                 }
-                .inkConfirmation("关闭终端", isPresented: $closing, symbol: "terminal",
-                                 confirm: "关闭终端", destructive: true, message: "此终端内正在运行的命令可能会中断。") {
+                .inkConfirmation(tr("关闭终端"), isPresented: $closing, symbol: "terminal",
+                                 confirm: tr("关闭终端"), destructive: true, message: tr("此终端内正在运行的命令可能会中断。")) {
                     tabs.close(session)
                 }
             }.foregroundStyle(palette.muted).inspectorBar()

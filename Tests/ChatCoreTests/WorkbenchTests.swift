@@ -57,7 +57,7 @@ final class WorkbenchTests: XCTestCase {
         #endif
         try await runtime.add(local: skill)
         let installed = try XCTUnwrap(runtime.skillFiles().first)
-        XCTAssertEqual(try runtime.skillReference(installed).name, "技能 · sample")
+        XCTAssertEqual(try runtime.skillReference(installed).name, LanguageSettings.shared.resolved == .english ? "Skill · sample" : "技能 · sample")
         try runtime.toggle(XCTUnwrap(runtime.resources().first))
         XCTAssertTrue(try runtime.skillFiles().isEmpty)
         XCTAssertThrowsError(try runtime.skillReference(installed))
@@ -79,7 +79,9 @@ final class WorkbenchTests: XCTestCase {
         var note = ReviewNote(path: "Trip.swift", source: .staged, before: true, line: .init(number: 7, text: "let count = 4"))
         note.body = "请保留原值"
         let batch = ReviewNote.batch([note])
-        for word in ["Trip.swift", "已暂存", "修改前", "第 7 行", "let count = 4", "请保留原值"] {
+        let labels = LanguageSettings.shared.resolved == .english
+            ? ["Staged", "Before", "Line 7"] : ["已暂存", "修改前", "第 7 行"]
+        for word in labels + ["Trip.swift", "let count = 4", "请保留原值"] {
             XCTAssertTrue(batch.contains(word))
         }
     }

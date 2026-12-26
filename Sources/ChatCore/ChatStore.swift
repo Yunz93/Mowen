@@ -30,6 +30,9 @@ package final class ChatStore {
     package func workspaceRuns(for chat: Conversation) -> Set<UUID> {
         library.workspaceRuns(for: chat, active: active)
     }
+    package func setReplyLanguage(_ language: AppLanguage) {
+        dispatch(Command(op: "language", english: language == .english))
+    }
     package func shutdown() { dispatch(Command(op: "shutdown")) }
     package func setWorkspace(_ url: URL?) {
         dispatch(Command(op: "workspace", directory: url?.resolvingSymlinksInPath().path))
@@ -118,7 +121,7 @@ package final class ChatStore {
             let response = try backend.call(command)
             if let error = response.error { storageError = error; return false }
             guard let running = response.active, let errors = response.failures, let updates = response.updates else {
-                storageError = response.fatal ?? "后端返回异常，请重新打开墨问。"
+                storageError = response.fatal ?? tr("后端返回异常，请重新打开墨问。")
                 locked = true
                 return false
             }
@@ -162,7 +165,7 @@ package final class ChatStore {
             return true
         } catch {
             locked = true
-            storageError = "无法读取后端数据，已停止写入。请检查 chats.json。"
+            storageError = tr("无法读取后端数据，已停止写入。请检查 chats.json。")
             return false
         }
     }

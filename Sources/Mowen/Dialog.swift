@@ -1,3 +1,4 @@
+import ChatCore
 import SwiftUI
 
 struct DialogButtonStyle: ButtonStyle {
@@ -64,7 +65,7 @@ struct ActionDialog<Content: View>: View {
             HStack(spacing: 10) {
                 Spacer()
                 if !notice {
-                    Button("取消") { dismiss() }.buttonStyle(DialogButtonStyle(kind: .cancel))
+                    Button(tr("取消")) { dismiss() }.buttonStyle(DialogButtonStyle(kind: .cancel))
                         .keyboardShortcut(.cancelAction)
                 }
                 if destructive {

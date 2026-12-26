@@ -36,7 +36,7 @@ final class SetupTests: XCTestCase {
         do {
             try await store.verify(Provider.openAI.service, key: "has space")
             XCTFail("Invalid key accepted")
-        } catch { XCTAssertTrue(error.localizedDescription.contains("密钥")) }
+        } catch { XCTAssertTrue(error.localizedDescription.contains(LanguageSettings.shared.resolved == .english ? "key" : "密钥")) }
         XCTAssertEqual(current, store.library.current)
         XCTAssertFalse(store.running(current.id))
         XCTAssertNil(store.storageError)

@@ -16,8 +16,11 @@ struct MowenApp: App {
     @AppStorage("inkTheme") private var theme = Theme.system
 
     var body: some Scene {
-        Window("墨问", id: "chat") {
+        let language = LanguageSettings.shared.resolved
+        Window(tr("墨问"), id: "chat") {
             ChatWindow(store: store, panel: $panel)
+                .environment(\.locale, Locale(identifier: language.rawValue))
+                .onChange(of: language, initial: true) { store.setReplyLanguage(language) }
                 .preferredColorScheme(theme.scheme)
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                     store.shutdown()
@@ -28,13 +31,13 @@ struct MowenApp: App {
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("新对话") { store.newConversation() }.keyboardShortcut("n")
+                Button(tr("新对话")) { store.newConversation() }.keyboardShortcut("n")
                     .disabled(store.locked || panel != nil)
-                Button("搜索对话…") { panel = .search }.keyboardShortcut("k")
+                Button(tr("搜索对话…")) { panel = .search }.keyboardShortcut("k")
                     .disabled(store.locked || panel != nil)
             }
             CommandGroup(replacing: .appSettings) {
-                Button("设置…") { panel = .appearance }.keyboardShortcut(",")
+                Button(tr("设置…")) { panel = .appearance }.keyboardShortcut(",")
                     .disabled(panel != nil)
             }
         }
@@ -128,7 +131,7 @@ struct ChatWindow: View {
                                   attach: { file in
                                       if (drafts[chat.id]?.files.count ?? 0) < 4 {
                                           drafts[chat.id, default: Draft()].files.append(file)
-                                      } else { warning = "每条消息最多添加 4 个文档。" }
+                                      } else { warning = tr("每条消息最多添加 4 个文档。") }
                                       if drawerOpen { toggleInspector() }
                                   }, insert: { text in
                                       seed((drafts[chat.id]?.text.isEmpty == false ? "\n\n" : "") + text)
@@ -198,21 +201,21 @@ struct ChatWindow: View {
             sheet(item).preferredColorScheme(theme.scheme)
         }
         .inkSheet(item: $renaming) { _ in
-            ActionDialog(title: "重命名对话", symbol: "pencil", confirm: "保存",
+            ActionDialog(title: tr("重命名对话"), symbol: "pencil", confirm: tr("保存"),
                          compact: mini, defaultAction: true, action: saveName) {
-                TextField("对话名称", text: $newName).inkField().onSubmit(saveName)
+                TextField(tr("对话名称"), text: $newName).inkField().onSubmit(saveName)
             }
             .preferredColorScheme(theme.scheme)
         }
         .inkSheet(item: $deleting) { item in
-            ActionDialog(title: "删除对话", symbol: "trash", confirm: "删除对话",
+            ActionDialog(title: tr("删除对话"), symbol: "trash", confirm: tr("删除对话"),
                          destructive: true, compact: mini, action: {
                 deleting = nil
                 store.delete(item.id)
                 drafts[item.id] = nil
             }) {
                 Text(verbatim: item.title).font(.inkTitle(14))
-                Text("本机上的消息和附件将被删除。工具已写入的文件会保留。")
+                Text(tr("本机上的消息和附件将被删除。工具已写入的文件会保留。"))
                     .foregroundStyle(palette.muted)
             }
             .preferredColorScheme(theme.scheme)
@@ -235,8 +238,8 @@ struct ChatWindow: View {
                 header
                 if let error = store.storageError {
                     HStack {
-                        Text(error).foregroundStyle(.red)
-                        if !store.locked { Button("重新保存") { store.save() } }
+                        Text(tr(error)).foregroundStyle(.red)
+                        if !store.locked { Button(tr("重新保存")) { store.save() } }
                     }.padding(10)
                 }
                 let starting = !mini && chat.messages.isEmpty
@@ -315,24 +318,24 @@ struct ChatWindow: View {
     @ViewBuilder private func sheet(_ item: Panel) -> some View {
         switch item {
         case .fullScreenNotice:
-            ActionDialog(title: "切换窗口模式", symbol: "rectangle.on.rectangle", confirm: "知道了",
+            ActionDialog(title: tr("切换窗口模式"), symbol: "rectangle.on.rectangle", confirm: tr("知道了"),
                          compact: mini, notice: true, action: { panel = nil }) {
-                Text("请先退出全屏，再切换窗口模式。")
+                Text(tr("请先退出全屏，再切换窗口模式。"))
             }
         case .compactContext:
-            ActionDialog(title: "压缩上下文", symbol: "arrow.down.right.and.arrow.up.left", confirm: "压缩",
+            ActionDialog(title: tr("压缩上下文"), symbol: "arrow.down.right.and.arrow.up.left", confirm: tr("压缩"),
                          compact: mini, action: {
                 withKey { key in store.compact(key: key) }
                 if panel == .compactContext { panel = nil }
             }) {
-                Text("Pi 会调用当前模型总结较早的内容，可能计费。原始消息仍保留。")
+                Text(tr("Pi 会调用当前模型总结较早的内容，可能计费。原始消息仍保留。"))
             }
         case .delegate:
-            ActionDialog(title: "启动只读子任务", symbol: "arrow.triangle.branch", confirm: "启动",
+            ActionDialog(title: tr("启动只读子任务"), symbol: "arrow.triangle.branch", confirm: tr("启动"),
                          enabled: !assignment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                          compact: mini, defaultAction: true, action: startDelegate) {
-                Text("使用当前模型和审批策略，单独运行。仅发送任务说明，完成后可将结果带回主对话。")
-                TextField("说明要独立检查的内容", text: $assignment).inkField().onSubmit(startDelegate)
+                Text(tr("使用当前模型和审批策略，单独运行。仅发送任务说明，完成后可将结果带回主对话。"))
+                TextField(tr("说明要独立检查的内容"), text: $assignment).inkField().onSubmit(startDelegate)
             }
         case .search:
             HistorySearch(chats: ordered, compact: mini, select: store.select)
@@ -383,7 +386,7 @@ struct ChatWindow: View {
         } else {
             HStack(spacing: 10) {
                 if folded {
-                    IconControl(symbol: "sidebar.left", title: "展开侧栏", action: toggleSidebar)
+                    IconControl(symbol: "sidebar.left", title: tr("展开侧栏"), action: toggleSidebar)
                 }
                 if let project = store.library.currentProject {
                     Label(project.name, systemImage: project.trusted ? "checkmark.shield" : "folder")
@@ -408,9 +411,9 @@ struct ChatWindow: View {
 
     private var conversationMenu: some View {
         Menu {
-            Button("新对话", action: store.newConversation)
-            if chat.project != nil { Button("新建独立对话", action: store.create) }
-            Button("搜索对话…") { panel = .search }
+            Button(tr("新对话"), action: store.newConversation)
+            if chat.project != nil { Button(tr("新建独立对话"), action: store.create) }
+            Button(tr("搜索对话…")) { panel = .search }
             Divider()
             ForEach(ordered) { item in
                 Button { store.select(item.id) } label: {
@@ -426,61 +429,61 @@ struct ChatWindow: View {
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden)
         .fixedSize(horizontal: false, vertical: true)
-        .help("切换对话")
+        .help(tr("切换对话"))
     }
 
     private var tools: some View {
         HStack(spacing: 1) {
             if !mini && folded {
-                IconControl(symbol: "square.and.pencil", title: "新对话", size: buttonSize, action: store.newConversation)
+                IconControl(symbol: "square.and.pencil", title: tr("新对话"), size: buttonSize, action: store.newConversation)
             }
             if mini {
-                IconControl(symbol: pinned ? "pin.fill" : "pin", title: pinned ? "取消置顶" : "窗口置顶",
+                IconControl(symbol: pinned ? "pin.fill" : "pin", title: pinned ? tr("取消置顶") : tr("窗口置顶"),
                             size: buttonSize) { pinned.toggle() }
                     .foregroundStyle(pinned ? palette.accent : palette.muted)
             }
             IconControl(symbol: mini ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left",
-                        title: mini ? "恢复标准窗口（⇧⌘M）" : "迷你窗口（⇧⌘M）",
+                        title: mini ? tr("恢复标准窗口（⇧⌘M）") : tr("迷你窗口（⇧⌘M）"),
                         size: buttonSize, action: toggleMode)
                 .keyboardShortcut("m", modifiers: [.command, .shift])
             Menu {
                 if !mini {
-                    Button(palette.dark ? "切换为浅色" : "切换为深色") { theme = palette.dark ? .light : .dark }
+                    Button(palette.dark ? tr("切换为浅色") : tr("切换为深色")) { theme = palette.dark ? .light : .dark }
                     Divider()
                 }
                 if let usage = chat.usage {
-                    Text("累计 \(usage.tokens) tokens · 工具 \(usage.calls) 次")
-                    if let context = usage.context { Text("上下文 \(context) / \(usage.window)") }
-                    if let cost = usage.cost { Text(String(format: "预估费用 $%.5f", cost)) }
-                    Text("已压缩 \(usage.compactions) 次")
+                    Text(tr("累计 %@ tokens · 工具 %@ 次", String(usage.tokens), String(usage.calls)))
+                    if let context = usage.context { Text(tr("上下文 %@ / %@", String(context), String(usage.window))) }
+                    if let cost = usage.cost { Text(String(format: tr("预估费用 $%.5f"), cost)) }
+                    Text(tr("已压缩 %@ 次", String(usage.compactions)))
                 }
                 if chat.hasCompletedReply {
-                    Button("压缩上下文…") { panel = .compactContext }.disabled(store.running(chat.id))
+                    Button(tr("压缩上下文…")) { panel = .compactContext }.disabled(store.running(chat.id))
                     Divider()
                 }
                 if chat.workspace != nil {
-                    Button("在此项目中新建对话", action: store.createInProject)
+                    Button(tr("在此项目中新建对话"), action: store.createInProject)
                 }
                 if let parent = chat.supervisor {
                     if store.library.chats.contains(where: { $0.id == parent }) {
-                        Button("返回主对话") { store.select(parent) }
-                        Button("将结果带回主对话") { returnResult(parent) }.disabled(store.running(chat.id))
+                        Button(tr("返回主对话")) { store.select(parent) }
+                        Button(tr("将结果带回主对话")) { returnResult(parent) }.disabled(store.running(chat.id))
                     }
                 } else {
-                    Button("启动只读子任务…") { panel = .delegate }
+                    Button(tr("启动只读子任务…")) { panel = .delegate }
                         .disabled(chat.policy == .disabled || chat.mode == .chat)
                 }
                 Divider()
                 ConversationActions(store: store, chat: chat, rename: rename, delete: { deleting = $0 })
                 Divider()
-                Button("设置…") { panel = .appearance }
-                Button("模型与密钥…") { panel = .models }
+                Button(tr("设置…")) { panel = .appearance }
+                Button(tr("模型与密钥…")) { panel = .models }
             } label: {
                 Image(systemName: "ellipsis").frame(width: buttonSize, height: buttonSize).contentShape(Rectangle())
             }.menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: buttonSize)
-                .accessibilityLabel("更多选项")
+                .accessibilityLabel(tr("更多选项"))
             if !mini {
-                IconControl(symbol: "sidebar.right", title: inspectorOpen ? "收起右栏（⇧⌘I）" : "展开右栏（⇧⌘I）",
+                IconControl(symbol: "sidebar.right", title: inspectorOpen ? tr("收起右栏（⇧⌘I）") : tr("展开右栏（⇧⌘I）"),
                             size: buttonSize, action: toggleInspector)
                     .foregroundStyle(inspectorOpen ? palette.accent : palette.muted)
                     .keyboardShortcut("i", modifiers: [.command, .shift])
@@ -505,19 +508,24 @@ struct ChatWindow: View {
                     store.decide(chat: item.id, request: request.id, allow: allow, choice: choice)
                 }.id(request.id)
             } else if let tool = store.tools[item.id] {
-                Label(tool.hasPrefix("AI 正在审核") ? tool : "正在执行 " + tool, systemImage: "wrench.and.screwdriver").font(.callout)
+                let reviewing = "AI 正在审核 "
+                let name = tool == "压缩上下文" ? tr("压缩上下文") : tool
+                let status = tool.hasPrefix(reviewing)
+                    ? tr("AI 正在审核 %@", String(tool.dropFirst(reviewing.count)))
+                    : tr("正在执行 ") + name
+                Label(status, systemImage: "wrench.and.screwdriver").font(.callout)
             }
             if !store.installer.ready && !store.locked {
-                Button("内置引擎异常，查看详情") { panel = .pi }.buttonStyle(.link)
+                Button(tr("内置引擎异常，查看详情")) { panel = .pi }.buttonStyle(.link)
             } else if !hasKey && !store.locked {
                 Button { panel = .models } label: {
-                    Label("连接模型后即可发送", systemImage: "key")
+                    Label(tr("连接模型后即可发送"), systemImage: "key")
                 }.buttonStyle(.link)
             }
             QueueBar(store: store, chat: item, edit: { message in
                 let current = drafts[item.id] ?? Draft()
                 guard current.text.isEmpty && current.images.isEmpty && current.files.isEmpty else {
-                    warning = "请先处理输入框里的草稿。"; return
+                    warning = tr("请先处理输入框里的草稿。"); return
                 }
                 if store.unqueue(message.id) {
                     drafts[item.id] = Draft(text: message.text, images: message.images, files: message.files ?? [])
@@ -525,7 +533,7 @@ struct ChatWindow: View {
                 }
             }, resume: { withKey { store.resume(key: $0) } })
             if let notice = store.compactionFailures[chat.id] {
-                Text(notice).font(.callout).foregroundStyle(palette.muted)
+                Text(tr(notice)).font(.callout).foregroundStyle(palette.muted)
             }
             if let warning { Text(warning).foregroundStyle(.red) }
             Composer(draft: Binding(
@@ -580,14 +588,14 @@ struct ChatWindow: View {
         do {
             let key = try chat.service.oauth ? "oauth" : Keychain.read(chat.service.account)
             if key.isEmpty { panel = .models } else { body(key) }
-        } catch { warning = "无法读取凭据。" }
+        } catch { warning = tr("无法读取凭据。") }
     }
 
     private func returnResult(_ parent: UUID) {
         guard let result = chat.messages.last, !result.interrupted, result.role == .assistant,
               let file = try? Attachment(name: chat.title, text: result.text),
               (drafts[parent]?.files.count ?? 0) < 4 else {
-            warning = "请确认子任务已完成、结果不超过 128 KB 且主对话有附件空位。"; return
+            warning = tr("请确认子任务已完成、结果不超过 128 KB 且主对话有附件空位。"); return
         }
         drafts[parent, default: Draft()].files.append(file)
         store.select(parent)
@@ -612,7 +620,7 @@ struct ChatWindow: View {
                 if store.send(text: draft.text, images: draft.images, key: key, files: draft.files) { drafts[chat.id] = nil }
             }
             typing = true
-        } catch { warning = "钥匙串读取失败，\(error.localizedDescription)" }
+        } catch { warning = tr("钥匙串读取失败，%@", error.localizedDescription) }
     }
 
     private func insertStarter(_ text: String) {

@@ -28,7 +28,7 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate {
 
     func navigate() {
         guard let target = WorkspaceFiles.browserURL(address) else {
-            failure = "请输入有效的 HTTP 或 HTTPS 地址。"
+            failure = tr("请输入有效的 HTTP 或 HTTPS 地址。")
             return
         }
         failure = nil
@@ -55,7 +55,7 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        if (error as NSError).code != NSURLErrorCancelled { failure = "无法打开网页，请检查地址或服务状态。" }
+        if (error as NSError).code != NSURLErrorCancelled { failure = tr("无法打开网页，请检查地址或服务状态。") }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -70,16 +70,16 @@ struct InspectorBrowser: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 2) {
-                IconControl(symbol: "chevron.left", title: "后退", size: 26) { session.view.goBack() }
+                IconControl(symbol: "chevron.left", title: tr("后退"), size: 26) { session.view.goBack() }
                     .disabled(!session.back)
-                IconControl(symbol: "chevron.right", title: "前进", size: 26) { session.view.goForward() }
+                IconControl(symbol: "chevron.right", title: tr("前进"), size: 26) { session.view.goForward() }
                     .disabled(!session.forward)
-                IconControl(symbol: "arrow.clockwise", title: "重新载入", size: 26) {
+                IconControl(symbol: "arrow.clockwise", title: tr("重新载入"), size: 26) {
                     if session.failure != nil { session.navigate() } else { session.view.reload() }
                 }.disabled(session.current == nil)
-                TextField("输入网址或 localhost:端口", text: $session.address)
+                TextField(tr("输入网址或 localhost:端口"), text: $session.address)
                     .inkField().onSubmit(session.navigate)
-                IconControl(symbol: "arrow.up.right.square", title: "用默认浏览器打开", size: 28) {
+                IconControl(symbol: "arrow.up.right.square", title: tr("用默认浏览器打开"), size: 28) {
                     if let url = session.current { NSWorkspace.shared.open(url) }
                 }.disabled(session.current == nil)
             }.inspectorBar()
@@ -89,7 +89,7 @@ struct InspectorBrowser: View {
             if session.current != nil {
                 WebSurface(view: session.view)
             } else {
-                ContentUnavailableView("预览网页", systemImage: "globe", description: Text("输入网址，按回车打开。"))
+                ContentUnavailableView(tr("预览网页"), systemImage: "globe", description: Text(tr("输入网址，按回车打开。")))
                     .foregroundStyle(palette.muted)
             }
         }

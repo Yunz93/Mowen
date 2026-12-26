@@ -47,20 +47,20 @@ struct InspectorFiles: View {
         VStack(spacing: 0) {
             HStack(spacing: 5) {
                 if let selection {
-                    IconControl(symbol: "chevron.left", title: "返回", size: 26) { self.selection = nil }
+                    IconControl(symbol: "chevron.left", title: tr("返回"), size: 26) { self.selection = nil }
                     Text(selection.lastPathComponent).lineLimit(1).truncationMode(.middle)
                     Spacer()
-                    IconControl(symbol: "text.badge.plus", title: "引用到对话", size: 26) { reference(selection) }
-                    IconControl(symbol: "folder", title: "在访达中显示", size: 26) {
+                    IconControl(symbol: "text.badge.plus", title: tr("引用到对话"), size: 26) { reference(selection) }
+                    IconControl(symbol: "folder", title: tr("在访达中显示"), size: 26) {
                         NSWorkspace.shared.activateFileViewerSelecting([selection])
                     }
                 } else {
                     HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass").foregroundStyle(palette.muted)
-                        TextField("搜索工作目录", text: $filter)
+                        TextField(tr("搜索工作目录"), text: $filter)
                     }.inkField()
-                    IconControl(symbol: hidden ? "eye.slash" : "eye", title: "切换隐藏文件", size: 26) { hidden.toggle() }
-                    IconControl(symbol: "arrow.clockwise", title: "刷新", size: 26) { refresh = UUID() }
+                    IconControl(symbol: hidden ? "eye.slash" : "eye", title: tr("切换隐藏文件"), size: 26) { hidden.toggle() }
+                    IconControl(symbol: "arrow.clockwise", title: tr("刷新"), size: 26) { refresh = UUID() }
                 }
             }.inspectorBar()
             if let problem { Text(problem).font(.caption).foregroundStyle(.red).padding(8) }
@@ -69,11 +69,11 @@ struct InspectorFiles: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        if rows.isEmpty { Text(filter.isEmpty ? "文件夹为空" : "没有匹配的文件").padding() }
+                        if rows.isEmpty { Text(filter.isEmpty ? tr("文件夹为空") : tr("没有匹配的文件")).padding() }
                         ForEach(rows, id: \.self) { url in
                             row(url)
                         }
-                        if !filter.isEmpty && rows.count >= 120 { Text("只显示前 120 项").font(.caption) }
+                        if !filter.isEmpty && rows.count >= 120 { Text(tr("只显示前 120 项")).font(.caption) }
                     }.padding(.horizontal, 10)
                 }
             }
@@ -120,7 +120,7 @@ struct InspectorFiles: View {
                     Spacer()
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).help(path)
-            IconControl(symbol: "text.badge.plus", title: folder ? "引用目录清单" : "引用到对话", size: 24) { reference(url) }
+            IconControl(symbol: "text.badge.plus", title: folder ? tr("引用目录清单") : tr("引用到对话"), size: 24) { reference(url) }
                 .foregroundStyle(palette.muted)
                 .focused($focusedReference, equals: url)
                 .opacity(hovered == url || focusedReference == url ? 1 : 0)

@@ -3,22 +3,25 @@ import Foundation
 package struct ReviewNote: Identifiable, Equatable {
     package let id = UUID()
     package let path: String
-    package let side: String
+    private let source: GitDiff.Source
+    private let before: Bool
     package let number: Int
     package let quote: String
     package var body = ""
 
     package init(path: String, source: GitDiff.Source, before: Bool, line: GitDiff.Line) {
         self.path = path
-        side = source.rawValue + (before ? " · 修改前" : " · 修改后")
+        self.source = source
+        self.before = before
         number = line.number
         quote = String(line.text.prefix(1000))
     }
 
-    package var location: String { "\(path) · \(side) · 第 \(number) 行" }
+    package var side: String { tr(source.rawValue) + (before ? tr(" · 修改前") : tr(" · 修改后")) }
+    package var location: String { tr("%@ · %@ · 第 %@ 行", path, side, String(number)) }
     package static func batch(_ notes: [Self]) -> String {
-        "请逐条检查以下审查意见，核对当前文件后处理。\n\n" + notes.map {
-            "\($0.location)\n原文  \($0.quote)\n意见  \($0.body)"
+        tr("请逐条检查以下审查意见，核对当前文件后处理。\n\n") + notes.map {
+            tr("%@\n原文  %@\n意见  %@", $0.location, $0.quote, $0.body)
         }.joined(separator: "\n\n")
     }
 }

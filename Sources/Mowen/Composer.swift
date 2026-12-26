@@ -78,11 +78,11 @@ struct Composer: View {
                 }
                 if running && !empty {
                     Menu {
-                        if supplemental { Button("补充到本轮") { append(true) } }
-                        Button("排队发送") { append(false) }
+                        if supplemental { Button(tr("补充到本轮")) { append(true) } }
+                        Button(tr("排队发送")) { append(false) }
                     } label: {
                         Image(systemName: "text.badge.plus").frame(width: 22)
-                    }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("补充或排队")
+                    }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help(tr("补充或排队"))
                 }
                 Button(action: running ? stop : submit) {
                     Image(systemName: running ? "stop.fill" : "arrow.up")
@@ -93,8 +93,8 @@ struct Composer: View {
                 }
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(!running && empty)
-                .accessibilityLabel(running ? "停止生成" : "发送消息")
-                .help(running ? "停止生成" : "发送（⌘ ↩）")
+                .accessibilityLabel(running ? tr("停止生成") : tr("发送消息"))
+                .help(running ? tr("停止生成") : tr("发送（⌘ ↩）"))
             }.buttonStyle(.plain).font(.system(size: 15)).tint(palette.muted)
         }
         .padding(compact ? 8 : 14)
@@ -120,7 +120,7 @@ struct Composer: View {
             switch result {
             case .success(let urls): addFiles(urls)
             case .failure(let failure):
-                if (failure as NSError).code != NSUserCancelledError { error = "无法打开附件。" }
+                if (failure as NSError).code != NSUserCancelledError { error = tr("无法打开附件。") }
             }
         }
         .dropDestination(for: URL.self) { urls, _ in
@@ -137,7 +137,7 @@ struct Composer: View {
                     .truncationMode(compact ? .middle : .tail).help(draft.files[index].name)
                 Button { draft.files.remove(at: index); error = nil } label: {
                     Image(systemName: "xmark.circle")
-                }.buttonStyle(.plain).accessibilityLabel("移除文件")
+                }.buttonStyle(.plain).accessibilityLabel(tr("移除文件"))
             }.font(.callout)
             .frame(maxWidth: compact ? 154 : nil)
             .padding(.horizontal, compact ? 8 : 0)
@@ -155,7 +155,7 @@ struct Composer: View {
                             } label: {
                                 Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
                                     .foregroundStyle(.white, .black.opacity(0.7))
-                            }.buttonStyle(.plain).help("移除图片").accessibilityLabel("移除图片")
+                            }.buttonStyle(.plain).help(tr("移除图片")).accessibilityLabel(tr("移除图片"))
                         }
                 }
             }
@@ -163,8 +163,8 @@ struct Composer: View {
     }
 
     private var messageField: some View {
-        TextField("发消息", text: $draft.text,
-                  prompt: Text(compact ? "发消息…" : "输入消息，@ 引用文件，/ 使用指令").foregroundColor(palette.muted), axis: .vertical)
+        TextField(tr("发消息"), text: $draft.text,
+                  prompt: Text(compact ? tr("发消息…") : tr("输入消息，@ 引用文件，/ 使用指令")).foregroundColor(palette.muted), axis: .vertical)
             .font(.system(size: compact ? 14 : 15)).textFieldStyle(.plain).lineLimit(compact ? 1...4 : 2...8)
             .padding(.horizontal, compact ? 0 : 5)
             .focused(typing)
@@ -189,7 +189,7 @@ struct Composer: View {
                     draft.files.append(try WorkspaceFiles.reference(file, root: root))
                 } else if case let .skill(file) = item {
                     draft.files.append(try runtime.skillReference(file))
-                    text += "请使用附件中的技能，"
+                    text += tr("请使用附件中的技能，")
                 }
             case let .prompt(template): text += template.body
             case let .command(name, _):
@@ -206,12 +206,12 @@ struct Composer: View {
 
     private var attachmentMenu: some View {
         Menu {
-            Button("引用文件或技能  @") { draft.text += draft.text.isEmpty ? "@" : " @"; typing.wrappedValue = true }
-            Menu("提示词模板") {
+            Button(tr("引用文件或技能  @")) { draft.text += draft.text.isEmpty ? "@" : " @"; typing.wrappedValue = true }
+            Menu(tr("提示词模板")) {
                 ForEach(QuickPrompt.templates) { item in Button(item.title) { draft.text += item.body; typing.wrappedValue = true } }
             }
             if !references.isEmpty {
-                Menu("引用其他对话") {
+                Menu(tr("引用其他对话")) {
                     ForEach(references) { item in
                         Button(item.title) {
                             do {
@@ -219,15 +219,15 @@ struct Composer: View {
                                 draft.files.append(try item.reference())
                                 error = nil
                                 typing.wrappedValue = true
-                            } catch { self.error = "无法引用，请检查附件数量或对话内容。" }
+                            } catch { self.error = tr("无法引用，请检查附件数量或对话内容。") }
                         }
                     }
                 }
             }
-            Button { importing = true } label: { Label("选择图片或文档…", systemImage: "photo") }
+            Button { importing = true } label: { Label(tr("选择图片或文档…"), systemImage: "photo") }
             Button {
                 add(NSPasteboard.general.readObjects(forClasses: [NSImage.self])?.first as? NSImage)
-            } label: { Label("粘贴图片", systemImage: "doc.on.clipboard") }
+            } label: { Label(tr("粘贴图片"), systemImage: "doc.on.clipboard") }
         } label: {
             Image(systemName: "plus").font(.system(size: 15))
                 .frame(width: 32, height: 32).contentShape(Circle())
@@ -235,8 +235,8 @@ struct Composer: View {
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 34)
         .tint(palette.muted)
-        .accessibilityLabel("添加附件")
-        .help("最多 4 张图片和 4 个文档，文档按正文发送")
+        .accessibilityLabel(tr("添加附件"))
+        .help(tr("最多 4 张图片和 4 个文档，文档按正文发送"))
     }
 
     private var modelButton: some View {
@@ -264,8 +264,8 @@ struct Composer: View {
             }.font(.system(size: 13)).foregroundStyle(palette.muted)
                 .frame(minWidth: 24, minHeight: 28).contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(running)
-            .help("模型配置 · " + summary)
-            .accessibilityLabel("模型配置").accessibilityValue(summary)
+            .help(tr("模型配置 · ") + summary)
+            .accessibilityLabel(tr("模型配置")).accessibilityValue(summary)
     }
 
     private func policyButton(iconOnly: Bool) -> some View {
@@ -280,7 +280,7 @@ struct Composer: View {
                 .frame(minWidth: 24, minHeight: 28).contentShape(Rectangle())
         }.buttonStyle(.plain).fixedSize()
             .disabled(running).help(mode.label + " · " + policy.label)
-            .accessibilityLabel("工具审批").accessibilityValue(mode.label + " · " + policy.label)
+            .accessibilityLabel(tr("工具审批")).accessibilityValue(mode.label + " · " + policy.label)
     }
 
     private func addFiles(_ urls: [URL]) {
@@ -310,16 +310,16 @@ struct Composer: View {
                     }
                     draft.files.append(try Attachment(name: url.lastPathComponent, text: text))
                 }
-            } catch { self.error = (error as? SetupError)?.errorDescription ?? "无法读取附件，请检查文件格式。" }
+            } catch { self.error = (error as? SetupError)?.errorDescription ?? tr("无法读取附件，请检查文件格式。") }
             if error != nil { break }
         }
         typing.wrappedValue = true
     }
 
     private func add(_ image: NSImage?) {
-        guard draft.images.count < 4 else { error = "每条消息最多添加 4 张图片。"; return }
+        guard draft.images.count < 4 else { error = tr("每条消息最多添加 4 张图片。"); return }
         guard let image, image.size.width > 0, image.size.height > 0 else {
-            error = "未找到可用的图片。"
+            error = tr("未找到可用的图片。")
             return
         }
         let scale = min(1, 2048 / max(image.size.width, image.size.height))
@@ -333,7 +333,7 @@ struct Composer: View {
         guard let tiff = resized.tiffRepresentation,
               let data = NSBitmapImageRep(data: tiff)?.representation(using: .jpeg, properties: [.compressionFactor: 0.82]),
               data.count <= 5 * 1024 * 1024 else {
-            error = "无法转换图片或图片超过 5 MB。"
+            error = tr("无法转换图片或图片超过 5 MB。")
             return
         }
         draft.images.append(data)
@@ -373,7 +373,7 @@ struct Thumbnail: View {
             Button { preview = true } label: {
                 Image(nsImage: image).resizable().scaledToFill().frame(width: size, height: size / ratio)
                     .clipShape(RoundedRectangle(cornerRadius: size > 90 ? 14 : 9))
-            }.buttonStyle(.plain).help("查看图片")
+            }.buttonStyle(.plain).help(tr("查看图片"))
                 .popover(isPresented: $preview) {
                     Image(nsImage: image).resizable().scaledToFit().frame(width: 520, height: 420)
                         .inkOutline(WindowCorners.popover).presentationCornerRadius(WindowCorners.popover)

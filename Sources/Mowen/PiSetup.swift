@@ -25,10 +25,10 @@ struct PiSetup: View {
         case mcp, git(String), local(URL), npm(PackageInfo), update(PiResource), remove(PiResource)
         var button: String {
             switch self {
-            case .mcp: return "保存并启用"
-            case .update: return "更新"
-            case .remove: return "移除"
-            default: return "安装"
+            case .mcp: return tr("保存并启用")
+            case .update: return tr("更新")
+            case .remove: return tr("移除")
+            default: return tr("安装")
             }
         }
         var subject: String? {
@@ -51,19 +51,19 @@ struct PiSetup: View {
             if case .remove = self { return true }
             return false
         }
-        var dialogTitle: String { subject == nil ? "保存 MCP 配置" : button + "资源" }
+        var dialogTitle: String { subject == nil ? tr("保存 MCP 配置") : tr("%@资源", button) }
         var title: String { subject.map { button + " " + $0 } ?? dialogTitle }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            PanelHeader(title: "Pi 引擎与扩展", symbol: "puzzlepiece.extension", compact: compact) {
-                Button("返回", action: done).disabled(task != nil)
+            PanelHeader(title: tr("Pi 引擎与扩展"), symbol: "puzzlepiece.extension", compact: compact) {
+                Button(tr("返回"), action: done).disabled(task != nil)
             }
-            Picker("功能", selection: Binding(get: { page }, set: { page = $0; status = "" })) {
-                Text("引擎").tag(0)
-                Text("已安装").tag(1)
-                Text("发现").tag(2)
+            Picker(tr("功能"), selection: Binding(get: { page }, set: { page = $0; status = "" })) {
+                Text(tr("引擎")).tag(0)
+                Text(tr("已安装")).tag(1)
+                Text(tr("发现")).tag(2)
                 Text("MCP").tag(3)
             }.labelsHidden().pickerStyle(.segmented).disabled(task != nil)
             ScrollView {
@@ -81,7 +81,7 @@ struct PiSetup: View {
                     if task != nil { ProgressView().controlSize(.small) }
                     Text(status).font(.callout).lineLimit(3)
                     Spacer()
-                    if task != nil { Button("取消") { task?.cancel() } }
+                    if task != nil { Button(tr("取消")) { task?.cancel() } }
                 }
             }
         }
@@ -102,11 +102,11 @@ struct PiSetup: View {
                 }) {
                     if let name = action.subject { DialogDetail(name) }
                     if case .mcp = action {
-                        Text("MCP 服务可在下次使用默认或完整工具时启动本机命令或连接网络。请核对来源。")
+                        Text(tr("MCP 服务可在下次使用默认或完整工具时启动本机命令或连接网络。请核对来源。"))
                     } else if action.isRemoval {
-                        Text("从墨问移除，保留原始文件。")
+                        Text(tr("从墨问移除，保留原始文件。"))
                     } else {
-                        Text("插件可直接执行本机代码、读取对话和凭据。工具审批不能隔离插件代码。技能可影响模型行为。请仅使用可信来源。")
+                        Text(tr("插件可直接执行本机代码、读取对话和凭据。工具审批不能隔离插件代码。技能可影响模型行为。请仅使用可信来源。"))
                     }
                 }
             }
@@ -117,94 +117,94 @@ struct PiSetup: View {
         PanelGroup {
             VStack(alignment: .leading, spacing: 9) {
                 HStack {
-                    Label("Pi 引擎", systemImage: "cpu").font(.headline)
+                    Label(tr("Pi 引擎"), systemImage: "cpu").font(.headline)
                     Spacer()
-                    Text(version.map { "内置 " + $0 } ?? "引擎资源缺失")
+                    Text(version.map { tr("内置 ") + $0 } ?? tr("引擎资源缺失"))
                         .foregroundStyle(palette.muted).monospacedDigit()
                 }
-                Text("随墨问更新，无需单独安装。对话保留工具记录，空闲 10 分钟后释放运行资源。")
+                Text(tr("随墨问更新，无需单独安装。对话保留工具记录，空闲 10 分钟后释放运行资源。"))
                     .foregroundStyle(palette.muted).lineSpacing(3)
             }.padding(.vertical, 14)
             InkRule()
             Button { page = 1; status = "" } label: {
                 HStack {
-                    Label("技能与插件", systemImage: "puzzlepiece.extension")
+                    Label(tr("技能与插件"), systemImage: "puzzlepiece.extension")
                     Spacer()
-                    Text("已启用 " + String(resources.filter(\.enabled).count))
+                    Text(tr("已启用 ") + String(resources.filter(\.enabled).count))
                         .foregroundStyle(palette.muted)
                     Image(systemName: "chevron.right").font(.caption)
                 }.frame(height: 44).contentShape(Rectangle())
             }.buttonStyle(.plain)
         }
         VStack(alignment: .leading, spacing: 8) {
-            Label("工具与审批", systemImage: "checkmark.shield").font(.headline)
-            Text(compact ? "点输入框左侧「＋」调整工具和审批方式。" : "在输入框的盾牌菜单里调整工具和审批方式。")
-            Text("纯聊天不加载技能、插件或 MCP。")
+            Label(tr("工具与审批"), systemImage: "checkmark.shield").font(.headline)
+            Text(compact ? tr("点输入框左侧「＋」调整工具和审批方式。") : tr("在输入框的盾牌菜单里调整工具和审批方式。"))
+            Text(tr("纯聊天不加载技能、插件或 MCP。"))
         }.font(.callout).foregroundStyle(palette.muted).padding(.horizontal, 8)
     }
 
     @ViewBuilder private var mcpEditor: some View {
-        Text("使用 Pi 的 mcpServers 配置。支持本机命令和 HTTPS 服务，工具直接提供给模型。")
+        Text(tr("使用 Pi 的 mcpServers 配置。支持本机命令和 HTTPS 服务，工具直接提供给模型。"))
             .font(.callout)
         LiteralTextEditor(text: $mcp).padding(8)
             .inkSurface()
             .frame(height: compact ? 95 : 160)
-        Text("配置明文保存在本机，请勿粘贴密钥。保存后从下一轮生效。")
+        Text(tr("配置明文保存在本机，请勿粘贴密钥。保存后从下一轮生效。"))
             .font(.caption).foregroundStyle(.secondary)
-        Button("保存并启用配置") { pending = .mcp }.buttonStyle(.borderedProminent)
+        Button(tr("保存并启用配置")) { pending = .mcp }.buttonStyle(.borderedProminent)
     }
 
     @ViewBuilder private var installed: some View {
-        Text("更改从下一条消息起生效。本地资源从原路径更新。").font(.callout).foregroundStyle(.secondary)
+        Text(tr("更改从下一条消息起生效。本地资源从原路径更新。")).font(.callout).foregroundStyle(.secondary)
         if !resources.isEmpty {
             PanelGroup {
                 ForEach(resources) { item in
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(item.name).fontWeight(.medium).lineLimit(2).help(item.name)
-                            Text(item.kind + " · " + item.version).font(.caption).foregroundStyle(palette.muted)
+                            Text(tr(item.kind) + " · " + tr(item.version)).font(.caption).foregroundStyle(palette.muted)
                         }
                         Spacer()
-                        Toggle("启用 " + item.name, isOn: Binding(get: { item.enabled }, set: { _ in
-                            perform { try installer.toggle(item); return item.enabled ? "已停用" : "已启用" }
+                        Toggle(tr("启用 ") + item.name, isOn: Binding(get: { item.enabled }, set: { _ in
+                            perform { try installer.toggle(item); return item.enabled ? tr("已停用") : tr("已启用") }
                         })).labelsHidden().toggleStyle(.switch).controlSize(.small)
                         Menu {
-                            Button("更新") { pending = .update(item) }
-                            Button("移除", role: .destructive) { pending = .remove(item) }
+                            Button(tr("更新")) { pending = .update(item) }
+                            Button(tr("移除"), role: .destructive) { pending = .remove(item) }
                         } label: {
                             Image(systemName: "ellipsis").frame(width: 24, height: 28)
                         }.menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 24)
-                            .accessibilityLabel(item.name + " 的操作")
+                            .accessibilityLabel(item.name + tr(" 的操作"))
                     }.padding(.vertical, 10)
                     if item.id != resources.last?.id { InkRule() }
                 }
             }
         }
-        if resources.isEmpty { Text("暂无技能或插件。") }
-        Button("查找或导入") { page = 2; status = "" }
+        if resources.isEmpty { Text(tr("暂无技能或插件。")) }
+        Button(tr("查找或导入")) { page = 2; status = "" }
     }
 
     @ViewBuilder private var discover: some View {
-        Text("本机文件").font(.headline)
-        Button("从本机导入…") { importing = true }
-        Text("选择单文件 SKILL.md 或 JS、TS 插件。含依赖的扩展请从 npm 安装。")
+        Text(tr("本机文件")).font(.headline)
+        Button(tr("从本机导入…")) { importing = true }
+        Text(tr("选择单文件 SKILL.md 或 JS、TS 插件。含依赖的扩展请从 npm 安装。"))
             .font(.callout).foregroundStyle(.secondary)
         InkRule()
-        Text("在线安装").font(.headline)
+        Text(tr("在线安装")).font(.headline)
         HStack {
-            TextField("搜索 npm 技能和插件", text: $query).inkField().onSubmit(search)
-            Button("搜索", action: search)
+            TextField(tr("搜索 npm 技能和插件"), text: $query).inkField().onSubmit(search)
+            Button(tr("搜索"), action: search)
         }
         HStack {
-            TextField("Git 仓库 HTTPS 地址", text: $git).inkField()
-            Button("添加") { pending = .git(git) }.disabled(git.isEmpty)
+            TextField(tr("Git 仓库 HTTPS 地址"), text: $git).inkField()
+            Button(tr("添加")) { pending = .git(git) }.disabled(git.isEmpty)
         }
         ForEach(results) { info in
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text(info.name).fontWeight(.medium)
                     Spacer()
-                    Button("安装") { pending = .npm(info) }
+                    Button(tr("安装")) { pending = .npm(info) }
                         .disabled(version == nil || resources.contains(where: { $0.name == info.name }))
                 }
                 Text(info.description ?? info.version).font(.caption).foregroundStyle(.secondary).lineLimit(2)
@@ -216,7 +216,7 @@ struct PiSetup: View {
     private func search() {
         perform {
             results = try await PackageInfo.search(query)
-            return results.isEmpty ? "未找到匹配的 Pi 包。" : "找到 \(results.count) 个包，请核对来源。"
+            return results.isEmpty ? tr("未找到匹配的 Pi 包。") : tr("找到 %@ 个包，请核对来源。", String(results.count))
         }
     }
 
@@ -226,7 +226,7 @@ struct PiSetup: View {
             case .mcp:
                 try installer.saveMCP(mcp)
                 mcp = try installer.mcpText()
-                return "已保存 MCP 配置。"
+                return tr("已保存 MCP 配置。")
             case .git(let url): try await installer.add(git: url)
             case .local(let url):
                 let access = url.startAccessingSecurityScopedResource()
@@ -237,24 +237,28 @@ struct PiSetup: View {
             case .remove(let item): try installer.toggle(item, remove: true)
             }
             page = 1
-            return "已" + action.title
+            switch action {
+            case .remove: return tr("已移除")
+            case .update: return tr("已更新")
+            default: return tr("已安装")
+            }
         }
     }
 
     private func reload() {
         version = installer.ready ? installer.installedVersion : nil
         do { resources = try installer.resources() }
-        catch { status = "无法读取扩展清单，已保留原文件。" }
+        catch { status = tr("无法读取扩展清单，已保留原文件。") }
     }
 
     private func perform(_ work: @escaping @MainActor () async throws -> String) {
         guard task == nil else { return }
-        status = "处理中…"
+        status = tr("处理中…")
         task = Task { @MainActor in
             defer { task = nil; reload() }
             do { status = try await work() }
-            catch is CancellationError { status = "已取消。" }
-            catch { status = (error as? SetupError)?.errorDescription ?? "操作失败，请检查来源、文件和网络。" }
+            catch is CancellationError { status = tr("已取消。") }
+            catch { status = (error as? SetupError)?.errorDescription ?? tr("操作失败，请检查来源、文件和网络。") }
         }
     }
 }

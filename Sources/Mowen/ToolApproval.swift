@@ -9,9 +9,9 @@ struct ToolApproval: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label(request.isExtension ? "Pi 扩展请求确认" : "允许执行 " + request.name + "？",
+            Label(request.isExtension ? tr("Pi 扩展请求确认") : tr("允许执行 %@？", request.name),
                   systemImage: "hand.raised").font(.inkTitle(14)).lineLimit(2)
-            Text(request.isExtension ? "以下内容来自扩展，请核对后再选择。" : "以你的本机权限运行，结果会发给当前模型。请核对参数。")
+            Text(request.isExtension ? tr("以下内容来自扩展，请核对后再选择。") : tr("以你的本机权限运行，结果会发给当前模型。请核对参数。"))
                 .font(.system(size: 12)).foregroundStyle(palette.muted)
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
@@ -34,10 +34,10 @@ struct ToolApproval: View {
                 .background(palette.bubble, in: RoundedRectangle(cornerRadius: 8))
             HStack(spacing: 10) {
                 Spacer()
-                Button(request.isExtension ? "取消" : "拒绝") { decide(false, nil) }
+                Button(request.isExtension ? tr("取消") : tr("拒绝")) { decide(false, nil) }
                     .buttonStyle(DialogButtonStyle(kind: .cancel))
                 if request.options == nil {
-                    Button(request.isExtension ? "确认" : "允许这一次") { decide(true, nil) }
+                    Button(request.isExtension ? tr("确认") : tr("允许这一次")) { decide(true, nil) }
                         .buttonStyle(DialogButtonStyle(kind: .primary))
                 }
             }

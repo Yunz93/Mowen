@@ -41,6 +41,7 @@ package struct GitChange: Identifiable, Equatable, Sendable {
 
 package struct GitSummary: Equatable, Sendable {
     package let branch: String
+    package var displayBranch: String { branch.isEmpty ? tr("分离的 HEAD") : branch }
     package let remote: String
     package let changes: [GitChange]
     fileprivate let head: String
@@ -118,7 +119,7 @@ package struct WorkspaceGit: Sendable {
         let head = try run(["rev-parse", "--verify", "--quiet", "HEAD"], accepting: [0, 1])
         let indexDiff = try run(["diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "-z"])
         let stamps = try changes.map { try WorktreeStamp(root.appendingPathComponent($0.path)) }
-        return GitSummary(branch: branch.isEmpty ? "分离的 HEAD" : branch, remote: remote,
+        return GitSummary(branch: branch, remote: remote,
                           changes: changes, head: head, indexDiff: indexDiff, stamps: stamps)
     }
 

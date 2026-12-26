@@ -4,6 +4,8 @@ import XCTest
 @testable import Mowen
 
 final class DialogTests: XCTestCase {
+    private var english: Bool { LanguageSettings.shared.resolved == .english }
+
     func testCommitSummarySeparatesDestinationAndLiteralMessage() {
         let subject = "Release *beta*\n保留换行"
         for push in [false, true] {
@@ -11,10 +13,10 @@ final class DialogTests: XCTestCase {
             let prompt = GitPrompt(.commit(subject, push: push), changes: changes)
             XCTAssertEqual(prompt.detail, subject)
             XCTAssertEqual(prompt.push, push)
-            XCTAssertEqual(prompt.confirm, push ? "提交并推送" : "提交")
-            XCTAssertTrue(prompt.message.contains("1 项"))
-            XCTAssertTrue(prompt.message.contains("未跟踪文件"))
-            XCTAssertEqual(prompt.message.contains("推送"), push)
+            XCTAssertEqual(prompt.confirm, push ? tr("提交并推送") : tr("提交"))
+            XCTAssertTrue(prompt.message.contains(english ? "1" : "1 项"))
+            XCTAssertTrue(prompt.message.contains(english ? "untracked files" : "未跟踪文件"))
+            XCTAssertEqual(prompt.message.contains(english ? "push" : "推送"), push)
             XCTAssertFalse(prompt.destructive)
         }
         XCTAssertTrue(GitPrompt(.push, changes: []).push)
@@ -23,14 +25,14 @@ final class DialogTests: XCTestCase {
 
     func testRestoreShowsRiskAndTarget() {
         let file = GitChange(path: "目录/草稿.md", status: " M")
-        XCTAssertFalse(GitPrompt(.commit("调整", push: false), changes: [file]).message.contains("未跟踪"))
+        XCTAssertFalse(GitPrompt(.commit("调整", push: false), changes: [file]).message.contains(english ? "untracked" : "未跟踪"))
         let single = GitPrompt(.restore([file]), changes: [file])
         XCTAssertTrue(single.destructive)
         XCTAssertEqual(single.detail, file.path)
-        XCTAssertTrue(single.message.contains("丢失"))
+        XCTAssertTrue(single.message.contains(english ? "lost" : "丢失"))
         let batch = GitPrompt(.restore([file, GitChange(path: "B", status: "??")]), changes: [])
         XCTAssertTrue(batch.destructive)
-        XCTAssertTrue(batch.message.contains("2 项"))
+        XCTAssertTrue(batch.message.contains(english ? "2" : "2 项"))
         XCTAssertNil(batch.detail)
     }
 

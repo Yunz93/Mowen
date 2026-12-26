@@ -17,7 +17,7 @@ struct GitDiffView: View {
                 Text(failure).foregroundStyle(.red)
             } else if let diffs {
                 if diffs.isEmpty {
-                    Text("没有文件差异。").foregroundStyle(palette.muted)
+                    Text(tr("没有文件差异。")).foregroundStyle(palette.muted)
                 } else {
                     review(diffs, large: false)
                         .inkSheet(isPresented: $enlarged) {
@@ -30,18 +30,21 @@ struct GitDiffView: View {
                         }
                 }
             } else {
-                ProgressView("正在读取差异…").controlSize(.small)
+                ProgressView(tr("正在读取差异…")).controlSize(.small)
             }
         }
         .frame(maxWidth: .infinity)
         .padding(.bottom, 10)
-        .task(id: change.id) {
+        .task(id: [change.id, LanguageSettings.shared.resolved.rawValue]) {
             let result = await Task.detached(priority: .userInitiated) { [git, change] in
                 Result { try git.diff(change) }
             }.value
             guard !Task.isCancelled else { return }
             switch result {
-            case .success(let value): diffs = value
+            case .success(let value):
+                if !value.indices.contains(selected) { selected = 0 }
+                failure = nil
+                diffs = value
             case .failure(let error): failure = error.localizedDescription
             }
         }
@@ -56,19 +59,19 @@ struct GitDiffView: View {
                     Spacer()
                 }
                 if diffs.count > 1 {
-                    Picker("差异范围", selection: $selected) {
+                    Picker(tr("差异范围"), selection: $selected) {
                         ForEach(diffs.indices, id: \.self) { index in
-                            Text(diffs[index].source.rawValue).tag(index)
+                            Text(tr(diffs[index].source.rawValue)).tag(index)
                         }
                     }.labelsHidden().pickerStyle(.segmented).controlSize(.small).fixedSize()
                 }
                 Text(version(diffs[selected].source)).font(.caption).foregroundStyle(palette.muted)
                 if !large { Spacer(minLength: 0) }
                 if large {
-                    IconControl(symbol: "xmark", title: "关闭对比", size: 28) { enlarged = false }
+                    IconControl(symbol: "xmark", title: tr("关闭对比"), size: 28) { enlarged = false }
                         .keyboardShortcut(.cancelAction)
                 } else {
-                    IconControl(symbol: "arrow.up.left.and.arrow.down.right", title: "放大对比", size: 24) {
+                    IconControl(symbol: "arrow.up.left.and.arrow.down.right", title: tr("放大对比"), size: 24) {
                         enlarged = true
                     }
                 }
@@ -81,9 +84,9 @@ struct GitDiffView: View {
 
     private func version(_ source: GitDiff.Source) -> String {
         switch source {
-        case .staged: return "HEAD → 暂存区"
-        case .working: return "暂存区 → 工作区"
-        case .untracked: return "新文件"
+        case .staged: return tr("HEAD → 暂存区")
+        case .working: return tr("暂存区 → 工作区")
+        case .untracked: return tr("新文件")
         }
     }
 }
@@ -104,8 +107,8 @@ private struct SplitDiff: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                heading("修改前", count: diff.removed, left: true)
-                heading("修改后", count: diff.added, left: false)
+                heading(tr("修改前"), count: diff.removed, left: true)
+                heading(tr("修改后"), count: diff.added, left: false)
             }.frame(height: large ? 38 : 30)
             InkRule()
             // Both sides of a row share a single vertical scroll position, even when text wraps.
@@ -195,14 +198,14 @@ private struct SplitDiff: View {
                     Text(String(line.number)).font(.inkCode(fontSize - 1))
                     .foregroundStyle(tint ?? palette.muted.opacity(0.78))
                     .frame(width: CGFloat(max(2, diff.digits)) * fontSize * 0.63, alignment: .trailing)
-                }.buttonStyle(.plain).help("评论第 \(line.number) 行")
+                }.buttonStyle(.plain).help(tr("评论第 %@ 行", String(line.number)))
                     .background(review.notes.contains { $0.location == note.location } ? palette.bubble : .clear)
                 code(line.text, other: other?.text, tint: tint).font(.inkCode(fontSize))
                     .foregroundStyle(palette.ink).textSelection(.enabled)
-                    .contextMenu { Button("添加行评论…") { comment = note } }
+                    .contextMenu { Button(tr("添加行评论…")) { comment = note } }
                 if line.noNewline {
                     Image(systemName: "return.left").font(.caption2).foregroundStyle(palette.muted)
-                        .help("文件末尾没有换行符").accessibilityLabel("文件末尾没有换行符")
+                        .help(tr("文件末尾没有换行符")).accessibilityLabel(tr("文件末尾没有换行符"))
                 }
             }
         }

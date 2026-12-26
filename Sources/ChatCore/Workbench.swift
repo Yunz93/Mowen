@@ -8,7 +8,7 @@ package struct ProjectGroup: Identifiable {
     package static func group(_ chats: [Conversation]) -> [Self] {
         let grouped = Dictionary(grouping: chats, by: { $0.workspace ?? "" })
         return grouped.map { path, items in
-            let title = path.isEmpty ? "独立对话" : URL(fileURLWithPath: path).lastPathComponent
+            let title = path.isEmpty ? tr("独立对话") : URL(fileURLWithPath: path).lastPathComponent
             return Self(id: path, name: title, chats: items.sorted {
                 $0.pinned == $1.pinned ? $0.updated > $1.updated : $0.pinned
             })
@@ -20,13 +20,18 @@ package struct QuickPrompt: Identifiable, Sendable {
     package let id: String
     package let title: String
     package let body: String
-    package static let review = Self(id: "review", title: "审查改动", body: "请审查当前工作区的改动，按风险排序，指出文件、行号和验证建议。")
-    package static let templates = [
-        review,
-        Self(id: "explain", title: "解释代码", body: "请解释这段代码的用途、执行流程和边界条件。"),
-        Self(id: "test", title: "设计测试", body: "请为这次改动列出最小回归测试，覆盖正常路径和异常路径。"),
-        Self(id: "summary", title: "总结对话", body: "请概括已完成的工作、重要决定和待办事项。")
-    ]
+    package static var review: Self {
+        Self(id: "review", title: tr("审查改动"), body: tr("请审查当前工作区的改动，按风险排序，指出文件、行号和验证建议。"))
+    }
+
+    package static var templates: [Self] {
+        [
+            review,
+            Self(id: "explain", title: tr("解释代码"), body: tr("请解释这段代码的用途、执行流程和边界条件。")),
+            Self(id: "test", title: tr("设计测试"), body: tr("请为这次改动列出最小回归测试，覆盖正常路径和异常路径。")),
+            Self(id: "summary", title: tr("总结对话"), body: tr("请概括已完成的工作、重要决定和待办事项。"))
+        ]
+    }
 
     package static func token(in text: String) -> String? {
         guard let last = text.last, !last.isWhitespace else { return nil }
@@ -76,7 +81,7 @@ package extension WorkspaceFiles {
         if url.hasDirectoryPath {
             let listing = try children(of: url, root: root).filter { !$0.lastPathComponent.hasPrefix(".") }
             let rows = listing.prefix(200).map { $0.lastPathComponent + ($0.hasDirectoryPath ? "/" : "") }
-            return try Attachment(name: name + "/", text: "目录清单（仅当前层，最多 200 项）\n" + rows.joined(separator: "\n"))
+            return try Attachment(name: name + "/", text: tr("目录清单（仅当前层，最多 200 项）\n") + rows.joined(separator: "\n"))
         }
         let bytes = try data(url, root: root, limit: 128 * 1024)
         guard !bytes.contains(0), let text = String(data: bytes, encoding: .utf8) else {
@@ -105,7 +110,7 @@ package extension PiRuntime {
         guard try skillFiles().contains(file) else { throw SetupError("技能已停用或更新。") }
         let bytes = try WorkspaceFiles.data(file, root: parent.appendingPathComponent("Resources"), limit: 128 * 1024)
         guard let text = String(data: bytes, encoding: .utf8) else { throw SetupError("技能内容无效。") }
-        return try Attachment(name: "技能 · " + file.deletingLastPathComponent().lastPathComponent, text: text)
+        return try Attachment(name: tr("技能 · ") + file.deletingLastPathComponent().lastPathComponent, text: text)
     }
 
     func mcpNames() throws -> [String] {

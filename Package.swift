@@ -11,7 +11,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     targets: [
         .systemLibrary(name: "CMowen"),
-        .target(name: "ChatCore", dependencies: ["CMowen"], resources: [.copy("Brand"), .copy("Pi")], linkerSettings: [
+        .target(name: "ChatCore", dependencies: ["CMowen"], resources: [.copy("Brand"), .copy("Pi"), .process("Localization")], linkerSettings: [
             .unsafeFlags(["-L", native]),
             .linkedLibrary("mowen_backend"),
             .linkedFramework("Security", .when(platforms: [.macOS])),

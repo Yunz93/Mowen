@@ -10,11 +10,11 @@ struct ConversationActions: View {
 
     var body: some View {
         Button { store.pin(chat.id) } label: {
-            Label(chat.pinned ? "取消置顶" : "置顶对话", systemImage: chat.pinned ? "pin.slash" : "pin")
+            Label(chat.pinned ? tr("取消置顶") : tr("置顶对话"), systemImage: chat.pinned ? "pin.slash" : "pin")
         }
-        Button { rename(chat) } label: { Label("重命名", systemImage: "pencil") }
+        Button { rename(chat) } label: { Label(tr("重命名"), systemImage: "pencil") }
         Divider()
-        Button(role: .destructive) { delete(chat) } label: { Label("删除对话", systemImage: "trash") }
+        Button(role: .destructive) { delete(chat) } label: { Label(tr("删除对话"), systemImage: "trash") }
     }
 }
 
@@ -37,25 +37,25 @@ struct HistorySidebar: View {
         VStack(spacing: 4) {
             HStack(spacing: 8) {
                 InkMark(size: 24)
-                Text("墨问").font(.inkTitle(18))
+                Text(tr("墨问")).font(.inkTitle(18))
                 Spacer()
-                IconControl(symbol: "sidebar.left", title: "收起侧栏", action: fold)
+                IconControl(symbol: "sidebar.left", title: tr("收起侧栏"), action: fold)
                     .foregroundStyle(palette.muted)
             }
             .padding(.leading, 10).padding(.top, 30).padding(.bottom, 10)
             .background(WindowDragArea())
-            link("新对话", symbol: "square.and.pencil", hint: "⌘N", primary: true, action: store.newConversation)
-            link("新建项目", symbol: "folder.badge.plus", hint: "") {
+            link(tr("新对话"), symbol: "square.and.pencil", hint: "⌘N", primary: true, action: store.newConversation)
+            link(tr("新建项目"), symbol: "folder.badge.plus", hint: "") {
                 byProject = true
                 addingProject = true
             }
-            link("搜索对话", symbol: "magnifyingglass", hint: "⌘K", action: search)
+            link(tr("搜索对话"), symbol: "magnifyingglass", hint: "⌘K", action: search)
             HStack {
-                Text(byProject ? "项目" : "历史记录").fontWeight(.medium)
+                Text(byProject ? tr("项目") : tr("历史记录")).fontWeight(.medium)
                 Spacer()
                 Button { byProject.toggle() } label: {
-                    Label(byProject ? "按项目" : "按时间", systemImage: "arrow.up.arrow.down")
-                }.buttonStyle(.plain).help("切换侧栏分组")
+                    Label(byProject ? tr("按项目") : tr("按时间"), systemImage: "arrow.up.arrow.down")
+                }.buttonStyle(.plain).help(tr("切换侧栏分组"))
             }.font(.system(size: 12)).foregroundStyle(palette.muted).padding(.horizontal, 12).padding(.top, 16)
             ScrollViewReader { proxy in
                 ScrollView {
@@ -64,7 +64,7 @@ struct HistorySidebar: View {
                             projectTree
                         } else {
                             ForEach(groups) { section in
-                                Text(section.id.rawValue).font(.system(size: 12, weight: .medium))
+                                Text(tr(section.id.rawValue)).font(.system(size: 12, weight: .medium))
                                     .foregroundStyle(palette.muted).padding(.horizontal, 12)
                                     .padding(.top, 14).padding(.bottom, 4)
                                 ForEach(section.chats) { chat in row(chat).id(chat.id) }
@@ -80,7 +80,7 @@ struct HistorySidebar: View {
                 }
             }
             InkRule().padding(.vertical, 4)
-            link("设置", symbol: "gearshape", hint: "⌘,", action: settings)
+            link(tr("设置"), symbol: "gearshape", hint: "⌘,", action: settings)
         }
         .font(.system(size: 13))
         .padding(.horizontal, 12).padding(.bottom, 12)
@@ -103,9 +103,9 @@ struct HistorySidebar: View {
             }
         }
         HStack {
-            Text("独立对话").font(.system(size: 12, weight: .medium))
+            Text(tr("独立对话")).font(.system(size: 12, weight: .medium))
             Spacer()
-            IconControl(symbol: "plus", title: "新建独立对话", size: 24, action: store.create)
+            IconControl(symbol: "plus", title: tr("新建独立对话"), size: 24, action: store.create)
         }.foregroundStyle(palette.muted).padding(.leading, 12).padding(.trailing, 4).padding(.top, 8)
         ForEach(ProjectGroup.group(grouped[nil] ?? [])) { group in
             if !group.id.isEmpty {
@@ -138,7 +138,7 @@ struct HistorySidebar: View {
                     Text(chat.title).lineLimit(1).fontWeight(selected ? .semibold : .regular)
                     Spacer(minLength: 0)
                     if store.approvals[chat.id] != nil {
-                        Image(systemName: "hand.raised.fill").foregroundStyle(palette.accent).help("等待审批")
+                        Image(systemName: "hand.raised.fill").foregroundStyle(palette.accent).help(tr("等待审批"))
                     } else if store.running(chat.id) { ProgressView().controlSize(.small) }
                     else if let count = chat.queued?.count, count > 0 { Text("\(count)").font(.caption) }
                 }
@@ -148,7 +148,7 @@ struct HistorySidebar: View {
                 Image(systemName: "ellipsis").frame(width: 28, height: 30).contentShape(Rectangle())
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 28)
-            .opacity(selected || highlighted ? 1 : 0).accessibilityLabel("对话选项")
+            .opacity(selected || highlighted ? 1 : 0).accessibilityLabel(tr("对话选项"))
         }
         .padding(.trailing, 4)
         .foregroundStyle(palette.ink)
@@ -181,10 +181,10 @@ struct HistorySearch: View {
         VStack(spacing: 12) {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .medium)).foregroundStyle(palette.accent)
-                TextField("搜索标题或正文", text: $query).textFieldStyle(.plain).focused($focused)
+                TextField(tr("搜索标题或正文"), text: $query).textFieldStyle(.plain).focused($focused)
                     .font(.system(size: 15))
                     .onSubmit { if let chat = matches.first { choose(chat.id) } }
-                IconControl(symbol: "xmark", title: "关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+                IconControl(symbol: "xmark", title: tr("关闭")) { dismiss() }.keyboardShortcut(.cancelAction)
             }.padding(.leading, 12).padding(.trailing, 4).padding(.vertical, 4).inkSurface()
             ScrollView {
                 LazyVStack(spacing: 2) {
@@ -210,7 +210,7 @@ struct HistorySearch: View {
                             .onHover { if $0 { hovered = chat.id } else if hovered == chat.id { hovered = nil } }
                     }
                 }
-            }.overlay { if matches.isEmpty { Text("没有匹配的对话").foregroundStyle(palette.muted) } }
+            }.overlay { if matches.isEmpty { Text(tr("没有匹配的对话")).foregroundStyle(palette.muted) } }
         }
         .padding(16).frame(width: compact ? ChatLayout.compactWidth : ChatLayout.panelWidth,
                            height: compact ? 296 : 370)

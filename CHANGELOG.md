@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Switch between English and Simplified Chinese on first launch or in Settings. Pi follows your choice for new replies unless you request another language.
 - Mowen now runs as a native SwiftUI app for macOS 14 and later, with a Rust backend and an embedded Pi runtime.
 - Projects group conversations by folder. Folder trust and tool approval policies control how Pi handles file operations and commands.
 - Review changes in a split diff, run a terminal and preview a local site alongside the conversation.
