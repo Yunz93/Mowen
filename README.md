@@ -16,7 +16,19 @@ Mowen uses SwiftUI for the interface and Rust for session management and local p
 
 [Download the universal DMG](https://github.com/Yunz93/Mowen/releases/latest) · [Watch the demo](https://mowen.yunz93.dev/?lang=en) · [Download the video (1080p)](https://github.com/Yunz93/Mowen/releases/download/v1.0.1/Mowen-Pi-Agent-Mac-v1.0.1.mp4)
 
-The app and disk image are signed with Developer ID and have not been notarized by Apple. macOS may block the first launch. Mowen does not automatically migrate conversations or credentials from the earlier Qingzhou desktop client.
+### Install v1.0.1 on macOS 14 or later
+
+The app and disk image are signed with Developer ID but **have not been notarized by Apple**. If macOS reports malware or damage, or automatically moves Mowen to the Trash, stop and [check the warning](https://support.apple.com/en-us/102445).
+
+For a first install, review the [temporary installer](scripts/install-macos.sh) and run this in Terminal. It checks the DMG checksum and signatures, installs to `~/Applications/Mowen.app` without sudo and leaves any existing copy in that location untouched.
+
+```bash
+mowen_installer=$(curl -qfsSL --proto '=https' https://raw.githubusercontent.com/Yunz93/Mowen/40cbaadbf699e139ca1d650029a2883f01a9c50a/scripts/install-macos.sh) && /bin/bash -c "$mowen_installer"
+```
+
+Open Mowen from Finder. For an unverified-app warning only, if you trust the source, use **System Settings → Privacy & Security → Open Anyway**.
+
+Mowen does not automatically migrate conversations or credentials from the earlier Qingzhou desktop client.
 
 ### Build from source
 

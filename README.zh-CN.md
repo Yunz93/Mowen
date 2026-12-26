@@ -16,7 +16,19 @@
 
 [下载通用版 DMG](https://github.com/Yunz93/Mowen/releases/latest) · [观看演示](https://mowen.yunz93.dev/) · [下载宣传片（1080p）](https://github.com/Yunz93/Mowen/releases/download/v1.0.1/Mowen-Pi-Agent-Mac-v1.0.1.mp4)
 
-应用和磁盘映像均已使用 Developer ID 签名，未经 Apple 公证。macOS 可能会阻止首次启动。墨问不会自动迁移旧版 Qingzhou 桌面端的对话和登录凭据。
+### 在 macOS 14 及以上版本安装 v1.0.1
+
+应用和磁盘映像均已使用 Developer ID 签名，**未经 Apple 公证**。如果系统报告恶意软件、应用已损坏，或自动将墨问移入废纸篓，请停止安装并[核对 Apple 的提示说明](https://support.apple.com/zh-cn/102445)。
+
+首次安装可先查看[临时安装脚本](scripts/install-macos.sh)，再在「终端」中执行以下命令。脚本会验证安装包摘要和签名，安装到 `~/Applications/Mowen.app`，无需 sudo，不覆盖该位置已有的应用。
+
+```bash
+mowen_installer=$(curl -qfsSL --proto '=https' https://raw.githubusercontent.com/Yunz93/Mowen/40cbaadbf699e139ca1d650029a2883f01a9c50a/scripts/install-macos.sh) && /bin/bash -c "$mowen_installer"
+```
+
+从访达打开墨问。若仅提示 Apple 无法验证应用，确认来源可信后，可在「系统设置 → 隐私与安全性」中选择「仍要打开」。
+
+墨问不会自动迁移旧版 Qingzhou 桌面端的对话和登录凭据。
 
 ### 从源码构建
 

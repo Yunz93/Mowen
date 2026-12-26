@@ -1,5 +1,17 @@
 # 墨问 macOS 安装包
 
+## v1.0.1 临时安装脚本
+
+[安装脚本](../scripts/install-macos.sh)仅适用于 v1.0.1 的 LZMA 通用包。脚本默认从 GitHub 下载。已下载对应 DMG 时，可在仓库根目录运行以下命令。
+
+```bash
+bash scripts/install-macos.sh --dmg "$HOME/Downloads/Mowen-1.0.1-universal.dmg"
+```
+
+脚本校验固定 SHA-256、Developer ID 团队、应用标识和版本，保留系统安全设置。若 Gatekeeper 拒绝，脚本只接受已知的未公证判定。安装目录为 `~/Applications`，同名应用或符号链接存在时停止。脚本不会启动应用。出现恶意软件、应用损坏或自动移入废纸篓提示时请停止安装。
+
+维护时运行 `bash scripts/test-install-macos.sh` 检查异常输入和防覆盖行为。附加已签名 DMG 的路径可在临时主目录中验证实际安装。更换安装包时需重新核对摘要和签名，更新脚本、中英文 README 及发布页中的固定提交链接。
+
 ## 本机与内部验证
 
 使用 macOS、Xcode 26、Rust stable。先安装两个编译目标。单架构开发构建可继续使用 `bash scripts/build-macos.sh`。
