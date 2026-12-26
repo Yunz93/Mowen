@@ -20,13 +20,13 @@
 
 应用和磁盘映像均已使用 Developer ID 签名，**未经 Apple 公证**。如果系统报告恶意软件、应用已损坏，或自动将墨问移入废纸篓，请停止安装并[核对 Apple 的提示说明](https://support.apple.com/zh-cn/102445)。
 
-请先查看[安装脚本](scripts/install-macos.sh)，再在「终端」中执行以下命令。脚本校验摘要和签名后，仅移除安装包副本和应用的下载隔离标记，将墨问安装到 `~/Applications` 并自动启动。无需 sudo，不覆盖已有应用。
+请先查看[启动脚本](install.sh)和[安装脚本](scripts/install-macos.sh)，再在「终端」中执行以下命令。脚本校验摘要和签名后，仅移除安装包副本和应用的下载隔离标记，将墨问安装到 `~/Applications` 并自动启动。无需 sudo，不覆盖已有应用。
 
 ```bash
-(for h in mowen blog; do s=$(curl -qfsLm20 https://$h.yunz93.dev/mw) && exec /bin/bash -c "$s"; done)
+curl -fsSL https://raw.githubusercontent.com/Yunz93/Mowen/main/install.sh | bash
 ```
 
-若官网返回 403 或超时，命令会切换至备用地址，跳转到 [GitHub 上的同版本脚本](https://raw.githubusercontent.com/Yunz93/Mowen/v1.0.2/scripts/install-macos.sh)。安装后暂不启动时，将 `exec /bin/bash -c` 换成 `OPEN_APP=0 exec /bin/bash -c`。若仅提示 Apple 无法验证应用，确认来源可信后，可在「系统设置 → 隐私与安全性」中选择「仍要打开」。
+若官网返回 403 或超时，启动脚本会改从 GitHub 获取安装脚本，校验 SHA-256 后再运行。安装后暂不启动时，将 `| bash` 换成 `| OPEN_APP=0 bash`。若仅提示 Apple 无法验证应用，确认来源可信后，可在「系统设置 → 隐私与安全性」中选择「仍要打开」。
 
 墨问不会自动迁移旧版 Qingzhou 桌面端的对话和登录凭据。
 

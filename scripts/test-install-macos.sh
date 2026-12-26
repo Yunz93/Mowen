@@ -8,35 +8,52 @@ trap 'rm -R -- "$home"' EXIT
 apps="$home/Applications"
 app="$apps/Mowen.app"
 
-# Test the published bootstrap separately from installation. A failed transfer
-# may have written partial output. Never run it or retry an installer failure.
-primary=https://mowen.yunz93.dev/mw
-mirror=https://blog.yunz93.dev/mw
-bootstrap='(for h in mowen blog; do s=$(curl -qfsLm20 https://$h.yunz93.dev/mw) && exec /bin/bash -c "$s"; done)'
+# Test the copyable command with a fixture installer and simulated HTTP responses.
+version=$(sed -n 's/^version=//p' "$installer")
+digest=$(shasum -a 256 "$installer" | cut -d' ' -f1)
+grep -Fqx "    version=$version" install.sh
+grep -Fqx "    expected=$digest" install.sh
+entry=https://raw.githubusercontent.com/Yunz93/Mowen/main/install.sh
+primary=https://mowen.yunz93.dev/install.sh
+mirror="https://raw.githubusercontent.com/Yunz93/Mowen/v$version/scripts/install-macos.sh"
+bootstrap="curl -fsSL $entry | bash"
 for readme in README.md README.zh-CN.md; do grep -Fqx "$bootstrap" "$readme"; done
-cat > "$home/curl" <<'EOF'
+cat > "$home/fixture" <<'FIXTURE'
+if [[ "$scenario" == rejected ]]; then exit 7; fi
+echo installed
+FIXTURE
+fixture_digest=$(shasum -a 256 "$home/fixture" | cut -d' ' -f1)
+sed -e '/^export PATH=/d' -e "s/$digest/$fixture_digest/" install.sh > "$home/entry"
+cat > "$home/curl" <<'CURL'
 #!/bin/bash
-echo "${!#}" >> "$HOME/requests"
-case "$scenario:${!#}" in
-    failed:*|fallback:https://mowen.yunz93.dev/*) echo 'echo partial'; exit 22 ;;
-    rejected:*) echo 'exit 7' ;;
-    *) echo 'echo installed' ;;
+url=${!#}
+echo "$url" >> "$HOME/requests"
+if [[ $url == https://raw.githubusercontent.com/Yunz93/Mowen/main/install.sh ]]; then
+    cat "$HOME/entry"
+    exit
+fi
+while [[ $# -gt 0 && $1 != -o ]]; do shift; done
+[[ $1 == -o ]] || exit 2
+case "$scenario:$url" in
+    failed:*|fallback:https://mowen.yunz93.dev/*) echo 'echo partial' > "$2"; exit 22 ;;
+    invalid:*|stale:https://mowen.yunz93.dev/*) echo 'echo wrong' > "$2" ;;
+    *) cp "$HOME/fixture" "$2" ;;
 esac
-EOF
+CURL
 chmod +x "$home/curl"
 for shell in /bin/bash /bin/zsh; do
-    for scenario in success fallback failed rejected; do
+    for scenario in success fallback stale failed invalid rejected; do
         : > "$home/requests"
         code=0
-        result=$(HOME="$home" PATH="$home:$PATH" scenario="$scenario" "$shell" -fc "$bootstrap") || code=$?
+        result=$(HOME="$home" PATH="$home:$PATH" scenario="$scenario" "$shell" -fc "$bootstrap" 2>"$home/diagnostic") || code=$?
         case "$scenario" in
-            success|fallback) test "$code:$result" = "0:installed" ;;
-            failed) test "$code:$result" = "22:" ;;
+            success|fallback|stale) test "$code:$result" = "0:installed" ;;
+            failed|invalid) test "$code:$result" = "1:" ;;
             rejected) test "$code:$result" = "7:" ;;
         esac
         case "$scenario" in
-            success|rejected) printf '%s\n' "$primary" ;;
-            *) printf '%s\n' "$primary" "$mirror" ;;
+            success|rejected) printf '%s\n' "$entry" "$primary" ;;
+            *) printf '%s\n' "$entry" "$primary" "$mirror" ;;
         esac | cmp - "$home/requests"
     done
 done
