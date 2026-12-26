@@ -10,10 +10,9 @@ app="$apps/Mowen.app"
 
 # Test the published bootstrap separately from installation. A failed transfer
 # may have written partial output. Never run it or retry an installer failure.
-version=$(sed -n 's/^version=//p' "$installer")
-primary=https://mowen.yunz93.dev/install.sh
-mirror="https://raw.githubusercontent.com/Yunz93/Mowen/v$version/scripts/install-macos.sh"
-bootstrap="(s=\$(curl -qfsL -m 12 $primary) || s=\$(curl -qfsSL -m 30 $mirror) || exit 1; /bin/bash -c \"\$s\")"
+primary=https://mowen.yunz93.dev/mw
+mirror=https://blog.yunz93.dev/mw
+bootstrap='(for h in mowen blog; do s=$(curl -qfsLm20 https://$h.yunz93.dev/mw) && exec /bin/bash -c "$s"; done)'
 for readme in README.md README.zh-CN.md; do grep -Fqx "$bootstrap" "$readme"; done
 cat > "$home/curl" <<'EOF'
 #!/bin/bash
@@ -32,7 +31,7 @@ for shell in /bin/bash /bin/zsh; do
         result=$(HOME="$home" PATH="$home:$PATH" scenario="$scenario" "$shell" -fc "$bootstrap") || code=$?
         case "$scenario" in
             success|fallback) test "$code:$result" = "0:installed" ;;
-            failed) test "$code:$result" = "1:" ;;
+            failed) test "$code:$result" = "22:" ;;
             rejected) test "$code:$result" = "7:" ;;
         esac
         case "$scenario" in

@@ -2,7 +2,7 @@
 
 ## v1.0.2 临时安装脚本
 
-[安装脚本](../scripts/install-macos.sh)仅适用于 v1.0.2 的 LZMA 通用包。一键安装命令先从官网下载脚本。请求失败（包括 403 或超时）时，改从 GitHub 对应版本标签获取，两个来源均失败时停止。脚本启动后默认从 GitHub 下载 DMG。已下载对应 DMG 时，可在仓库根目录运行以下命令。
+[安装脚本](../scripts/install-macos.sh)仅适用于 v1.0.2 的 LZMA 通用包。一键安装命令先访问 `https://mowen.yunz93.dev/mw`。请求失败（包括 403 或超时）时，改用 `https://blog.yunz93.dev/mw` 跳转至 GitHub 对应版本标签。两个来源均失败时停止。旧地址 `/install.sh` 继续可用。脚本启动后默认从 GitHub 下载 DMG。已下载对应 DMG 时，可在仓库根目录运行以下命令。
 
 ```bash
 bash scripts/install-macos.sh --dmg "$HOME/Downloads/Mowen-1.0.2-universal.dmg"
@@ -10,7 +10,7 @@ bash scripts/install-macos.sh --dmg "$HOME/Downloads/Mowen-1.0.2-universal.dmg"
 
 脚本校验固定 SHA-256、Developer ID 团队、应用标识和版本，保留系统安全设置。若 Gatekeeper 拒绝，脚本只接受已知的未公证判定。安装目录为 `~/Applications`，同名应用或符号链接存在时停止。仅对验证过的 DMG 副本和待安装应用清除下载隔离标记，保留原件及其他扩展属性，并再次校验应用签名。安装后自动启动。设置 `OPEN_APP=0` 可跳过启动。启动失败且系统复核返回未公证时，脚本会打开「隐私与安全性」，由用户决定是否放行。出现恶意软件、应用损坏或自动移入废纸篓提示时请停止安装。
 
-维护时运行 `bash scripts/test-install-macos.sh` 检查异常输入和防覆盖行为。附加已签名 DMG 的路径可在临时主目录中验证实际安装。更换安装包时需重新核对摘要和签名，同步更新本仓库的脚本和官网仓库的 `static/mowen/install.sh`。上线后用以下命令确认网站返回的脚本与仓库内容一致。
+维护时运行 `bash scripts/test-install-macos.sh` 检查异常输入和防覆盖行为。附加已签名 DMG 的路径可在临时主目录中验证实际安装。更换安装包时需重新核对摘要和签名，同步更新本仓库的脚本、官网仓库的 `static/mowen/install.sh` 和 `vercel.json` 中备用地址的版本标签。上线后用以下命令确认网站返回的脚本与仓库内容一致。
 
 ```bash
 curl -fsSL https://mowen.yunz93.dev/install.sh | cmp - scripts/install-macos.sh
