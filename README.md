@@ -17,7 +17,11 @@ Mowen uses SwiftUI for the interface and Rust for session management and local p
 
 ## Quick start
 
-**Build the native app from source.** Earlier Qingzhou releases use a different desktop client and data directory. Mowen does not automatically migrate their conversations or credentials.
+[Download the universal DMG](https://github.com/Yunz93/Mowen/releases/latest) · [Watch the demo](https://mowen.yunz93.dev/?lang=en) · [Download the video (1080p)](https://github.com/Yunz93/Mowen/releases/download/v1.0.1/Mowen-Pi-Agent-Mac-v1.0.1.mp4)
+
+The app and disk image are signed with Developer ID and have not been notarized by Apple. macOS may block the first launch. Mowen does not automatically migrate conversations or credentials from the earlier Qingzhou desktop client.
+
+### Build from source
 
 On a Mac running macOS 14 or later, install Xcode (26 recommended), Git and stable Rust with Cargo. The first build downloads dependencies.
 

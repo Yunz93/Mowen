@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.0.1
+
+- The Pi model catalog now shows just the model ID and input type. Choose a model to adjust its available thinking levels and Fast mode in Model settings.
+
+## 1.0.0
 
 - Switch between English and Simplified Chinese on first launch or in Settings. Pi follows your choice for new replies unless you request another language.
 - Mowen now runs as a native SwiftUI app for macOS 14 and later, with a Rust backend and an embedded Pi runtime.

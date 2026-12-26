@@ -17,7 +17,11 @@
 
 ## 快速开始
 
-**当前原生版请从源码构建。** 早期 Qingzhou 安装包对应旧版桌面客户端。两者使用独立的数据目录，墨问不会自动迁移旧版的对话和登录凭据。
+[下载通用版 DMG](https://github.com/Yunz93/Mowen/releases/latest) · [观看演示](https://mowen.yunz93.dev/) · [下载宣传片（1080p）](https://github.com/Yunz93/Mowen/releases/download/v1.0.1/Mowen-Pi-Agent-Mac-v1.0.1.mp4)
+
+应用和磁盘映像均已使用 Developer ID 签名，未经 Apple 公证。macOS 可能会阻止首次启动。墨问不会自动迁移旧版 Qingzhou 桌面端的对话和登录凭据。
+
+### 从源码构建
 
 在运行 macOS 14 或更高版本的 Mac 上准备好 Xcode（推荐 26）、Git 和包含 Cargo 的稳定版 Rust。首次构建需要联网下载依赖。
 

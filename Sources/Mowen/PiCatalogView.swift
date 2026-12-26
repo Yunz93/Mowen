@@ -61,8 +61,8 @@ struct PiCatalogView: View {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(verbatim: item.id).lineLimit(1).fontWeight(.medium).help(item.id)
-                                        Text((item.images ? tr("图文") : tr("文本")) + " · " + item.levels.map(\.label).joined(separator: " / "))
-                                            .font(.caption).foregroundStyle(palette.muted).lineLimit(2)
+                                        Text(item.images ? tr("图文") : tr("文本"))
+                                            .font(.caption).foregroundStyle(palette.muted).lineLimit(1)
                                     }
                                     Spacer()
                                     if selected == item.id { Image(systemName: "checkmark").foregroundStyle(palette.accent) }
