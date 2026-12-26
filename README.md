@@ -8,10 +8,7 @@
 ![macOS 14 and later](https://img.shields.io/badge/macOS-14%2B-252525)
 ![Apple silicon and Intel](https://img.shields.io/badge/Mac-Apple_silicon_%C2%B7_Intel-226e63)
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/workspace-en-dark.jpg">
-  <img src="docs/images/workspace-en-light.jpg" alt="Mowen in English with a Chinese conversation about API tests and a local task board open in the browser sidebar" width="100%">
-</picture>
+<img src="docs/images/mowen-cover-en.webp" alt="Mowen, a native Mac client for Pi Agent built with SwiftUI and Rust, showing the chat window and model settings" width="100%">
 
 Mowen uses SwiftUI for the interface and Rust for session management and local processes. The app bundles one pinned version of Pi and Node.js. You can keep your existing command-line setup. The interface is available in English and Simplified Chinese.
 

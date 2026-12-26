@@ -8,10 +8,7 @@
 ![macOS 14 及以上](https://img.shields.io/badge/macOS-14%2B-252525)
 ![Apple 芯片和 Intel](https://img.shields.io/badge/Mac-Apple_silicon_%C2%B7_Intel-226e63)
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/workspace-dark.jpg">
-  <img src="docs/images/workspace-light.jpg" alt="墨问中同一项目的三条对话、Pi 对接口测试的说明，以及右栏浏览器里运行的任务看板" width="100%">
-</picture>
+<img src="docs/images/mowen-cover-zh-CN.webp" alt="墨问，使用 SwiftUI 和 Rust 构建的 Pi Agent Mac 原生客户端，展示对话窗口和模型配置面板" width="100%">
 
 墨问使用 SwiftUI 构建界面，Rust 管理会话和本地进程。应用内置固定版本的 Pi 和 Node.js，随应用一起更新，保留你已有的命令行环境。界面支持简体中文和英文。
 
