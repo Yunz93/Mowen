@@ -11,6 +11,19 @@ bash scripts/package-macos.sh --test
 
 测试产物为 `dist/Mowen-test-universal.dmg`，仅使用临时签名，不能作为公证版发给普通用户。CI 在 macOS 26 生成这一包。CI 还会读取应用内置 Pi 目录并验证模型列表。可在 Mac 上单独运行 `MOWEN_PI_RUNTIME="$PWD/dist/Mowen.app/Contents/Resources/Pi" swift test --filter testEmbeddedCatalogAndPackages`。
 
+所有模式均先创建只读镜像（UDRO），再用 LZMA 压缩成 ULMO，最后按模式签名。压缩只改变下载大小，应用和内置 Node.js 均保留 Apple 芯片和 Intel 两种架构。脚本检查镜像格式、完整性和挂载后的应用签名与架构。
+
+## 已签名应用打包（不公证）
+
+需要单独分发未公证版本时，先运行 `bash scripts/build-macos.sh --universal`，再用本机 AppleSigner 对应用及内置组件签名。将签名后的应用路径交给打包脚本。
+
+```bash
+export MOWEN_SIGN_IDENTITY="Developer ID Application: Your Team (TEAMID)"
+bash scripts/package-macos.sh --signed-app "/path/to/signed/Mowen.app"
+```
+
+此模式验证现有应用的签名和包标识，保留应用签名，使用 Developer ID 为压缩后的 DMG 签名。不提交公证。输出为 `dist/Mowen-signed-universal.dmg` 和同名 `.sha256`。macOS 可能会阻止首次打开。发布时应注明未公证。如果改名，请以最终文件名重新生成校验文件。
+
 ## 正式打包
 
 准备带私钥的 Developer ID Application 证书和一个已通过 Apple 验证的 notarytool 凭据。将实际身份名称与钥匙串配置名称放入环境变量。不要将私钥、密码或 API 凭据写入仓库。

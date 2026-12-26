@@ -1,9 +1,18 @@
 墨问 · 适用于 macOS 14 及以上的 Apple 芯片和 Intel Mac
 
-1. 将 Mowen 拖到 Applications（应用程序）文件夹。推出磁盘映像。
-2. 从「应用程序」打开墨问，选择服务商，点「获取密钥」。
-3. 粘贴自己的 API 密钥，点「验证并开始」。验证会发送一条简短请求，服务商可能计费。
-4. 写下问题，点发送或按 ⌘ 回车。稍后也可以从「设置 → 模型与密钥」连接。
+1. 将墨问拖入「应用程序」，然后推出磁盘映像。
+2. 打开墨问，在首次启动页或「设置 → 语言」（⌘,）中选择简体中文或 English。
+3. 选择服务商并填写自己的 API 密钥，或在 Pi 模型目录登录。验证会发送简短请求，服务商可能计费。
+4. 选择「新建项目」，关联本地文件夹后开始对话。按 ⌘ 回车发送。
 
 墨问内置 Pi，随应用更新。可在「Pi 模型目录」选择模型，在「Pi 引擎与扩展」管理技能和插件。
-如果系统无法验证应用，请停止安装，确认下载的是经过公证的正式版。
+如果系统无法验证应用，请停止安装并核对下载来源与发布说明。
+
+Mowen · macOS 14 or later · Apple silicon and Intel
+
+1. Drag Mowen to Applications and eject the disk image.
+2. Open Mowen. Choose English or 简体中文 on first launch or in Settings → Language (⌘,).
+3. Connect a provider with your own API key or sign in via the Pi model catalog. Verification sends a short request that may incur a charge.
+4. Choose New project, select a local folder and start a chat. Press ⌘ Return to send.
+
+Mowen includes Pi and Node.js. If macOS cannot verify the app, stop and check the download source and release notes.
