@@ -28,11 +28,6 @@ package struct HistorySection: Identifiable {
 }
 
 package extension Service {
-    func modelChoices(from saved: [Service]) -> [Service] {
-        var seen = Set<Service>()
-        return ([self] + saved).filter { seen.insert($0).inserted }
-    }
-
     var displayName: String {
         switch model {
         case "deepseek-v4-flash": return "DeepSeek V4 Flash"
@@ -43,43 +38,6 @@ package extension Service {
         case "gemini-2.5-flash": return "Gemini 2.5 Flash"
         default: return model
         }
-    }
-}
-
-/// Preserve fenced code verbatim while separating Markdown headings for native typography.
-package enum ReplyBlock: Equatable {
-    case body(String)
-    case heading(String)
-    case code(String)
-
-    package static func parse(_ text: String, splitParagraphs: Bool = false) -> [ReplyBlock] {
-        var result: [ReplyBlock] = []
-        var lines: [String] = []
-        var code = false
-        func flush() {
-            if code {
-                result.append(.code(lines.joined(separator: "\n")))
-            } else {
-                let body = lines.joined(separator: "\n").trimmingCharacters(in: .newlines)
-                if !body.isEmpty { result.append(.body(body)) }
-            }
-            lines.removeAll(keepingCapacity: true)
-        }
-        for line in text.components(separatedBy: "\n") {
-            if line.hasPrefix("```") && (code || !line.dropFirst(3).contains("```")) {
-                flush()
-                code.toggle()
-            } else if !code && splitParagraphs && line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                flush()
-            } else if !code, let prefix = ["# ", "## ", "### "].first(where: { line.hasPrefix($0) }) {
-                flush()
-                result.append(.heading(String(line.dropFirst(prefix.count))))
-            } else {
-                lines.append(line)
-            }
-        }
-        flush()
-        return result
     }
 }
 

@@ -5,7 +5,26 @@ import Quartz
 @MainActor @Observable
 final class FileNavigation {
     var expanded = Set<URL>()
-    var selection: URL?
+    var drafts: [URL: FileDraft] = [:]
+    var opened: [URL] = []
+    func open(_ file: URL) {
+        if !opened.contains(file) { opened.append(file) }
+        selection = file
+    }
+    func close(_ file: URL) {
+        guard drafts[file]?.saving != true else { return }
+        drafts[file] = nil
+        opened.removeAll { $0 == file }
+        if selection == file { selection = opened.last }
+    }
+
+    var selection: URL? {
+        didSet {
+            if let oldValue, oldValue != selection, drafts[oldValue]?.modified == false, drafts[oldValue]?.editing != true {
+                drafts[oldValue] = nil
+            }
+        }
+    }
     var filter = ""
     var hidden = false
 }
@@ -16,6 +35,7 @@ struct InspectorFiles: View {
     @Bindable var navigation: FileNavigation
     @Environment(\.inkPalette) private var palette
     let attach: (Attachment) -> Void
+    @State private var closing: URL?
     @State private var loading = true
     @State private var rows: [URL] = []
     @State private var problem: String?
@@ -70,9 +90,29 @@ struct InspectorFiles: View {
                     IconControl(symbol: "arrow.clockwise", title: tr("刷新"), size: 26) { refresh = UUID() }
                 }
             }.inspectorBar()
+            if !navigation.opened.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(navigation.opened, id: \.self) { file in
+                            HStack(spacing: 3) {
+                                Button { navigation.selection = file } label: {
+                                    Text((navigation.drafts[file]?.modified == true ? "● " : "") + file.lastPathComponent)
+                                        .lineLimit(1).frame(maxWidth: 140)
+                                }.help(file.path)
+                                IconControl(symbol: "xmark", title: tr("关闭"), size: 18) {
+                                    if navigation.drafts[file]?.modified == true { closing = file }
+                                    else { navigation.close(file) }
+                                }.disabled(navigation.drafts[file]?.saving == true)
+                            }.padding(.leading, 7).padding(.vertical, 4)
+                                .navigationHighlight(selected: navigation.selection == file)
+                        }
+                    }.font(.caption).buttonStyle(.plain).padding(.horizontal, 8)
+                }.frame(height: 32)
+            }
             if let problem { Text(problem).font(.caption).foregroundStyle(.red).padding(8) }
             if let selection = navigation.selection {
-                FilePreview(root: root, file: selection).id(selection).id(refresh)
+                FilePreview(root: root, file: selection, refresh: refresh, navigation: navigation)
+                    .id(selection)
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
@@ -86,6 +126,12 @@ struct InspectorFiles: View {
                 }
             }
         }
+        .inkConfirmation(tr("放弃未保存的修改？"), isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } }),
+                         symbol: "doc", confirm: tr("放弃修改"), destructive: true,
+                         message: closing?.lastPathComponent ?? "") { [closing] in
+            if let closing { navigation.close(closing) }
+        }
+        .onChange(of: navigation.selection) { problem = nil }
         .onChange(of: revision) { refresh = revision }
         .task(id: query) {
             loading = rows.isEmpty || !query.filter.isEmpty
@@ -102,8 +148,15 @@ struct InspectorFiles: View {
     }
 
     private func reference(_ url: URL) {
-        do { attach(try WorkspaceFiles.reference(url, root: root)); problem = nil }
-        catch { problem = error.localizedDescription }
+        do {
+            if let draft = navigation.drafts[url], draft.modified {
+                try WorkspaceFiles.validate(url, root: root)
+                attach(try Attachment(name: WorkspaceFiles.relative(url, root: root), text: draft.text))
+            } else {
+                attach(try WorkspaceFiles.reference(url, root: root))
+            }
+            problem = nil
+        } catch { problem = error.localizedDescription }
     }
 
     private func row(_ url: URL) -> some View {
@@ -121,7 +174,7 @@ struct InspectorFiles: View {
                         }
                         navigation.filter = ""
                     } else if !navigation.expanded.insert(url).inserted { navigation.expanded.remove(url) }
-                } else { navigation.selection = url }
+                } else { navigation.open(url) }
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: navigation.expanded.contains(url) ? "chevron.down" : "chevron.right")
@@ -129,6 +182,9 @@ struct InspectorFiles: View {
                     Image(systemName: folder ? "folder" : "doc.text").foregroundStyle(folder ? palette.accent : palette.muted)
                     Text(navigation.filter.isEmpty ? url.lastPathComponent : path).lineLimit(1).truncationMode(.middle)
                     Spacer()
+                    if navigation.drafts[url]?.modified == true {
+                        Circle().fill(palette.accent).frame(width: 7, height: 7).help(tr("未保存"))
+                    }
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).help(path)
             IconControl(symbol: "text.badge.plus", title: folder ? tr("引用目录清单") : tr("引用到对话"), size: 24) { reference(url) }
@@ -144,42 +200,7 @@ struct InspectorFiles: View {
     }
 }
 
-private struct FilePreview: View {
-    let root: URL
-    let file: URL
-    @State private var text: String?
-    @State private var error: String?
-    @State private var media = false
-
-    var body: some View {
-        Group {
-            if let text {
-                ScrollView {
-                    Text(verbatim: text).font(.system(size: 12, design: .monospaced)).lineSpacing(4)
-                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(14)
-                }.background(.background.opacity(0.6))
-            } else if media {
-                QuickLookFile(file: file)
-            } else if let error { Text(error).padding() }
-            else { ProgressView() }
-        }.task {
-            do {
-                try WorkspaceFiles.validate(file, root: root)
-                if ["jpg","jpeg","png","webp","gif","pdf","mp4","mov","wav","mp3","heic","docx"].contains(file.pathExtension.lowercased()) {
-                    media = true
-                } else {
-                    let data = try WorkspaceFiles.data(file, root: root, limit: 512 * 1024)
-                    guard !data.contains(0), let source = String(data: data, encoding: .utf8) else {
-                        throw SetupError("此文件不支持文本预览。")
-                    }
-                    text = source
-                }
-            } catch { self.error = error.localizedDescription }
-        }
-    }
-}
-
-private struct QuickLookFile: NSViewRepresentable {
+struct QuickLookFile: NSViewRepresentable {
     let file: URL
     func makeNSView(context: Context) -> QLPreviewView {
         let view = QLPreviewView(frame: .zero, style: .normal)!

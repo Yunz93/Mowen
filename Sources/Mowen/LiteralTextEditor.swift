@@ -56,7 +56,8 @@ struct LiteralTextEditor: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.text = $text
         (scroll.documentView as? NSTextView)?.isEditable = context.environment.isEnabled
-        if let editor = scroll.documentView as? NSTextView, editor.string != text {
+        if let editor = scroll.documentView as? NSTextView, !editor.hasMarkedText(),
+           !editor.string.utf8.elementsEqual(text.utf8) {
             editor.string = text
         }
     }

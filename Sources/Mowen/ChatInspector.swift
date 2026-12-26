@@ -15,7 +15,7 @@ enum InspectorTab: String, CaseIterable {
     }
 }
 
-@MainActor
+@MainActor @Observable
 final class WorkspaceSessions {
     private var terminals: [UUID: TerminalTabs] = [:]
     // Views are recreated when the sidebar closes. Keep drafts scoped to
@@ -32,6 +32,48 @@ final class WorkspaceSessions {
         let context = Context()
         contexts[id, default: [:]][root] = context
         return context
+    }
+
+    func recovery(drafts: [UUID: Draft]) -> RecoveryState {
+        var result = RecoveryState(drafts: drafts.filter { !$0.value.empty })
+        for (chat, folders) in contexts {
+            for (root, context) in folders {
+                for draft in context.files.drafts.values where draft.modified {
+                    result.edits.append(.init(chat: chat, original: draft.original, text: draft.text))
+                }
+                if context.rules.modified {
+                    result.rules.append(.init(chat: chat, root: root, original: context.rules.original, text: context.rules.editing))
+                }
+            }
+        }
+        return result
+    }
+
+    func recover(_ state: RecoveryState, ids: Set<UUID>) {
+        for edit in state.edits where ids.contains(edit.chat) {
+            let file = edit.original
+            let navigation = context(edit.chat, root: file.root).files
+            let draft = FileDraft(file)
+            draft.text = edit.text
+            draft.editing = true
+            navigation.drafts[file.file] = draft
+            navigation.open(file.file)
+        }
+        for rule in state.rules where ids.contains(rule.chat) {
+            context(rule.chat, root: rule.root).rules.recover(rule)
+        }
+    }
+
+    func saveAll() async throws {
+        for folders in contexts.values {
+            for (root, context) in folders {
+                for draft in context.files.drafts.values where draft.modified {
+                    await draft.save()
+                    if draft.modified { throw SetupError("部分文件未能保存，请检查磁盘变动。") }
+                }
+                try context.rules.save(at: root)
+            }
+        }
     }
 
     private var browsers: [UUID: BrowserSession] = [:]
@@ -156,6 +198,9 @@ struct ChatInspector: View {
                 .shadow(color: .black.opacity(drawer ? 0.1 : 0), radius: 14, x: -5)
         }
         .overlay(alignment: .leading) { Rectangle().fill(palette.rule).frame(width: 1) }
+        .onReceive(NotificationCenter.default.publisher(for: .fileRestored)) { event in
+            if let changed = event.object as? URL, changed.resolvingSymlinksInPath().path == root?.path { revision = UUID() }
+        }
         .onChange(of: store.workspaceRuns(for: chat)) { previous, current in
             if !previous.isSubset(of: current) { revision = UUID() }
         }

@@ -2,11 +2,8 @@ import XCTest
 @testable import ChatCore
 
 final class PresentationTests: XCTestCase {
-    func testModelChoicesIncludeCurrentOnceAndKeepDistinctProviders() {
+    func testModelDisplayName() {
         let active = Service(endpoint: "https://a.example/v1", model: "gpt-5.6-luna")
-        let alternate = Service(endpoint: "https://b.example/v1", model: active.model)
-        XCTAssertEqual(active.modelChoices(from: []), [active])
-        XCTAssertEqual(active.modelChoices(from: [alternate, active, alternate]), [active, alternate])
         XCTAssertEqual(active.displayName, "GPT-5.6 Luna")
     }
 
@@ -76,25 +73,25 @@ final class PresentationTests: XCTestCase {
 
     func testHeadingsAndCodeRemainSeparate() {
         let reply = "## 海边的一天\n\n早上\n\n下午\n```swift\n# heading in code\n  let a = 1\n```\n最后"
-        XCTAssertEqual(ReplyBlock.parse(reply), [
-            .heading("海边的一天"), .body("早上\n\n下午"),
-            .code("# heading in code\n  let a = 1"), .body("最后")
+        XCTAssertEqual(ReplyBlock.parse(reply).map(\.content), [
+            .heading(2, "海边的一天"), .body("早上"), .body("下午"),
+            .code(language: "swift", text: "# heading in code\n  let a = 1"), .body("最后")
         ])
     }
 
     func testMiniParagraphSpacingPreservesSoftBreaksAndCode() {
         let text = "## 路线\n上午\n白堤\n\n  \n下午\n茶博\n\n```swift\nlet x = 1\n\nprint(x)\n```"
-        XCTAssertEqual(ReplyBlock.parse(text, splitParagraphs: true), [
-            .heading("路线"), .body("上午\n白堤"), .body("下午\n茶博"),
-            .code("let x = 1\n\nprint(x)")
+        XCTAssertEqual(ReplyBlock.parse(text).map(\.content), [
+            .heading(2, "路线"), .body("上午\n白堤"), .body("下午\n茶博"),
+            .code(language: "swift", text: "let x = 1\n\nprint(x)")
         ])
-        XCTAssertEqual(ReplyBlock.parse("正文\n\n下一段"), [.body("正文\n\n下一段")])
-        XCTAssertEqual(ReplyBlock.parse("正文\n\n", splitParagraphs: true), [.body("正文")])
+        XCTAssertEqual(ReplyBlock.parse("正文\n\n下一段").map(\.content), [.body("正文"), .body("下一段")])
+        XCTAssertEqual(ReplyBlock.parse("正文\n\n").map(\.content), [.body("正文")])
     }
 
     func testPartialStreamingBlocks() {
         XCTAssertEqual(ReplyBlock.parse(""), [])
-        XCTAssertEqual(ReplyBlock.parse("### 标题\n```swift\nprint(1)"), [.heading("标题"), .code("print(1)")])
-        XCTAssertEqual(ReplyBlock.parse("C# 和 #标签"), [.body("C# 和 #标签")])
+        XCTAssertEqual(ReplyBlock.parse("### 标题\n```swift\nprint(1)").map(\.content), [.heading(3, "标题"), .code(language: "swift", text: "print(1)")])
+        XCTAssertEqual(ReplyBlock.parse("C# 和 #标签").map(\.content), [.body("C# 和 #标签")])
     }
 }

@@ -9,6 +9,12 @@ final class RulesDraft {
     private(set) var loaded = false
     var modified: Bool { loaded && editing != (original ?? "") }
 
+    func recover(_ value: RecoveryState.Rules) {
+        original = value.original
+        editing = value.text
+        loaded = true
+    }
+
     func reload(at root: URL, discard: Bool = false) throws {
         guard discard || !modified else { return }
         original = try WorkspaceFiles.rules(at: root)
@@ -88,7 +94,7 @@ struct InspectorResources: View {
                 ForEach(servers, id: \.self) { server in Label(server, systemImage: "server.rack") }
             } else {
                 HStack {
-                    Text(tr("内置 Pi ") + PiRuntime.version).font(.inkTitle(13))
+                    Text(tr("Pi 引擎") + " " + installer.activeVersion).font(.inkTitle(13))
                     Spacer()
                     Button(tr("安装与更新…")) { manage(false) }
                 }

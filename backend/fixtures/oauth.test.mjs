@@ -66,6 +66,10 @@ test("OpenAI browser login persists its installation ID and credential across Pi
     const {models} = await available.next();
     assert.ok(models.length && models.every(m => m.endpoint.startsWith("https://")));
     assert.equal((await available.exit)[0],0);
+    // Cancel at the browser prompt, then make sure the callback port can be reused.
+    const pending = await begin();
+    pending.login.child.kill("SIGTERM");
+    await pending.login.exit;
     const retry = await begin();
     assert.equal(retry.host, host);
     retry.callback.searchParams.set("state","wrong");
@@ -85,4 +89,11 @@ test("OpenAI browser login persists its installation ID and credential across Pi
     codex.child.stdin.write(JSON.stringify({text:invalid.href})+"\n");
     assert.equal((await codex.next()).error,"callback_invalid");
     assert.equal((await codex.exit)[0],1);
+
+    const logout = start("logout");
+    assert.equal((await logout.next()).done, true);
+    assert.equal((await logout.exit)[0], 0);
+    const refreshed = start("catalog");
+    assert.equal((await refreshed.next()).providers.find(p => p.id === "openai").signed, false);
+    assert.equal((await refreshed.exit)[0], 0);
 });

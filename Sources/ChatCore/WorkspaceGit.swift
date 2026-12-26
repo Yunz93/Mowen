@@ -83,6 +83,18 @@ package struct WorkspaceGit: Sendable {
         return text
     }
 
+    package var enclosingRepository: URL? {
+        let fm = FileManager.default
+        var parent = root.standardizedFileURL.deletingLastPathComponent()
+        while !parent.path.isEmpty && parent.path != "/" {
+            if fm.fileExists(atPath: parent.appendingPathComponent(".git").path) { return parent }
+            let next = parent.deletingLastPathComponent()
+            if next == parent { break }
+            parent = next
+        }
+        return nil
+    }
+
     package func summary() throws -> GitSummary? {
         guard FileManager.default.fileExists(atPath: root.appendingPathComponent(".git").path) else { return nil }
         let data = try run(["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"])
@@ -149,7 +161,7 @@ package struct WorkspaceGit: Sendable {
         guard try summary() == expected else { throw SetupError("仓库状态已变化，请刷新后重试。") }
         switch action {
         case .initialize:
-            guard expected == nil else { throw SetupError("仓库已存在。") }
+            guard expected == nil, enclosingRepository == nil else { throw SetupError("仓库已存在。") }
             _ = try run(["init"])
         case .restore(let entries):
             for entry in entries {

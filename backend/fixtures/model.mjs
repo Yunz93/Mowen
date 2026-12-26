@@ -15,13 +15,17 @@ globalThis.fetch = async (url, init) => {
     const list = text.includes("request-list");
     const call = !result && (read || shell || list || text.includes("request-write"));
     const command = text.includes("external") ? "cat ../external"
+        : text.includes("network") ? "curl https://mowen.invalid/"
         : text.includes("danger") ? "ls && rm sample.txt"
+        : text.includes("pipeline") ? `cd "${process.cwd()}" && grep -En 'allow(ed)?|LOCAL_OK' sample.txt 2>/dev/null | wc -l; grep -En 'allow|LOCAL_OK' sample.txt | head -5;`
         : text.includes("build") ? "npm run build"
-        : text.includes("review") ? "node -p '1 + 1'"
+        : text.includes("stats") ? `python3 -c 'from pathlib import Path; print(Path("sample.txt").stat().st_size)'`
+        : text.includes("inline") ? "node -p '1 + 1'"
+        : text.includes("review") ? "echo safe > review-output.txt"
         : "pwd && ls -lah && cat sample.txt";
     const tool = shell
         ? {name:"bash", arguments:JSON.stringify({command})}
-        : list ? {name:"ls",arguments:JSON.stringify({path:"."})}
+        : list ? {name:"ls",arguments:JSON.stringify({path:text.includes("empty-root") ? "" : "."})}
         : read
         ? {name:"read", arguments:JSON.stringify({path:text.includes("linked") ? "linked.txt" : "sample.txt"})}
         : {name:"write", arguments:JSON.stringify({path:"sample.txt",content:"allowed"})};

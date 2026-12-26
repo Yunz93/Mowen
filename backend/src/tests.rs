@@ -108,13 +108,16 @@ fn image_and_history_in_request() {
 #[test]
 fn save_failure_recovers() {
     let (dir, mut backend) = setup();
+    std::fs::rename(&backend.file, dir.path().join("previous")).unwrap();
     std::fs::create_dir(&backend.file).unwrap();
     backend.execute(Command::Create).unwrap();
     assert!(backend.storage_error.is_some());
-    std::fs::remove_dir(dir.path().join("chats.json")).unwrap();
+    std::fs::remove_dir(&backend.file).unwrap();
     backend.execute(Command::Save).unwrap();
     assert!(backend.storage_error.is_none());
-    let restored: Library = serde_json::from_slice(&std::fs::read(&backend.file).unwrap()).unwrap();
+    let restored = Backend::open(dir.path().to_owned(), setup().1.library)
+        .unwrap()
+        .library;
     assert_eq!(restored.chats.len(), 2);
 }
 
@@ -194,6 +197,7 @@ fn approval_is_bound_to_one_run_and_expires_on_stop() {
                 detail: "sample".into(),
                 options: None,
                 extension: false,
+                sandboxed: false,
             },
             tx,
         ))
@@ -450,6 +454,11 @@ fn real_pi_policies_and_extension_dialogs() {
     assert_eq!(prompts, ["read"]);
     assert!(!sent["messages"].to_string().contains("EXTERNAL"));
     assert_eq!(turn(Risk, "request-write").0, ["write"]);
+    let (prompts, sent) = turn(Risk, "request-bash pipeline");
+    assert!(prompts.is_empty());
+    assert!(sent["messages"].to_string().contains("1:LOCAL_OK"));
+    assert_eq!(turn(Risk, "request-bash danger").0, ["bash"]);
+    assert_eq!(turn(Always, "request-bash pipeline").0, ["bash"]);
     let (prompts, sent) = turn(Disabled, "request-write");
     assert!(prompts.is_empty());
     assert!(sent["tools"].as_array().is_none_or(Vec::is_empty));
@@ -575,8 +584,11 @@ fn real_pi_reuse_restore_fork_and_modes() {
     let retry = turn(&mut backend, "");
     assert_eq!(retry["messages"].as_array().unwrap().len(), 6);
     let reply = backend.library.chat(id).unwrap().messages[1].id;
+    backend.execute(Command::FullAccess { id }).unwrap();
     backend.execute(Command::Fork { id: reply }).unwrap();
     let fork_id = backend.library.selected;
+    assert!(backend.full_access.contains(&id));
+    assert!(!backend.full_access.contains(&fork_id));
     let prior = backend.library.chat(fork_id).unwrap().messages.len();
     backend
         .execute(Command::Compact { key: "test".into() })
@@ -742,6 +754,117 @@ fn append(text: &str, steer: bool) -> Command {
 }
 
 #[test]
+fn queued_steering_is_atomic_and_bound_to_one_reply() {
+    let (_dir, mut app) = setup();
+    let chat = app.library.selected;
+    let events = inject(&mut app, "original");
+    let (control, mut receiver) = mpsc::channel(1);
+    app.runs.get_mut(&chat).unwrap().flow = Some(Flow {
+        key: "fixture".into(),
+        control,
+        steering: None,
+        drain: false,
+    });
+    for text in ["first", "guide", "last"] {
+        app.execute(append(text, false)).unwrap();
+    }
+    app.execute(Command::Append {
+        text: "image".into(),
+        images: vec!["YQ==".into()],
+        files: vec![],
+        steer: false,
+    })
+    .unwrap();
+    let state = app.library.chat(chat).unwrap();
+    let reply = state.messages.last().unwrap().id;
+    let id = state.queued[1].id;
+    let image = state.queued[3].id;
+    let order = |app: &mut Backend| {
+        app.library
+            .chat(chat)
+            .unwrap()
+            .queued
+            .iter()
+            .map(|m| m.text.clone())
+            .collect::<Vec<_>>()
+    };
+    let steer = || Command::Steer { id, reply };
+    assert!(app
+        .execute(Command::Steer {
+            id,
+            reply: Uuid::new_v4()
+        })
+        .is_err());
+    assert!(app.execute(Command::Steer { id: image, reply }).is_err());
+    app.runs.get_mut(&chat).unwrap().compact = true;
+    assert!(app.execute(steer()).is_err());
+    app.runs.get_mut(&chat).unwrap().compact = false;
+    assert_eq!(order(&mut app), ["first", "guide", "last", "image"]);
+    let status = app.execute(steer()).unwrap();
+    assert_eq!(status["steering"], json!([id]));
+    assert_eq!(
+        receiver.try_recv().unwrap(),
+        json!({"steer":true,"reply":reply,"id":id,"text":"guide"})
+    );
+    assert!(app.execute(steer()).is_err());
+    assert!(app.execute(Command::Unqueue { id }).is_err());
+    assert!(app.execute(append("duplicate", true)).is_err());
+    assert_eq!(order(&mut app), ["guide", "first", "last", "image"]);
+    events.try_send(Event::Steered(id)).unwrap();
+    events.try_send(Event::Steered(id)).unwrap();
+    app.poll().unwrap();
+    assert_eq!(order(&mut app), ["first", "last", "image"]);
+    assert_eq!(
+        app.library.chat(chat).unwrap().messages[0]
+            .text
+            .matches("guide")
+            .count(),
+        1
+    );
+    assert!(app.execute(steer()).is_err());
+    let second = app.library.chat(chat).unwrap().queued[1].id;
+    drop(receiver);
+    assert!(app.execute(Command::Steer { id: second, reply }).is_err());
+    assert_eq!(order(&mut app), ["first", "last", "image"]);
+    app.execute(Command::Stop { id: chat }).unwrap();
+    assert!(app.execute(Command::Steer { id: second, reply }).is_err());
+}
+
+#[test]
+fn unconsumed_guidance_survives_a_failed_turn_and_restart() {
+    let (dir, mut app) = setup();
+    let id = app.library.selected;
+    let events = inject(&mut app, "original");
+    let (control, _receiver) = mpsc::channel(1);
+    app.runs.get_mut(&id).unwrap().flow = Some(Flow {
+        key: "fixture".into(),
+        control,
+        steering: None,
+        drain: false,
+    });
+    for index in 0..12 {
+        app.execute(append(&format!("message {index}"), false))
+            .unwrap();
+    }
+    let chat = app.library.chat(id).unwrap();
+    let last = chat.queued[11].id;
+    let reply = chat.messages.last().unwrap().id;
+    app.execute(Command::Steer { id: last, reply }).unwrap();
+    events.try_send(Event::End(Err("fixture"))).unwrap();
+    let state = app.poll().unwrap();
+    assert_eq!(state["steering"], json!([]));
+    assert!(app.runs.is_empty());
+    let mut restored = Backend::open(dir.path().to_owned(), setup().1.library).unwrap();
+    let chat = restored.library.chat(id).unwrap();
+    assert_eq!(chat.queued.len(), 12);
+    assert_eq!(chat.queued[0].id, last);
+    assert_eq!(chat.queued[1].text, "message 0");
+    assert_eq!(chat.queued[11].text, "message 10");
+    assert_eq!(chat.messages[0].text, "original");
+    restored.execute(Command::Unqueue { id: last }).unwrap();
+}
+
+#[test]
 fn pending_jobs_are_durable_and_explicit_after_stop() {
     let (dir, mut backend) = setup();
     let id = backend.library.selected;
@@ -768,9 +891,10 @@ fn pending_jobs_are_durable_and_explicit_after_stop() {
     let response = backend.poll().unwrap();
     assert_eq!(response["updates"], json!([]));
     backend.execute(Command::Stop { id }).unwrap();
-    assert!(!std::fs::read_to_string(dir.path().join("chats.json"))
-        .unwrap()
-        .contains("secret_key"));
+    assert!(
+        !String::from_utf8_lossy(&std::fs::read(dir.path().join("chats.sqlite")).unwrap())
+            .contains("secret_key")
+    );
     let mut restored = Backend::open(dir.path().to_owned(), setup().1.library).unwrap();
     assert!(restored.runs.is_empty());
     let chat = restored.library.chat(id).unwrap();
@@ -784,6 +908,7 @@ fn pending_jobs_are_durable_and_explicit_after_stop() {
 fn child_is_independent_and_cannot_escalate_mode() {
     let (_dir, mut backend) = setup();
     let parent = backend.library.selected;
+    backend.execute(Command::FullAccess { id: parent }).unwrap();
     backend
         .execute(Command::Delegate {
             text: "check".into(),
@@ -813,6 +938,8 @@ fn child_is_independent_and_cannot_escalate_mode() {
         .is_err());
     assert!(backend.library.chat(parent).unwrap().messages.is_empty());
     backend.execute(Command::Stop { id }).unwrap();
+    assert!(!backend.full_access.contains(&id));
+    assert!(backend.execute(Command::FullAccess { id }).is_err());
     backend.execute(Command::Select { id: parent }).unwrap();
     backend
         .execute(Command::Policy {
@@ -830,6 +957,12 @@ fn child_is_independent_and_cannot_escalate_mode() {
 #[test]
 #[ignore = "Set MOWEN_PI_RUNTIME to a trusted isolated Pi runtime"]
 fn real_pi_controls_during_approval_and_background_queue() {
+    for from_queue in [false, true] {
+        exercise_pi_steering(from_queue);
+    }
+}
+
+fn exercise_pi_steering(from_queue: bool) {
     let (dir, mut backend) = setup();
     attach_test_runtime(dir.path());
     let id = backend.library.selected;
@@ -862,7 +995,17 @@ fn real_pi_controls_during_approval_and_background_queue() {
         {
             assert!(!approved);
             backend.execute(append("next", false)).unwrap();
-            backend.execute(append("extra", true)).unwrap();
+            if from_queue {
+                backend.execute(append("extra", false)).unwrap();
+                let chat = backend.library.chat(id).unwrap();
+                let command = Command::Steer {
+                    id: chat.queued[1].id,
+                    reply: chat.messages.last().unwrap().id,
+                };
+                backend.execute(command).unwrap();
+            } else {
+                backend.execute(append("extra", true)).unwrap();
+            }
             let item = backend.library.chat(id).unwrap().queued[0].id;
             assert!(backend.execute(Command::Unqueue { id: item }).is_err());
             std::thread::sleep(std::time::Duration::from_millis(80));
@@ -1000,8 +1143,22 @@ fn real_pi_trusted_project_and_independent_review() {
         fs::read_to_string(folder.join("sample.txt")).unwrap(),
         "allowed"
     );
+    let reply = app.library.chats[0].messages.last().unwrap().id;
+    let report = dir
+        .path()
+        .join("Changes")
+        .join(project.to_string())
+        .join(format!("{reply}.json"));
+    let report: Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+    assert_eq!(report["copies"], false);
+    assert!(report["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["path"] == "sample.txt" && entry["kind"] == "added"));
     assert!(!folder.join("review.json").exists());
     assert_eq!(turn(&mut app, "request-list"), "项目已信任");
+    assert_eq!(turn(&mut app, "request-list empty-root"), "项目已信任");
     let request: Value =
         serde_json::from_slice(&fs::read(folder.join("request.json")).unwrap()).unwrap();
     let tools = request["tools"].to_string();
@@ -1009,6 +1166,13 @@ fn real_pi_trusted_project_and_independent_review() {
         assert!(tools.contains(&format!("\"name\":\"{name}\"")));
     }
     assert_eq!(turn(&mut app, "request-bash"), "项目沙箱");
+    assert_eq!(turn(&mut app, "request-bash pipeline"), "项目沙箱");
+    let pipeline: Value =
+        serde_json::from_slice(&fs::read(folder.join("request.json")).unwrap()).unwrap();
+    let output = pipeline["messages"].as_array().unwrap().last().unwrap()["content"]
+        .as_str()
+        .unwrap();
+    assert!(output.contains("1:allowed"), "{output}");
     assert!(!folder.join("review.json").exists());
     fs::write(
         folder.join("package.json"),
@@ -1028,15 +1192,69 @@ fn real_pi_trusted_project_and_independent_review() {
         fs::read_to_string(folder.join("artifact.txt")).unwrap(),
         "allowed"
     );
+    let id = app.library.selected;
+    app.execute(Command::Policy {
+        policy: model::ApprovalPolicy::Request,
+    })
+    .unwrap();
+    assert_eq!(turn(&mut app, "request-write"), "项目已信任");
+    assert_eq!(turn(&mut app, "request-bash pipeline"), "项目沙箱");
+    assert_eq!(turn(&mut app, "request-bash build"), "项目沙箱");
+    assert_eq!(turn(&mut app, "request-bash inline"), "manual");
+    assert_eq!(turn(&mut app, "request-bash review"), "manual");
+    assert_eq!(turn(&mut app, "request-bash external"), "manual");
+    assert_eq!(turn(&mut app, "request-bash network"), "manual");
+    assert_eq!(turn(&mut app, "request-bash danger"), "manual");
+    assert!(!folder.join("review.json").exists());
+    app.execute(Command::FullAccess { id }).unwrap();
+    assert_eq!(turn(&mut app, "request-bash review"), "完全访问");
+    assert_eq!(turn(&mut app, "request-read"), "完全访问");
+    fs::write(dir.path().join("external"), "OUTSIDE_FIXTURE_OK").unwrap();
+    assert_eq!(turn(&mut app, "request-bash external"), "完全访问");
+    let full: Value =
+        serde_json::from_slice(&fs::read(folder.join("request.json")).unwrap()).unwrap();
+    assert!(
+        full["messages"].as_array().unwrap().last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("OUTSIDE_FIXTURE_OK")
+    );
+    assert!(!folder.join("review.json").exists());
+    app.execute(Command::Policy {
+        policy: model::ApprovalPolicy::Ai,
+    })
+    .unwrap();
+    assert_eq!(turn(&mut app, "request-bash network"), "manual");
+    assert_eq!(turn(&mut app, "request-bash inline"), "项目沙箱");
+    assert_eq!(turn(&mut app, "request-bash stats"), "项目沙箱");
+    let stats: Value =
+        serde_json::from_slice(&fs::read(folder.join("request.json")).unwrap()).unwrap();
+    // Apple's python3 shim may prepend Xcode diagnostics on stderr.
+    assert_eq!(
+        stats["messages"].as_array().unwrap().last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .last(),
+        Some("7")
+    );
+    assert!(!folder.join("review.json").exists());
     assert_eq!(turn(&mut app, "request-bash review"), "AI 已批准");
     assert!(fs::read_to_string(folder.join("review.json"))
         .unwrap()
-        .contains("node -p"));
+        .contains("review-output.txt"));
     assert_eq!(turn(&mut app, "request-bash review uncertain"), "manual");
     assert_eq!(turn(&mut app, "request-bash danger"), "manual");
     assert!(folder.join("sample.txt").exists());
     assert_eq!(turn(&mut app, "request-bash external"), "manual");
     app.execute(Command::ProjectChat { id: project }).unwrap();
+    app.execute(Command::Policy {
+        policy: model::ApprovalPolicy::Risk,
+    })
+    .unwrap();
+    assert_eq!(turn(&mut app, "request-bash pipeline"), "项目沙箱");
+    assert_eq!(turn(&mut app, "request-bash build"), "manual");
+    assert_eq!(turn(&mut app, "request-bash danger"), "manual");
     app.execute(Command::Policy {
         policy: model::ApprovalPolicy::Always,
     })
@@ -1050,9 +1268,15 @@ fn real_pi_trusted_project_and_independent_review() {
     .unwrap();
     assert_eq!(turn(&mut app, "request-read"), "manual");
     app.execute(Command::Policy {
+        policy: model::ApprovalPolicy::Request,
+    })
+    .unwrap();
+    assert_eq!(turn(&mut app, "request-write"), "manual");
+    app.execute(Command::Policy {
         policy: model::ApprovalPolicy::Ai,
     })
     .unwrap();
+    assert_eq!(turn(&mut app, "request-bash inline"), "AI 已批准");
     assert_eq!(turn(&mut app, "request-read"), "AI 已批准");
     assert_eq!(turn(&mut app, "request-bash"), "项目沙箱");
     let review: Value =
@@ -1138,4 +1362,265 @@ fn model_switch_preserves_only_compatible_thinking() {
     legacy.chats[0].thinking = Max;
     let reopened = Backend::open(dir.path().join("legacy"), legacy).unwrap();
     assert!(reopened.library.chats[0].thinking == Off);
+}
+
+#[test]
+fn native_host_selects_one_absolute_engine_per_process() {
+    assert!(!transport::select_runtime(PathBuf::from("project/Pi")));
+    let runtime = std::env::temp_dir().join("MowenPi.bundle/Contents/Resources/Pi");
+    assert!(transport::select_runtime(runtime.clone()));
+    assert!(transport::select_runtime(runtime.clone()));
+    assert!(!transport::select_runtime(runtime.join("other")));
+}
+
+#[test]
+fn full_access_requires_an_idle_selected_writable_chat_and_is_never_durable() {
+    let (dir, mut app) = setup();
+    let id = app.library.selected;
+    let _tx = inject(&mut app, "test");
+    assert!(app.execute(Command::FullAccess { id }).is_err());
+    app.execute(Command::Stop { id }).unwrap();
+    app.execute(Command::Policy {
+        policy: model::ApprovalPolicy::Always,
+    })
+    .unwrap();
+    let snapshot = app.execute(Command::FullAccess { id }).unwrap();
+    assert_eq!(snapshot["fullAccess"], json!([id]));
+    assert_eq!(snapshot["library"]["chats"][0]["policy"], "always");
+    let bytes = std::fs::read(dir.path().join("chats.sqlite")).unwrap();
+    let disk = String::from_utf8_lossy(&bytes);
+    assert!(!disk.contains("fullAccess") && !disk.contains("unrestricted"));
+    assert!(serde_json::from_str::<model::ApprovalPolicy>(r#""unrestricted""#).is_err());
+    app.execute(Command::Project).unwrap();
+    assert_eq!(app.full_access.len(), 1);
+    assert!(!app.full_access.contains(&app.library.selected));
+    assert!(app.execute(Command::FullAccess { id }).is_err());
+    app.execute(Command::Select { id }).unwrap();
+    app.execute(Command::Workspace { directory: None }).unwrap();
+    assert!(app.full_access.is_empty());
+    app.execute(Command::FullAccess { id }).unwrap();
+    for mode in [model::ToolMode::Read, model::ToolMode::Chat] {
+        app.execute(Command::Mode { mode }).unwrap();
+        assert!(app.full_access.is_empty());
+        assert!(app.execute(Command::FullAccess { id }).is_err());
+    }
+}
+
+#[test]
+fn revoking_project_trust_revokes_temporary_access() {
+    let (dir, mut app) = setup();
+    app.execute(Command::AddProject {
+        directory: dir.path().to_owned(),
+        trusted: true,
+    })
+    .unwrap();
+    let id = app.library.selected;
+    let project = app.library.projects[0].id;
+    app.execute(Command::FullAccess { id }).unwrap();
+    app.execute(Command::TrustProject {
+        id: project,
+        trusted: false,
+    })
+    .unwrap();
+    assert!(app.full_access.is_empty());
+    assert!(app.library.chat(id).unwrap().policy == model::ApprovalPolicy::Ai);
+}
+
+#[test]
+fn failed_project_creation_can_retry_and_failed_revoke_survives_restart() {
+    use std::fs;
+    let (dir, mut app) = setup();
+    let project = dir.path().join("code");
+    fs::create_dir(&project).unwrap();
+    let add = || Command::AddProject {
+        directory: project.clone(),
+        trusted: true,
+    };
+    let original = app.library.selected;
+    fs::rename(&app.file, dir.path().join("previous")).unwrap();
+    fs::create_dir(&app.file).unwrap();
+    app.execute(add()).unwrap();
+    assert!(app.storage_error.is_some());
+    assert_eq!(app.library.selected, original);
+    assert!(app.library.projects.is_empty());
+    assert_eq!(app.library.chats.len(), 1);
+    fs::remove_dir(&app.file).unwrap();
+    app.execute(add()).unwrap();
+    assert!(app.storage_error.is_none());
+    let id = app.library.projects[0].id;
+    let backup = dir.path().join("saved");
+    fs::rename(&app.file, &backup).unwrap();
+    fs::create_dir(&app.file).unwrap();
+    app.execute(Command::TrustProject { id, trusted: false })
+        .unwrap();
+    assert!(app.storage_error.is_some());
+    fs::remove_dir(&app.file).unwrap();
+    fs::rename(backup, &app.file).unwrap();
+    let mut reopened = Backend::open(dir.path().to_owned(), setup().1.library).unwrap();
+    assert!(reopened.library.projects[0].identity.is_none());
+    reopened
+        .execute(Command::TrustProject { id, trusted: true })
+        .unwrap();
+    let restored = Backend::open(dir.path().to_owned(), setup().1.library).unwrap();
+    assert!(restored.library.projects[0].identity.is_some());
+}
+
+#[test]
+fn checkpoint_requires_continuous_opt_in_and_ignores_sensitive_paths() {
+    use std::{
+        fs,
+        os::unix::fs::{symlink, MetadataExt},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let folder = base.join("project");
+    fs::create_dir(&folder).unwrap();
+    let project = Uuid::new_v4();
+    let target = base.join("Changes").join(project.to_string());
+    fs::create_dir_all(&target).unwrap();
+    let flag = target.join("enabled");
+    let attr = fs::metadata(&folder).unwrap();
+    let identity = format!("{}:{}", attr.dev(), attr.ino());
+    let file = folder.join("main.swift");
+    fs::write(&file, "initial").unwrap();
+    for (before, after) in [(false, false), (false, true), (true, false), (true, true)] {
+        let set = |on| {
+            if on {
+                fs::write(&flag, &identity).unwrap()
+            } else if flag.exists() {
+                fs::remove_file(&flag).unwrap()
+            }
+        };
+        set(before);
+        let reply = Uuid::new_v4();
+        let request = json!({"projectID":project,"reply":reply,"workspace":folder});
+        let original = fs::read_to_string(&file).unwrap();
+        let watch = changes::Watch::begin(&base, &request).unwrap();
+        if before != after {
+            set(after);
+        }
+        fs::write(&file, reply.to_string()).unwrap();
+        for name in [".env", "auth.json", "prod.p8", "credentials.txt"] {
+            fs::write(folder.join(name), "sensitive").unwrap();
+        }
+        symlink(&file, folder.join(reply.to_string())).unwrap();
+        watch.finish().unwrap();
+        let raw = fs::read_to_string(target.join(format!("{reply}.json"))).unwrap();
+        let data: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(data["changes"].as_array().unwrap().len(), 1);
+        assert_eq!(data["copies"], before && after);
+        assert_eq!(
+            data["changes"][0]["original"].as_str(),
+            (before && after).then_some(original.as_str())
+        );
+        assert!(!raw.contains("sensitive"));
+    }
+}
+
+#[test]
+fn unsent_draft_identity_and_image_history_survive_restart() {
+    let (dir, mut app) = setup();
+    let id = app.library.selected;
+    let reopen = || Backend::open(dir.path().to_owned(), setup().1.library).unwrap();
+    assert_eq!(reopen().library.selected, id);
+    let image = "iVBORw0KGgo=".to_string();
+    app.library.chat(id).unwrap().messages = vec![
+        Message::prompt("image".into(), vec![image.clone()], vec![]).unwrap(),
+        Message::reply("test".into()),
+    ];
+    app.execute(Command::Save).unwrap();
+    assert!(app.storage_error.is_none());
+    let mut opened = reopen();
+    assert_eq!(opened.library.chat(id).unwrap().messages[0].images, [image]);
+    opened.execute(Command::Delete { id }).unwrap();
+    let db = rusqlite::Connection::open(&opened.file).unwrap();
+    let count: i64 = db
+        .query_row("SELECT COUNT(*) FROM images", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[test]
+fn removing_project_cleans_only_its_generated_files() {
+    use std::fs;
+    let (dir, mut app) = setup();
+    let workspace = dir.path().join("project");
+    fs::create_dir(&workspace).unwrap();
+    app.execute(Command::AddProject {
+        directory: workspace.clone(),
+        trusted: true,
+    })
+    .unwrap();
+    let id = app.library.projects[0].id;
+    let reports = dir.path().join("Changes").join(id.to_string());
+    fs::create_dir_all(&reports).unwrap();
+    let file = reports.join(format!("{}.json", Uuid::new_v4()));
+    fs::write(&file, "original").unwrap();
+    fs::write(reports.join("other.json"), "preserve").unwrap();
+    fs::write(reports.join("enabled"), "on").unwrap();
+    app.execute(Command::RemoveProject { id }).unwrap();
+    assert!(!file.exists() && !reports.join("enabled").exists());
+    assert!(reports.join("other.json").is_file());
+    assert!(workspace.is_dir());
+}
+
+#[test]
+#[ignore = "Set MOWEN_PI_RUNTIME to the embedded Pi runtime"]
+fn real_pi_stop_reaps_silent_project_build() {
+    use std::{fs, thread::sleep, time::Duration};
+    let (dir, mut app) = setup();
+    attach_test_runtime(dir.path());
+    let folder = dir.path().join("build-project");
+    fs::create_dir(&folder).unwrap();
+    fs::write(
+        folder.join("package.json"),
+        r#"{"scripts":{"build":"node silent.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        folder.join("silent.cjs"),
+        r#"
+        const fs = require("node:fs");
+        fs.writeFileSync("started", "1");
+        setTimeout(() => fs.writeFileSync("late", "1"), 1500);
+    "#,
+    )
+    .unwrap();
+    app.execute(Command::Configure {
+        service: Service {
+            catalog: None,
+            endpoint: "https://mowen.invalid/v1/chat/completions".into(),
+            model: "test".into(),
+        },
+    })
+    .unwrap();
+    app.execute(Command::AddProject {
+        directory: folder.clone(),
+        trusted: false,
+    })
+    .unwrap();
+    let id = app.library.selected;
+    app.execute(Command::Send {
+        text: "request-bash build".into(),
+        images: vec![],
+        files: vec![],
+        key: "test".into(),
+    })
+    .unwrap();
+    for _ in 0..800 {
+        app.poll().unwrap();
+        if folder.join("started").exists() {
+            break;
+        }
+        assert!(app.runs.get(&id).is_some_and(|run| run.pending.is_none()));
+        sleep(Duration::from_millis(20));
+    }
+    assert!(folder.join("started").exists());
+    app.execute(Command::Stop { id }).unwrap();
+    assert!(app.runs.is_empty());
+    sleep(Duration::from_millis(1900));
+    assert!(
+        !folder.join("late").exists(),
+        "detached command continued after Stop"
+    );
 }

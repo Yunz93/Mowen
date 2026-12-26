@@ -7,14 +7,19 @@ struct PiCatalogView: View {
     @Environment(\.inkPalette) private var palette
     let store: ChatStore
     let compact: Bool
-    let back: () -> Void
+    let welcome: Bool
+    let resume: Bool
+    let source: Service
+    let showPi: () -> Void
     let finish: (Bool) -> Void
-    var resume = false
-    @State private var providers: [PiCatalog.Vendor] = []
-    @State private var provider = "openai"
+    @State private var providers: [ConnectionProvider] = []
+    @State private var provider = ""
+    @State private var method = ConnectionMethod.apiKey
+    @State private var endpoint = ""
     @State private var search = ""
     @State private var directory = ModelDirectory()
     @State private var catalogFailed = false
+    @State private var revision = 0
     @State private var key = ""
     @State private var status = ""
     @State private var task: Task<Void, Never>?
@@ -46,111 +51,158 @@ struct PiCatalogView: View {
         }
     }
 
-    private var vendor: PiCatalog.Vendor? { providers.first { $0.id == provider } }
+    private var selected: ConnectionProvider? { providers.first { $0.id == provider } }
+    private var access: VerifiedModels { VerifiedModels(store.installer) }
+    private var compatible: Service { Service(endpoint: endpoint, model: directory.selected) }
+    private var account: String { method == .compatible ? compatible.endpoint : "pi:" + provider }
+    private var signed: Bool { method == .oauth && selected?.vendor?.signed == true }
+    private var canLoad: Bool {
+        if method == .oauth { return signed }
+        return (method != .compatible || compatible.url != nil) &&
+            (saved || !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
     private var models: [PiCatalog.Entry] {
         directory.entries.filter { search.isEmpty || $0.id.localizedCaseInsensitiveContains(search)
             || $0.name.localizedCaseInsensitiveContains(search) }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 8 : 12) {
-            PanelHeader(title: tr("Pi 模型目录"), symbol: "square.grid.2x2", compact: compact) {
+        VStack(alignment: .leading, spacing: compact ? 7 : 12) {
+            PanelHeader(title: tr("连接模型"), symbol: "link", compact: compact) {
                 if task != nil {
                     Button(tr("取消"), action: cancel).keyboardShortcut(.cancelAction)
+                } else if welcome {
+                    LanguagePicker()
+                    Button(tr("稍后设置")) { finish(false) }.keyboardShortcut(.cancelAction)
                 } else {
-                    Button(tr("返回"), action: back)
-                    IconControl(symbol: "xmark", title: tr("关闭")) { finish(false) }
-                        .keyboardShortcut(.cancelAction)
+                    IconControl(symbol: "xmark", title: tr("关闭")) { finish(false) }.keyboardShortcut(.cancelAction)
                 }
+            }
+            if welcome {
+                Text(tr("连接模型 → 选择项目文件夹 → 开始任务")).font(.callout).foregroundStyle(palette.muted)
             }
             Group {
                 if login != nil { loginForm }
-                else if let vendor {
-                    VStack(alignment: .leading, spacing: compact ? 7 : 10) {
-                        Picker(tr("服务商"), selection: Binding(get: { provider }, set: { select($0) })) {
-                            ForEach(providers) { Text($0.name).tag($0.id) }
-                        }.disabled(task != nil)
-                        credentials(vendor)
-                        InkRule()
-                        if directory.phase == .ready { modelList }
-                        else { DirectoryStatus(phase: directory.phase) }
-                        InkRule()
-                        HStack {
-                            Text(tr("验证会向所选服务发送简短请求，可能计费。"))
-                                .font(.caption).foregroundStyle(palette.muted)
-                            Spacer()
-                            Button(resume ? tr("验证并发送") : tr("验证并使用")) { connect(vendor) }.buttonStyle(.borderedProminent)
-                                .disabled(directory.selection == nil || task != nil || store.running(store.library.selected))
-                        }
-                    }
-                } else if catalogFailed {
+                else if let selected { connection(selected) }
+                else if catalogFailed {
                     VStack {
                         Text(tr("无法读取内置 Pi 模型。"))
-                        Button(tr("重试")) { Task { await reload() } }
+                        Button(tr("重试")) { revision += 1 }
+                        Button(tr("Pi 引擎与扩展"), action: showPi).buttonStyle(.link)
                     }
                 } else {
                     ProgressView(tr("正在读取内置模型…")).controlSize(.small)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if !status.isEmpty { Text(status).font(.callout).lineLimit(2) }
+            if !status.isEmpty { Text(status).font(.callout).lineLimit(2).help(status) }
         }
         .padding(InkLayout.panelInset(compact))
         .frame(width: compact ? ChatLayout.compactWidth : ChatLayout.panelWidth,
                height: compact ? 356 : 480, alignment: .topLeading)
         .background(palette.canvas)
-        .task {
-            provider = store.library.current.service.catalog?.provider ?? "openai"
-            await reload()
-        }
+        .task(id: revision) { await reload() }
         .onDisappear { cancel(); directory.reset() }
         .inkConfirmation(tr("删除密钥"), isPresented: $removeKey, symbol: "key",
                          confirm: tr("删除密钥"), destructive: true, compact: compact,
-                         detail: vendor?.name, message: tr("将删除此服务商保存在本机钥匙串中的密钥。")) {
+                         detail: selected?.name, message: tr("移除后，使用此接口的所有模型都需要重新连接。")) {
             do {
-                try Keychain.remove("pi:" + provider)
-                invalidate(); key = ""; saved = false; status = tr("密钥已删除。")
+                try Keychain.remove(account)
+                invalidate()
+                saved = false
+                try access.forget(account: account, oauth: false)
+                status = tr("密钥已删除。")
             } catch { status = tr("删除失败，请检查钥匙串。") }
         }
         .inkConfirmation(tr("退出 Pi 登录"), isPresented: $signingOut, symbol: "rectangle.portrait.and.arrow.right",
                          confirm: tr("退出账号"), destructive: true, compact: compact,
-                         detail: vendor?.name, message: tr("将退出此服务商的 Pi 账号。")) {
+                         detail: selected?.name, message: tr("将退出此服务商的 Pi 账号。")) {
             task = Task {
                 defer { task = nil }
                 do {
                     try await store.installer.logout(provider)
                     store.setSignedIn(false, provider: provider)
-                    invalidate()
-                    providers = []
-                    await reload()
-                }
-                catch { status = tr("退出失败，请重试。") }
+                    refreshSession()
+                    try access.forget(account: account, oauth: true)
+                } catch { status = tr("退出失败，请重试。") }
             }
         }
     }
 
-    private func credentials(_ vendor: PiCatalog.Vendor) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if vendor.oauth {
-                HStack {
-                    Button(vendor.signed ? tr("退出账号") : tr("浏览器登录")) {
-                        if vendor.signed { signingOut = true } else { signIn(vendor.id) }
-                    }.disabled(store.busy)
-                    Text(vendor.signed ? tr("已登录") : tr("由 Pi 在本机保存登录凭据"))
-                        .font(.caption).foregroundStyle(palette.muted)
-                    if vendor.signed { Spacer(); refresh }
-                }
+    private func connection(_ item: ConnectionProvider) -> some View {
+        VStack(alignment: .leading, spacing: compact ? 7 : 10) {
+            HStack {
+                Text(tr("服务商")).font(.inkTitle(13))
+                Spacer(minLength: 6)
+                Picker(tr("服务商"), selection: Binding(get: { provider }, set: { select($0) })) {
+                    ForEach(providers) { Text(verbatim: $0.name).tag($0.id) }
+                }.labelsHidden().lineLimit(1)
+                if welcome { IconControl(symbol: "puzzlepiece.extension", title: tr("Pi 引擎与扩展"), action: showPi) }
             }
-            if vendor.apiKey && !vendor.signed {
+            if item.methods.count > 1 {
                 HStack {
-                    SecureField(saved ? tr("留空使用此服务商已保存的密钥") : tr("API 密钥"),
-                                text: Binding(get: { key }, set: { key = $0; invalidate() }))
-                        .labelsHidden().inkField().onSubmit(loadModels)
-                    if saved { Button(tr("删除密钥")) { removeKey = true } }
-                    refresh.disabled(!saved && key.isEmpty)
+                    if !compact {
+                        Text(tr("连接方式")).font(.inkTitle(13))
+                        Spacer()
+                    }
+                    Picker(tr("连接方式"), selection: Binding(get: { method }, set: { choose($0) })) {
+                        ForEach(item.methods, id: \.self) { Text($0.title).tag($0) }
+                    }.labelsHidden().pickerStyle(.segmented)
+                }.frame(maxWidth: .infinity)
+            }
+            if method == .oauth, let vendor = item.vendor, !signed {
+                OAuthPrompt(vendor: vendor, compact: compact) { signIn(vendor.id) }.disabled(store.busy)
+            } else {
+                credentials(item)
+                InkRule()
+                if directory.phase == .ready { modelList }
+                else { DirectoryStatus(phase: directory.phase) }
+                InkRule()
+                HStack {
+                    Text(tr("验证会发送简短请求，可能计费。"))
+                        .font(.caption).foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button(resume ? tr("验证并发送") : tr("验证并使用")) { connect(item) }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(directory.selection == nil || store.running(store.library.selected))
                 }
             }
         }.disabled(task != nil)
+    }
+
+    @ViewBuilder
+    private func credentials(_ item: ConnectionProvider) -> some View {
+        if signed {
+            HStack {
+                Label(tr("已登录"), systemImage: "checkmark.circle").foregroundStyle(palette.muted)
+                Button(tr("退出账号")) { signingOut = true }.buttonStyle(.link).disabled(store.busy)
+                Spacer()
+                refresh
+            }
+        } else {
+            if method == .compatible {
+                TextField(tr("完整 HTTPS 接口"), text: Binding(get: { endpoint }, set: { value in
+                    endpoint = value
+                    invalidate()
+                    saved = compatible.url != nil && Keychain.contains(account)
+                }), prompt: Text("https://…/v1/chat/completions")).labelsHidden().inkField()
+            }
+            HStack(spacing: 6) {
+                SecureField(saved ? tr("留空使用已保存的密钥") : tr("API 密钥"),
+                            text: Binding(get: { key }, set: { value in
+                                directory.reset()
+                                key = value
+                                status = ""
+                            }))
+                    .labelsHidden().inkField().onSubmit(loadModels)
+                if saved {
+                    IconControl(symbol: "trash", title: tr("删除密钥")) { removeKey = true }
+                } else if let url = item.preset?.keyPage, method != .compatible || account == item.endpoint {
+                    Link(destination: url) { Image(systemName: "key") }.help(tr("获取密钥 ↗"))
+                }
+                refresh.disabled(!canLoad)
+            }
+        }
     }
 
     private var refresh: some View {
@@ -169,10 +221,10 @@ struct PiCatalogView: View {
                     ForEach(models) { item in
                         Button { directory.selected = item.id } label: {
                             HStack {
-                                Text(verbatim: item.id).lineLimit(1).fontWeight(.medium).help(item.id)
+                                Text(verbatim: item.id).lineLimit(1).truncationMode(.middle).fontWeight(.medium).help(item.id)
                                 Spacer()
                                 Text(item.images ? tr("图文") : tr("文本"))
-                                    .font(.caption).foregroundStyle(palette.muted).lineLimit(1)
+                                    .font(.caption).foregroundStyle(palette.muted).fixedSize()
                                 Image(systemName: "checkmark").foregroundStyle(palette.accent)
                                     .opacity(directory.selected == item.id ? 1 : 0)
                             }.padding(7).contentShape(Rectangle())
@@ -193,52 +245,107 @@ struct PiCatalogView: View {
         directory.reset()
         search = ""
         status = ""
+        key = ""
+        saved = false
     }
 
     private func select(_ id: String) {
-        invalidate()
+        guard let item = providers.first(where: { $0.id == id }) else { return }
         provider = id
-        key = ""
-        guard let vendor else { return }
-        saved = !vendor.signed && vendor.apiKey && Keychain.contains("pi:" + id)
-        if vendor.signed || saved { loadModels() }
+        choose(item.preferred(for: source, hasKey: item.vendor?.apiKey == true && Keychain.contains("pi:" + id)))
+    }
+
+    private func choose(_ value: ConnectionMethod) {
+        invalidate()
+        method = value
+        endpoint = selected?.endpoint ?? ""
+        saved = method != .oauth && Keychain.contains(account)
+        if canLoad { loadModels() }
     }
 
     private func loadModels() {
-        guard let vendor, vendor.signed || saved || !key.isEmpty else { return }
-        let service = store.library.current.service
-        let preferred = directory.selection?.id ?? (service.catalog?.provider == provider ? service.model : "")
+        guard canLoad else { return }
+        let service = source
+        let preferred = directory.selection?.id ?? (service.account == account ? service.model : "")
         search = ""
         status = ""
-        directory.request(store.installer, account: "pi:" + provider, provider: provider, oauth: vendor.signed,
-                          input: key, preferred: preferred)
+        directory.request(store.installer, account: account, provider: method == .compatible ? "" : provider,
+                          oauth: signed, input: key, preferred: preferred) { reason in
+            if reason == "鉴权失败，请检查密钥或重新登录。" {
+                try? access.forget(account: account, oauth: signed)
+            }
+        }
+    }
+
+    private func refreshSession() {
+        invalidate()
+        providers = []
+        revision += 1
     }
 
     private func reload() async {
         catalogFailed = false
         do {
-            let list = try await store.installer.catalog().providers.sorted { $0.name < $1.name }
+            let catalog = try await store.installer.catalog()
             try Task.checkCancellation()
-            for item in list where item.oauth { store.setSignedIn(item.signed, provider: item.id) }
-            providers = list
-            guard let first = list.first else { catalogFailed = true; return }
-            select(vendor == nil ? first.id : provider)
+            for item in catalog.providers where item.oauth { store.setSignedIn(item.signed, provider: item.id) }
+            let current = source
+            var checked = Set<String>()
+            let saved = ([current] + store.library.services).filter {
+                guard $0.catalog == nil, checked.insert($0.endpoint).inserted else { return false }
+                return ($0 == current && Provider.matching($0) == .custom) || Keychain.contains($0.endpoint)
+            }
+            providers = ConnectionProvider.list(catalog, saved: saved)
+            if revision > 0, selected?.methods.contains(.oauth) == true {
+                choose(.oauth)
+            } else {
+                let preferred = providers.first { $0.id == current.providerID }
+                select(preferred?.id ?? providers.first(where: { $0.vendor?.signed == true })?.id ?? "custom-https")
+            }
         } catch { if !Task.isCancelled { catalogFailed = true } }
     }
 
-    private func connect(_ vendor: PiCatalog.Vendor) {
+    private func connect(_ item: ConnectionProvider) {
         guard task == nil, !store.running(store.library.selected), let entry = directory.selection else { return }
-        let service = Service(vendor: vendor, entry: entry, oauth: vendor.signed)
+        let service: Service
+        let name: String
+        if method == .compatible {
+            service = compatible
+            guard service.url != nil else { return }
+            name = service.compatibleName
+        } else if let vendor = item.vendor {
+            service = Service(vendor: vendor, entry: entry, oauth: signed)
+            name = item.name
+        } else { return }
         let input = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let chat = store.library.selected
         status = tr("正在验证…")
         task = Task {
             defer { task = nil }
             do {
                 let token = try service.oauth ? "oauth" : (input.isEmpty ? Keychain.read(service.account) : input)
-                guard !token.isEmpty else { status = tr("请填写密钥或登录。"); return }
-                try await store.verify(service, key: token)
+                guard !token.isEmpty, let binding = try access.fingerprint(service, key: token) else {
+                    status = tr("请填写密钥或登录。")
+                    return
+                }
+                do {
+                    try await store.verify(service, key: token)
+                } catch let error as SetupError {
+                    if !Task.isCancelled, (try? access.fingerprint(service)) == binding {
+                        access.handleDenial(error.key, for: service)
+                    }
+                    throw error
+                }
                 try Task.checkCancellation()
-                if !service.oauth && !input.isEmpty { try Keychain.save(token, for: service.account) }
+                guard store.library.selected == chat, !store.running(chat) else {
+                    status = tr("模型设置未保存，请重试。")
+                    return
+                }
+                if !service.oauth && !input.isEmpty {
+                    try Keychain.save(token, for: service.account)
+                    saved = true
+                }
+                try access.record(service, name: name, verifiedWith: binding)
                 guard store.configure(service) else {
                     status = (store.commandError ?? store.storageError).map { tr($0) } ?? tr("保存模型失败。")
                     return
@@ -291,6 +398,8 @@ struct PiCatalogView: View {
                 link = nil; code = ""; answer = ""
             }
             do {
+                try Task.checkCancellation()
+                try access.forget(account: "pi:" + id, oauth: true)
                 let p = try store.installer.process("login", id)
                 let input = Pipe(), output = Pipe()
                 p.standardInput = input
@@ -312,10 +421,7 @@ struct PiCatalogView: View {
                     }
                     if event.done == true {
                         store.setSignedIn(true, provider: id)
-                        invalidate()
-                        providers = []
-                        login = nil
-                        await reload()
+                        refreshSession()
                         return
                     }
                     if let url = event.link {
@@ -330,5 +436,25 @@ struct PiCatalogView: View {
             } catch { if login?.isRunning == true { login?.terminate() } }
             status = Task.isCancelled ? tr("登录已取消。") : tr("登录失败，请重试。")
         }
+    }
+}
+
+private struct OAuthPrompt: View {
+    @Environment(\.inkPalette) private var palette
+    let vendor: PiCatalog.Vendor
+    let compact: Bool
+    let signIn: () -> Void
+
+    var body: some View {
+        VStack(spacing: compact ? 10 : 14) {
+            Image(systemName: "person.crop.circle.badge.checkmark")
+                .font(.system(size: compact ? 26 : 34)).foregroundStyle(palette.accent)
+            Button(tr("登录 %@", vendor.name), action: signIn)
+                .buttonStyle(.borderedProminent).controlSize(compact ? .regular : .large)
+            Text(tr("登录后选择模型并验证。"))
+            Text(tr("由 Pi 在本机保存登录凭据")).font(.caption).foregroundStyle(palette.muted)
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

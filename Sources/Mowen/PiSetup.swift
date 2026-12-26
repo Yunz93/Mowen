@@ -11,6 +11,7 @@ struct PiSetup: View {
     var openMCP = false
     private var installer: PiRuntime { store.installer }
     @State private var page = 0
+    @State private var updates = false
     @State private var task: Task<Void, Never>?
     @State private var status = ""
     @State private var mcp = ""
@@ -106,6 +107,9 @@ struct PiSetup: View {
         .inkConfirmation(tr("放弃未保存的修改？"), isPresented: $discarding, symbol: "exclamationmark.triangle",
                          confirm: tr("放弃修改"), destructive: true, compact: compact,
                          message: tr("关闭后将丢弃未保存的 MCP 配置。"), action: done)
+        .inkSheet(isPresented: $updates) {
+            SoftwareUpdates(store: store, compact: compact, close: { updates = false })
+        }
         .onChange(of: query) { results = []; status = "" }
         .onDisappear { task?.cancel() }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
@@ -137,11 +141,12 @@ struct PiSetup: View {
                 HStack {
                     Label(tr("Pi 引擎"), systemImage: "cpu").font(.headline)
                     Spacer()
-                    Text(version.map { tr("内置 ") + $0 } ?? tr("引擎资源缺失"))
+                    Text(version.map { (installer.isBundled ? tr("内置 ") : "") + $0 } ?? tr("引擎资源缺失"))
                         .foregroundStyle(palette.muted).monospacedDigit()
                 }
-                Text(tr("随墨问更新，无需单独安装。对话保留工具记录，空闲 10 分钟后释放运行资源。"))
-                    .foregroundStyle(palette.muted).lineSpacing(3)
+                Button(tr("检查更新…")) { updates = true }.disabled(modified)
+                Text(tr("仅安装墨问签名的兼容引擎，重启后生效。"))
+                    .foregroundStyle(palette.muted).font(.callout)
             }.padding(.vertical, 14)
             InkRule()
             Button { page = 1; status = "" } label: {

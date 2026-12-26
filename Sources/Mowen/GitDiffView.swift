@@ -167,29 +167,6 @@ private struct SplitDiff: View {
         .overlay { rule }
     }
 
-    private static let keywords: Set<String> = [
-        "let", "var", "func", "struct", "class", "enum", "private", "public", "import",
-        "if", "else", "return", "for", "in", "true", "false", "nil", "def", "async",
-        "await", "function", "const", "export", "from", "fn", "pub", "use", "self"
-    ]
-
-    private func code(_ text: String, other: String?, tint: Color?) -> Text {
-        guard text.utf8.count <= 4096 else { return Text(verbatim: text) }
-        let parts = CodeTokens.words(text)
-        let marked = CodeTokens.changed(parts, from: other)
-        var output = AttributedString()
-        for (i, part) in parts.enumerated() {
-            var span = AttributedString(part)
-            if Self.keywords.contains(part) { span.foregroundColor = InkAccent.violet.color(dark: palette.dark) }
-            else if part.hasPrefix("//") { span.foregroundColor = palette.muted }
-            else if part.first == "\"" || part.first == "'" { span.foregroundColor = InkAccent.pine.color(dark: palette.dark) }
-            else if part.first?.isNumber == true { span.foregroundColor = InkAccent.ocean.color(dark: palette.dark) }
-            if marked.contains(i) { span.backgroundColor = tint?.opacity(0.21) }
-            output += span
-        }
-        return Text(output)
-    }
-
     private func cell(_ line: GitDiff.Line?, other: GitDiff.Line?, before: Bool, tint: Color?) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             if let line {
@@ -200,7 +177,7 @@ private struct SplitDiff: View {
                     .frame(width: CGFloat(max(2, diff.digits)) * fontSize * 0.63, alignment: .trailing)
                 }.buttonStyle(.plain).help(tr("评论第 %@ 行", String(line.number)))
                     .background(review.notes.contains { $0.location == note.location } ? palette.bubble : .clear)
-                code(line.text, other: other?.text, tint: tint).font(.inkCode(fontSize))
+                palette.highlightedCode(line.text, other: other?.text, tint: tint).font(.inkCode(fontSize))
                     .foregroundStyle(palette.ink).textSelection(.enabled)
                     .contextMenu { Button(tr("添加行评论…")) { comment = note } }
                 if line.noNewline {
@@ -212,5 +189,31 @@ private struct SplitDiff: View {
         .padding(.horizontal, 5).padding(.vertical, 4)
         .frame(maxWidth: .infinity, minHeight: rowHeight, maxHeight: .infinity, alignment: .topLeading)
         .background(line == nil ? palette.ink.opacity(0.03) : (tint?.opacity(palette.dark ? 0.16 : 0.095) ?? .clear))
+    }
+}
+
+extension Palette {
+    private static let keywords: Set<String> = [
+        "let", "var", "func", "struct", "class", "enum", "private", "public", "import",
+        "if", "else", "return", "for", "in", "true", "false", "nil", "def", "async",
+        "await", "function", "const", "export", "from", "fn", "pub", "use", "self"
+    ]
+
+    func highlightedCode(_ text: String, other: String? = nil, tint: Color? = nil) -> Text {
+        guard text.utf8.count <= 4096 else { return Text(verbatim: text) }
+        let parts = CodeTokens.words(text)
+        guard parts.joined().utf8.elementsEqual(text.utf8) else { return Text(verbatim: text) }
+        let marked = CodeTokens.changed(parts, from: other)
+        var output = AttributedString()
+        for (i, part) in parts.enumerated() {
+            var span = AttributedString(part)
+            if Self.keywords.contains(part) { span.foregroundColor = InkAccent.violet.color(dark: dark) }
+            else if part.hasPrefix("//") { span.foregroundColor = muted }
+            else if part.first == "\"" || part.first == "'" { span.foregroundColor = InkAccent.pine.color(dark: dark) }
+            else if part.first?.isNumber == true { span.foregroundColor = InkAccent.ocean.color(dark: dark) }
+            if marked.contains(i) { span.backgroundColor = tint?.opacity(0.21) }
+            output += span
+        }
+        return Text(output)
     }
 }

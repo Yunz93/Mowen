@@ -113,6 +113,10 @@ function isLocalRead(pi, event) {
     } catch { return false; }
 }
 
+function workspacePolicy(policy) {
+    return policy === "request" || policy === "ai";
+}
+
 function guard(pi, policy, mode, context) {
     if (context.fast) pi.on("before_provider_request", event => ({...event.payload, service_tier:"priority"}));
     pi.on("tool_call", async event => {
@@ -122,41 +126,47 @@ function guard(pi, policy, mode, context) {
             return {block:true, reason:"只读模式下仅允许内置读取工具。"};
         if (policy === "disabled") return {block:true, reason:"此对话已禁用工具。"};
         const shell = event.toolName === "bash" && context.grants && tool?.sourceInfo?.source === "sdk";
-        const approved = (label, outside = false) => {
+        const approved = (label, outside = false, readOnly = false) => {
             context.decisions.set(event.toolCallId, label);
-            if (shell) context.grants.set(event.toolCallId, {command:event.input.command, outside});
+            if (shell) context.grants.set(event.toolCallId, {command:event.input.command, outside, readOnly});
         };
+        if (policy === "unrestricted" && (mode === "standard" || mode === "full"))
+            return approved("完全访问");
         const local = () => builtin && localCandidate(cwd,event,context.identity);
         if (context.identity && event.toolName !== "bash" && local()) return approved("项目已信任");
         if (policy === "risk" && isLocalRead(pi, event) && local()) return approved("低风险读取");
         const detail = JSON.stringify(event.input, null, 2);
         if (detail.length > 32000) return {block:true, reason:"工具参数过长，已拒绝。"};
-        let reason = "", outside = false;
-        if (policy === "ai") {
+        const localShell = () => shell && localCandidate(cwd, {toolName:"ls",input:{}}, context.identity);
+        if (localShell() && inspectionCommand(cwd, event.input))
+            return approved(context.project ? "项目沙箱" : "低风险读取", false, true);
+        let reason = "", outside = !!shell;
+        if (workspacePolicy(policy)) {
             const classify = () => {
                 if (!shell) {
-                    if (context.project && event.toolName === "bash") return "ask";
+                    if (event.toolName === "bash") return "ask";
                     return local() ? "review" : "ask";
                 }
-                if (!localCandidate(cwd, {toolName:"ls",input:{}}, context.identity)) return "ask";
-                return projectCommand(cwd,event.input);
+                if (!context.project || !localShell()) return "ask";
+                return projectCommand(cwd,event.input,policy === "ai" && !!context.identity);
             };
             const action = classify();
             outside = shell && action === "ask";
+            if (action === "inspect") return approved("项目沙箱", false, true);
             if (action === "sandbox") return approved("项目沙箱");
-            if (action === "review") {
+            if (action === "review" && policy === "ai") {
                 send({type:"tool", name:"AI 正在审核 · " + event.toolName});
                 const allow = await reviewAction(context.runtime,context.model,context.intent,event);
                 send({type:"tool", name:""});
                 if (allow && classify() === "review" && detail === JSON.stringify(event.input,null,2)) return approved("AI 已批准");
                 reason = context.english ? "AI could not confirm this action is safe. Please review it." : "AI 未确认安全，请人工核对。";
-            } else {
+            } else if (policy === "ai") {
                 reason = context.english ? "This action needs manual review." : "操作超出自动审批范围，请人工核对。";
             }
         }
-        if (outside) reason = context.english ? "Allow this command to run outside the project sandbox?"
-            : "允许此命令在项目沙箱外执行吗？";
-        if (!await ask({name:event.toolName, detail:reason ? reason + "\n" + detail : detail}))
+        if (outside) reason = context.english ? "Allow this command to run outside the sandbox?"
+            : "允许此命令在沙箱外执行吗？";
+        if (!await ask({name:event.toolName, sandboxed:!!shell && !outside, detail:reason ? reason + "\n" + detail : detail}))
             return {block:true, reason:"用户拒绝执行该工具。"};
         if (detail !== JSON.stringify(event.input,null,2)) return {block:true, reason:"工具参数已变更，请重新申请执行。"};
         approved("手动批准", outside);
@@ -170,6 +180,18 @@ const sdk = await import(pathToFileURL(join(runtime, "node_modules/@earendil-wor
 const {ModelRuntime, SessionManager, SettingsManager, DefaultResourceLoader, createAgentSession, createMcpExtension} = sdk;
 const readTools = ["read","grep","find","ls"];
 let live;
+// Pi runs shells in their own process groups. Let the SDK cancel them before
+// the native host reaps this worker (also on stdin EOF after a host crash).
+const {killTrackedDetachedChildren} = await import(pathToFileURL(join(runtime,
+    "node_modules/@earendil-works/pi-coding-agent/dist/utils/shell.js")));
+function terminateWorker() {
+    try { live?.session.abort().catch(() => {}); }
+    finally { killTrackedDetachedChildren(); process.exit(0); }
+}
+process.once("SIGTERM", terminateWorker);
+process.once("SIGHUP", terminateWorker);
+input.once("close", terminateWorker);
+
 
 function config(name) {
     try { return readFileSync(join(agentDir, name), "utf8"); }
@@ -270,18 +292,32 @@ function systemPrompt({language, project, trustedFolder, policy}, disabled, sear
     if (disabled) {
         parts.push(en ? "Tools are disabled." : "此对话已禁用工具。");
     } else {
-        if (trustedFolder || policy === "ai") {
+        if (trustedFolder || workspacePolicy(policy)) {
             parts.push(en ? "Prefer the built-in file tools over shell commands. Keep inspections separate from changes."
                 : "优先使用内置文件工具，不用终端代替读写和编辑。把检查与修改分开执行。");
             if (searchTools) parts.push(en ? "Use ls, find and grep to explore the project."
                 : "浏览项目和检索代码时优先使用 ls、find、grep 工具。");
         }
+        if (workspacePolicy(policy) || policy === "risk") {
+            parts.push(en ? "Shell queries already start in the working folder. Use relative paths and simple pipelines. Avoid wrapping queries in another shell."
+                : "终端查询已从当前工作目录启动。使用相对路径和简单管道，无需另起一层 shell。");
+        }
         if (trustedFolder) parts.push(en ? "Ordinary project file operations are trusted." : "项目内普通文件操作已获信任。");
-        if (policy === "ai") {
-            if (project) parts.push(en ? "Routine project commands run in a sandbox without network access. Use project-relative paths."
-                : "常规项目命令在沙箱中执行，无法联网。优先使用项目相对路径。");
-            parts.push(en ? "Other tools need independent review or user approval. Risky actions need explicit user approval."
-                : "其余工具由独立审核或用户批准，危险操作须手动确认。");
+        if (workspacePolicy(policy)) {
+            if (project) parts.push(en ? "Routine project commands use a network-isolated sandbox that also blocks localhost listeners. Use project-relative paths. Test actual implementation code. If a test requires a socket, report the limitation and keep the original test. Never substitute a fake implementation to claim success."
+                : "常规项目命令在无网络沙箱中执行，也不能监听本机端口。优先使用项目相对路径。测试应调用真实实现。需要监听端口时请保留原测试并说明限制，不得用复制业务逻辑的替身冒充验证通过。");
+            if (policy === "ai") {
+                if (project && trustedFolder) parts.push(en ? "Local Python and Node inline queries run directly in a read-only sandbox. Use file tools for edits."
+                    : "项目内 Python、Node 内联查询直接在只读沙箱运行。修改文件请使用文件工具。");
+                parts.push(en ? "Other tools need independent review or user approval. Risky actions need explicit user approval."
+                    : "其余工具由独立审核或用户批准，危险操作须手动确认。");
+            } else {
+                parts.push(en ? "Other actions require user approval, including external edits and network access."
+                    : "其他操作，包括修改外部文件和联网，需用户批准。");
+            }
+        } else if (policy === "unrestricted") {
+            parts.push(en ? "Tool calls run without approval or a command sandbox. Stay within the user's request."
+                : "工具调用无需审批，命令不受沙箱限制。仅执行用户要求的操作。");
         } else if (policy === "risk") {
             parts.push(en ? "Low-risk reads inside the working folder may run automatically." : "会话目录内的低风险读取可自动执行。");
         } else {
@@ -298,16 +334,17 @@ async function start(request, signature, paths) {
     const chatOnly = mode === "chat";
     const disabled = chatOnly || policy === "disabled";
     const searchTools = mode === "full" || mode === "read" ||
-        (request.project && (policy === "ai" || !!request.trustedFolder));
+        (request.project && (workspacePolicy(policy) || policy === "unrestricted" || !!request.trustedFolder));
     const tools = disabled ? {tools:[], excludeTools:["*"]} : mode === "read" ? {tools:readTools} :
         searchTools ? {tools:["+grep","+find","+ls"]} : {};
     const settingsManager = SettingsManager.inMemory({retry:{enabled:false}, providerRetry:{maxRetries:0},
         defaultProjectTrust:"never", compaction:{enabled:true}});
     const review = {project:request.project, identity:request.trustedFolder, english:request.language === "en", runtime:modelRuntime, model, fast:request.fast, decisions:new Map()};
     const customTools = [];
-    if (request.project && policy === "ai" && !disabled && mode !== "read" && projectShellAvailable(cwd)) {
+    if ((workspacePolicy(policy) || policy === "risk") && !disabled && mode !== "read" && projectShellAvailable(cwd)) {
         review.grants = new Map();
-        customTools.push(projectBash(sdk, cwd, agentDir, review.grants));
+        customTools.push(projectBash(sdk, cwd, agentDir, review.grants,
+            () => localCandidate(cwd, {toolName:"ls",input:{}}, review.identity)));
     }
     const factories = [];
     if (!disabled && mode !== "read" && config("mcp.json")) factories.push(createMcpExtension());
@@ -373,6 +410,10 @@ async function run(request) {
         let text = "";
         const started = new Map();
         const steering = new Map();
+        const pulse = setInterval(() => {
+            if (started.size) send({type:"heartbeat"});
+        }, 10000);
+        pulse.unref();
         onSteer = frame => {
             if (frame.reply !== request.reply || !session.isStreaming) return;
             const prompt = (request.language === "en" ? "Additional instructions: " : "补充要求：") + frame.text;
@@ -396,8 +437,18 @@ async function run(request) {
             if (event.type === "message_end" && event.message.role === "assistant" && event.message.stopReason === "error")
                 failure = event.message.errorMessage || "model";
             if (event.type === "tool_execution_start") {
-                started.set(event.toolCallId, {name:event.toolName, at:Date.now()});
+                started.set(event.toolCallId, {name:event.toolName, at:Date.now(), last:0});
                 send({type:"tool", name:event.toolName});
+            }
+            if (event.type === "tool_execution_update" && event.toolName === "bash") {
+                const item = started.get(event.toolCallId);
+                if (item && Date.now() - item.last >= 300) {
+                    const output = event.partialResult?.content?.findLast(c => c.type === "text")?.text;
+                    if (typeof output === "string" && output.trim()) {
+                        item.last = Date.now();
+                        send({type:"tool", name:"bash\n" + output.trimEnd().slice(-600)});
+                    }
+                }
             }
             if (event.type === "tool_execution_end") {
                 const item = started.get(event.toolCallId);
@@ -412,7 +463,7 @@ async function run(request) {
             if (failure) modelError(failure);
             if (!text.trim()) fail("empty");
             live.last = request.reply;
-        } finally { onSteer = undefined; unsubscribe(); if (steering.size) session.clearQueue(); }
+        } finally { clearInterval(pulse); onSteer = undefined; unsubscribe(); if (steering.size) session.clearQueue(); }
     }
     session.sessionManager.appendCustomEntry(checkpoint,live.last);
     const stats = session.getSessionStats();

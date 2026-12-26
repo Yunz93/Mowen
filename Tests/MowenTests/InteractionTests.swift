@@ -174,3 +174,135 @@ private struct MiniApproval: View {
         }.frame(width: 326)
     }
 }
+
+extension InteractionTests {
+    @MainActor
+    func testSteeringCommandReachesRustAndRejectsAnExpiredTurn() throws {
+        let store = ChatStore(directory: try folder())
+        defer { store.shutdown() }
+        let chat = store.library.current
+        XCTAssertFalse(store.steer(UUID(), reply: UUID()))
+        XCTAssertEqual(store.commandError, "本轮已结束，请直接发送。")
+        XCTAssertEqual(store.library.current, chat)
+        XCTAssertTrue(store.steering.isEmpty)
+    }
+
+    func testSteeringIsLimitedToOneTextMessageInTheCurrentTurn() throws {
+        let text = Message(id: UUID(), role: .user, text: "guide", images: [], interrupted: false, model: nil)
+        let image = Message(id: UUID(), role: .user, text: "", images: [Data([1])], interrupted: false, model: nil)
+        let file = Message(id: UUID(), role: .user, text: "", images: [],
+                           files: [try Attachment(name: "file", text: "test")], interrupted: false, model: nil)
+        func queue(running: Bool = true, compacting: Bool = false, pending: UUID? = nil) -> TurnQueue {
+            TurnQueue(messages: [text, image, file], running: running, compacting: compacting,
+                      steering: pending.map { [$0] } ?? [])
+        }
+        XCTAssertTrue(queue().canSteer(text))
+        XCTAssertFalse(queue().canSteer(image))
+        XCTAssertFalse(queue().canSteer(file))
+        XCTAssertFalse(queue(running: false).canSteer(text))
+        XCTAssertFalse(queue(compacting: true).canSteer(text))
+        XCTAssertFalse(queue(pending: text.id).canSteer)
+        XCTAssertTrue(queue(pending: UUID()).canSteer, "An unrelated chat must not block steering")
+    }
+
+    @MainActor
+    func testQueueAndSteeringControlsFitStandardAndMiniWindows() async throws {
+        let runtime = PiRuntime(parent: try folder())
+        for width: CGFloat in [326, 440, 720] {
+            let mini = width == 326
+            let scheme: ColorScheme = mini ? .dark : .light
+            let palette = Palette(scheme, accent: .clay, glass: false)
+            let view = QueuePreview(runtime: runtime, compact: mini, palette: palette)
+                .frame(width: width).padding(12).background(palette.canvas)
+                .environment(\.colorScheme, scheme).environment(\.inkPalette, palette).foregroundStyle(palette.ink)
+            let host = NSHostingView(rootView: view)
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
+                                  styleMask: .borderless, backing: .buffered, defer: false)
+            window.contentView = host
+            defer { window.contentView = nil }
+            try await Task.sleep(for: .milliseconds(100))
+            window.setContentSize(host.fittingSize)
+            host.layoutSubtreeIfNeeded()
+            XCTAssertEqual(host.fittingSize.width, width + 24, accuracy: 1)
+            XCTAssertLessThan(host.fittingSize.height, mini ? 164 : 228)
+            if let path = ProcessInfo.processInfo.environment["MOWEN_QUEUE_PREVIEW"] {
+                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                try png.write(to: URL(fileURLWithPath: path).appendingPathComponent("queue-\(Int(width)).png"))
+            }
+        }
+    }
+}
+
+private struct QueuePreview: View {
+    let runtime: PiRuntime
+    let compact: Bool
+    let palette: Palette
+    @FocusState private var typing: Bool
+    var body: some View {
+        let messages = (1...3).map { _ in
+            Message(id: UUID(), role: .user, text: "整理测试结果，按优先级列出需要跟进的问题。",
+                    images: [], interrupted: false, model: nil)
+        }
+        let queue = TurnQueue(messages: messages, running: true, compacting: false, steering: [])
+        VStack(alignment: .trailing, spacing: 8) {
+            QueueBar(queue: queue, compact: compact, badgeOnly: false, steer: { _ in }, edit: { _ in },
+                     remove: { _ in }, resume: {})
+            Composer(draft: .constant(Draft(text: "优先检查登录流程")), importing: .constant(false), typing: $typing,
+                     compact: compact, condensed: false, fastAvailable: false, project: nil,
+                     mode: .standard, setMode: { _ in }, references: [], policy: .ai,
+                     setPolicy: { _ in }, running: true, palette: palette,
+                     showConfiguration: {}, send: {}, stop: {}, chat: Conversation(), runtime: runtime,
+                     command: { _ in }, append: { _ in }, canSteer: queue.canSteer)
+        }
+    }
+}
+
+extension InteractionTests {
+    @MainActor
+    func testApprovalModesFitStandardAndMiniWindows() async throws {
+        let store = ChatStore(directory: try folder())
+        defer { store.shutdown() }
+        let project = try folder().appendingPathComponent("Mowen")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        XCTAssertTrue(store.addProject(project, trusted: true))
+        for compact in [false, true] {
+            let scheme: ColorScheme = compact ? .dark : .light
+            let palette = Palette(scheme, accent: .clay, glass: false)
+            let panel = ApprovalSettings(compact: compact, chat: store.library.current,
+                                         project: store.library.currentProject, policy: .ai,
+                                         setMode: { _ in }, setPolicy: { _ in })
+                .environment(\.colorScheme, scheme).environment(\.inkPalette, palette)
+                .foregroundStyle(palette.ink)
+            let host = NSHostingView(rootView: panel)
+            XCTAssertEqual(host.fittingSize.width, compact ? 326 : 454, accuracy: 1)
+            XCTAssertLessThanOrEqual(host.fittingSize.height, compact ? 418 : 500)
+            if let path = ProcessInfo.processInfo.environment["MOWEN_APPROVAL_PREVIEW"] {
+                let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
+                                      styleMask: .borderless, backing: .buffered, defer: false)
+                window.contentView = host
+                defer { window.contentView = nil }
+                try await Task.sleep(for: .milliseconds(300))
+                host.layoutSubtreeIfNeeded()
+                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                try png.write(to: URL(fileURLWithPath: path).appendingPathComponent("approval-\(compact).png"))
+            }
+        }
+    }
+}
+
+extension InteractionTests {
+    @MainActor
+    func testApprovalExplainsActualSandboxBoundary() throws {
+        let input = #"{"id":"00000000-0000-0000-0000-000000000001","name":"bash","detail":"python3 -m unittest","extension":false,"sandboxed":true}"#
+        var request = try JSONDecoder().decode(ToolRequest.self, from: Data(input.utf8))
+        XCTAssertEqual(ToolApproval(request: request, compact: true) { _,_ in }.explanation,
+                       tr("仅在项目沙箱中执行，无法联网或监听本机端口。结果会发给当前模型。"))
+        request.sandboxed = false
+        XCTAssertEqual(ToolApproval(request: request, compact: false) { _,_ in }.explanation,
+                       tr("以你的本机权限运行，结果会发给当前模型。请核对参数。"))
+    }
+}

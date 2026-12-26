@@ -10,13 +10,13 @@
 
 <img src="docs/images/mowen-cover-en.webp" alt="Mowen, a native Mac client for Pi Agent built with SwiftUI and Rust, showing the chat window and model settings" width="100%">
 
-Mowen uses SwiftUI for the interface and Rust for session management and local processes. The app bundles one pinned version of Pi and Node.js. You can keep your existing command-line setup. The interface is available in English and Simplified Chinese.
+Mowen uses SwiftUI for the interface and Rust for session management and local processes. The app includes Pi and Node.js. Go to **Settings → Software Updates** to check for Mowen releases and separately signed, compatible Pi updates. Restart to use the new version. Your global command-line setup stays unchanged. The interface is available in English and Simplified Chinese.
 
 ## Quick start
 
 [Download the universal DMG](https://github.com/Yunz93/Mowen/releases/latest) · [Watch the demo](https://mowen.yunz93.dev/?lang=en) · [Download the video (1080p)](https://github.com/Yunz93/Mowen/releases/download/v1.0.1/Mowen-Pi-Agent-Mac-v1.0.1.mp4)
 
-### Install v1.0.2 on macOS 14 or later
+### Install v1.1.0 on macOS 14 or later
 
 The app and disk image are signed with Developer ID but **have not been notarized by Apple**. If macOS reports malware or damage, or automatically moves Mowen to the Trash, stop and [check the warning](https://support.apple.com/en-us/102445).
 
@@ -41,7 +41,7 @@ bash scripts/build-macos.sh
 open dist/Mowen.app
 ```
 
-1. **Connect a model.** Choose a provider from the Pi catalog and use its supported sign-in method or your own API key. OpenAI and OpenAI Codex browser sign-in opens the authorization page automatically. You can also open the link and paste the full callback URL when prompted. Saved credentials load the model list automatically. For a new API key, click **Load models** and choose a model. Custom HTTPS services must support Chat Completions and a matching models endpoint. Verification sends a short request that may incur a charge.
+1. **Connect a model.** Choose a provider in **Connect a model**, then sign in with OAuth or enter an API key. OpenAI and OpenAI Codex browser sign-in opens the authorization page automatically. Follow the prompts to return to Mowen. After sign-in, choose a model from the list and click **Verify & use**. For a new API key, click **Load models**. Custom HTTPS services must support Chat Completions and a matching models endpoint. Verification sends a short request that may incur a charge. Models saved before credential-specific verification was introduced need to be verified again.
 2. **Open a project.** Choose **New project** and select a local folder. Leave folder trust off while you explore. Use the **+** beside the project to start another conversation in the same folder.
 3. **Try a read-only task.** Select **Read only** in the tool menu and ask Pi to find the test entry point and explain how to run one test. Press **⌘ Return** to send. Use **⇧⌘I** to inspect the files it mentions.
 
@@ -55,13 +55,22 @@ The interface switches immediately and remembers your choice. Pi uses the select
 
 | In Mowen | What you can do |
 | --- | --- |
-| Conversations | Search history, branch from a reply, queue a follow-up or add guidance while Pi works. Attach images, text, PDFs and Word documents. |
-| Model controls | Choose the model, thinking level and Fast mode in one panel. Available options depend on the provider and model. Fast may cost more. |
-| Project sidebar | Reference files with `@`, review staged and unstaged changes side by side, and send line comments back to Pi. Run zsh sessions or preview a local server. |
+| Conversations | Search history and branch from a reply. While Pi works, queue a follow-up with ⌘↩ or steer the current turn with ⌥⌘↩. You can also steer with a queued text message on the right. Attach images, text, PDFs and Word documents. |
+| Markdown | Both windows render your messages and Pi’s replies, including lists, quotes, tables and code. Copy a code block on its own or copy the original Markdown for the entire message. |
+| Model controls | Choose a provider, then a model verified with the current credentials. Adjust the thinking level and Fast mode where supported. Fast may cost more. |
+| Project actions | Open **… → Project actions** to insert a build, test, start or custom prompt. Edit it before sending. Expand **Files changed this turn** under a reply to inspect local changes. |
+| Drafts and files | Open several files in tabs. Unsent messages and unsaved edits are saved locally. When you quit, keep the drafts, save all edits or cancel. |
+| Project sidebar | Preview Markdown, code, tables and documents. Edit UTF-8 files and save with **⌘S**. Reference files with `@`, review staged and unstaged changes side by side, and send line comments back to Pi. Run zsh sessions or preview a local server. |
 | Resources | Manage skills, extensions, prompt templates and MCP servers. Inspect project instructions before adding them to a message. |
 | Mini window | Press **⇧⌘M** to keep a compact window above other apps. Switch back without losing your draft or interrupting the response. |
 
 Use **⌘N** for a new conversation, **⌘K** to search and **⌘,** for settings.
+
+### Optional checkpoints
+
+Checkpoints are **off by default**. Enable them in **Project actions** before starting a task. Mowen saves original UTF-8 text locally, up to 512 KiB per file and 8 MiB per turn. Review each file and confirm its restore separately. Restoring a newly created file moves it to the Trash. Later edits block a restore.
+
+The change list compares the project before and after a turn, so it can include manual edits. It skips hidden paths, common dependencies, links and known sensitive filenames. Scans stop at 5,000 entries. Incomplete scans disable restore. Turning checkpoints off stops new copies. Clear previous records in **Project actions**. Removing a project also clears its reports, checkpoints and saved commands.
 
 ## Trust, approvals and local data
 
@@ -69,14 +78,18 @@ Folder trust is opt-in. It lets Pi read, search, edit and write ordinary files w
 
 | Approval policy | Behavior |
 | --- | --- |
-| Ask me · 请求批准 | The default for standalone chats. Asks before tool calls except for trusted file operations. |
-| AI review · 替我批准 | The default for new projects. Routine project searches, builds and tests run in a macOS sandbox. The model reviews other eligible actions separately and may incur charges. Deletions, access outside the project, external transfers, privilege changes and uncertain actions require confirmation. |
-| Ask by risk · 按风险询问 | Also allows eligible in-folder reads by Pi's built-in read tool. |
-| Disable tools · 禁用工具 | Blocks model tool calls, including trusted operations. Enabled extensions can still load. |
+| Ask for approval · 请求批准 | Default for new standalone chats. Trusted file operations, sandboxed queries and routine sandboxed project builds and tests run directly. You review other actions. |
+| Approve for me · 替我批准 | Default for new projects. In trusted projects, common inline Python and Node queries also run directly in a read-only sandbox. The selected model independently reviews eligible requests, which may cost extra. You approve deletions, access outside the workspace, network use, transfers, privilege changes and uncertain actions. |
+| Full access · 完全访问 | Requires a second confirmation. Turns off tool approvals and the command sandbox for this chat. The agent can change files outside the project, delete data and use the network. High risk. |
+| Custom · 自定义 | Choose Ask every time, Ask by risk or Disable tools. Existing per-call approval settings remain under Ask every time. |
+
+Full access lasts only for this chat in the current app session. Select it again to restore the previous policy. Restarting Mowen, switching models, tool modes or folders, revoking trust or removing the project clears the grant. New chats, branches and subtasks never inherit it. Chat-only mode, read-only mode and subtasks cannot enable it.
 
 **Approvals apply to model tool calls.** Extensions, local MCP servers and terminal commands can run with your account's permissions. Only install code you trust. Check the full change list before committing, including untracked files.
 
 API keys are stored in macOS Keychain. Pi manages OAuth credentials in the app's agent directory. Mowen stores chats, attachments and tool results in local files under `~/Library/Application Support/MowenChat/` without app-level encryption. Requests can send conversation history, attachments and tool output to the selected provider. Review that context before switching providers or sharing logs.
+
+Chat history is stored in `chats.sqlite` and drafts in `drafts.plist`. The first migration keeps the original `chats.json` as a backup. File change reports and any enabled checkpoints live under `Changes/`. These files can contain private data. Protect backups accordingly.
 
 ## Contributing
 

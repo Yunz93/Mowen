@@ -78,3 +78,14 @@ bash scripts/package-macos.sh
 2. 跳过引导，写一条消息，点发送后取消，确认草稿保留。重新连接，检查错误密钥、余额不足、断网、取消验证、正常回复与密钥保存。确认验证短句未出现在会话中。
 3. 重启恢复最近对话，切换标准与 Mini 窗口，切换服务商时检查密钥不会带到新地址。验证深浅色、降低透明度和 VoiceOver 按钮读法。
 4. 在无全局 Node.js 和 Pi 的环境中检查内置版本、模型目录、会话恢复、扩展安装、工具审批与停止，确认不改 shell 配置。
+
+## 应用内更新
+
+正式签名打包会同时生成以下四个文件。与 DMG 一起上传到同一个 GitHub 正式 Release，标签为应用的 `vX.Y.Z`。更新面板按最新正式标签定位资源，缺失或校验失败时停止，不执行远程安装脚本。
+
+- `Mowen-X.Y.Z-universal.zip` 和同名 `.sha256` 包含签名应用及摘要。
+- `Mowen-Pi-A.B.C-api1-universal.zip` 和 `Mowen-Pi-api1.json` 包含独立签名引擎及兼容信息。版本来自 Pi 的 package.json，必须匹配签名元数据。
+
+独立发布 Pi 时，先在隔离环境准备锁定依赖的完整通用运行时，验证当前 Swift 管理端及 Rust 工作进程的兼容性。使用现有 Developer ID 环境变量 `MOWEN_SIGN_IDENTITY` 执行 `bash scripts/package-updates.sh --engine /path/to/Pi`。先上传新的 Pi ZIP，再替换最新正式版对应的 JSON。协议不兼容时需升级 API 编号，旧版客户端不能复用该包。应用内置版本保留为回退。
+
+本地可执行 `bash scripts/package-updates.sh --test dist/Mowen.app` 检查打包。测试文件只写入 `.build/test-updates`，不能上传为正式更新。

@@ -7,11 +7,19 @@ struct ToolApproval: View {
     let compact: Bool
     let decide: (Bool, Int?) -> Void
 
+    var explanation: String {
+        if request.isExtension { return tr("以下内容来自扩展，请核对后再选择。") }
+        if request.sandboxed == true {
+            return tr("仅在项目沙箱中执行，无法联网或监听本机端口。结果会发给当前模型。")
+        }
+        return tr("以你的本机权限运行，结果会发给当前模型。请核对参数。")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label(request.isExtension ? tr("Pi 扩展请求确认") : tr("允许执行 %@？", request.name),
                   systemImage: "hand.raised").font(.inkTitle(14)).lineLimit(2)
-            Text(request.isExtension ? tr("以下内容来自扩展，请核对后再选择。") : tr("以你的本机权限运行，结果会发给当前模型。请核对参数。"))
+            Text(explanation)
                 .font(.system(size: 12)).foregroundStyle(palette.muted)
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {

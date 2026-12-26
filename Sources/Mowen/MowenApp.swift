@@ -2,13 +2,14 @@ import SwiftUI
 import ChatCore
 
 enum Panel: String, Identifiable {
-    case search, appearance, configuration, models, welcome, pi, mcp, compactContext, delegate, fullScreenNotice
+    case search, appearance, updates, configuration, models, welcome, projectSetup, projectActions, pi, mcp, compactContext, delegate, fullScreenNotice
     var id: String { rawValue }
 }
 
 @main
 @MainActor
 struct MowenApp: App {
+    @NSApplicationDelegateAdaptor(QuitGuard.self) private var quitGuard
     @State private var store = ChatStore(
         directory: URL.applicationSupportDirectory.appending(path: "MowenChat")
     )
@@ -36,6 +37,9 @@ struct MowenApp: App {
                 Button(tr("搜索对话…")) { panel = .search }.keyboardShortcut("k")
                     .disabled(store.locked || panel != nil)
             }
+            CommandGroup(after: .appInfo) {
+                Button(tr("检查更新…")) { panel = .updates }.disabled(panel != nil)
+            }
             CommandGroup(replacing: .appSettings) {
                 Button(tr("设置…")) { panel = .appearance }.keyboardShortcut(",")
                     .disabled(panel != nil)
@@ -44,7 +48,8 @@ struct MowenApp: App {
     }
 }
 
-struct Draft {
+struct Draft: Codable, Equatable, Sendable {
+    var empty: Bool { text.isEmpty && images.isEmpty && files.isEmpty }
     var text = ""
     var images: [Data] = []
     var files: [Attachment] = []
@@ -92,21 +97,80 @@ struct ChatWindow: View {
     @State private var renaming: Conversation?
     @State private var newName = ""
     @State private var deleting: Conversation?
+    @State private var stopping = Set<UUID>()
+    @State private var restored = false
+    @State private var writer = RecoveryWriter()
     @State private var drafts: [UUID: Draft] = [:]
     @State private var warning: String?
     @State private var importing = false
     @State private var assignment = ""
     @AppStorage("didSeeConnectionGuide") private var seenGuide = false
-    @State private var hasKey = false
-    private var connected: Bool {
-        chat.service.oauth ? store.signedIn(chat.service) != false : hasKey
-    }
+    @State private var connectionSource: Service?
+    @State private var connected = false
+    private var access: VerifiedModels { VerifiedModels(store.installer) }
     private func credential() throws -> String {
-        if chat.service.oauth { return connected ? "oauth" : "" }
-        return try Keychain.read(chat.service.account)
+        try access.credential(for: chat.service)
     }
     @State private var pending: (chat: UUID, retry: Bool, suggestion: String?)?
     @FocusState private var typing: Bool
+
+    private var recoveryURL: URL {
+        store.installer.agent.deletingLastPathComponent().appendingPathComponent("drafts.plist")
+    }
+    private var recovery: RecoveryState { sessions.recovery(drafts: drafts) }
+
+    private func restoreDrafts() {
+        guard !restored, !store.locked else { return }
+        do {
+            let state = try RecoveryState.read(recoveryURL)
+            let ids = Set(store.library.chats.map(\.id))
+            drafts = state.drafts.filter { ids.contains($0.key) }
+            sessions.recover(state, ids: ids)
+            restored = true
+        } catch { warning = tr("无法读取草稿，已保留原文件。") }
+    }
+
+    private func prepareQuit() -> NSApplication.TerminateReply {
+        guard restored else { return .terminateNow }
+        do { try writer.flush(recovery, to: recoveryURL) }
+        catch { NSAlert(error: error).runModal(); return .terminateCancel }
+        if store.storageError != nil {
+            store.save()
+            if let issue = store.storageError {
+                let alert = NSAlert()
+                alert.messageText = tr(issue)
+                alert.informativeText = tr("未保存的权限变更可能在重启后丢失。")
+                alert.addButton(withTitle: tr("取消"))
+                alert.addButton(withTitle: tr("仍然退出"))
+                guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+            }
+        }
+        guard recovery.hasChanges else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = tr("有尚未保存的文件")
+        alert.informativeText = tr("可以保留草稿，下次打开墨问时继续编辑。")
+        alert.addButton(withTitle: tr("保留草稿并退出"))
+        alert.addButton(withTitle: tr("取消"))
+        alert.addButton(withTitle: tr("全部保存"))
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return .terminateNow
+        case .alertThirdButtonReturn:
+            Task {
+                do {
+                    try await sessions.saveAll()
+                    try writer.flush(recovery, to: recoveryURL)
+                    if recovery.hasChanges { QuitGuard.relaunch = nil }
+                    NSApp.reply(toApplicationShouldTerminate: !recovery.hasChanges)
+                } catch {
+                    NSAlert(error: error).runModal()
+                    QuitGuard.relaunch = nil
+                    NSApp.reply(toApplicationShouldTerminate: false)
+                }
+            }
+            return .terminateLater
+        default: return .terminateCancel
+        }
+    }
 
     private var palette: Palette {
         Palette(theme.scheme ?? scheme, accent: accent, glass: glass && !reduceTransparency)
@@ -183,6 +247,9 @@ struct ChatWindow: View {
         .onChange(of: palette.brand, initial: true) { _, brand in
             if let icon = brand.icon { NSApplication.shared.applicationIconImage = icon }
         }
+        .onChange(of: recovery) { _, value in
+            if restored { writer.schedule(value, to: recoveryURL) { warning = tr("草稿保存失败，请检查磁盘空间。") } }
+        }
         .onChange(of: store.library.chats.map(\.id)) { sessions.prune(store.library.chats) }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
             sessions.prune([])
@@ -192,18 +259,30 @@ struct ChatWindow: View {
             warning = nil
             if !drawerOpen && panel == nil { focusComposer() }
         }
-        .task(id: chat.service) { await store.checkLogin(chat.service) }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            connected = access.allows(chat.service)
+        }
+        .onChange(of: store.failures.merging(store.compactionFailures) { _, new in new }) { previous, current in
+            for (id, error) in current where previous[id] != error {
+                if let service = store.library.chats.first(where: { $0.id == id })?.service {
+                    access.handleDenial(error, for: service)
+                }
+            }
+            connected = access.allows(chat.service)
+        }
         .onChange(of: chat.service, initial: true) {
-            hasKey = (chat.service.oauth || Keychain.contains(chat.service.account))
+            connected = access.allows(chat.service)
         }
         .onAppear {
+            restoreDrafts()
+            QuitGuard.check = { prepareQuit() }
             inspectorOpen = inspectorPinned && inspectorWasOpen
             if Provider.needsWelcome(seen: seenGuide, locked: store.locked, library: store.library),
-               !(chat.service.oauth || Keychain.contains(chat.service.account)) { panel = .welcome }
+               !access.allows(chat.service) { panel = .welcome }
         }
         .inkSheet(item: $panel, onDismiss: {
             pending = nil
-            hasKey = (chat.service.oauth || Keychain.contains(chat.service.account))
+            connected = access.allows(chat.service)
             if !drawerOpen, panel == nil {
                 focusComposer(selection: savedCaret?.chat == chat.id ? savedCaret?.range : nil)
                 savedCaret = nil
@@ -226,6 +305,9 @@ struct ChatWindow: View {
                 if !store.library.chats.contains(where: { $0.id == item.id }) { drafts[item.id] = nil }
             }) {
                 Text(verbatim: item.title).font(.inkTitle(14))
+                if recovery.edits.contains(where: { $0.chat == item.id }) || recovery.rules.contains(where: { $0.chat == item.id }) {
+                    Text(tr("此对话有未保存的文件，删除后草稿也会丢失。")).foregroundStyle(.orange)
+                }
                 Text(tr("本机上的消息和附件将被删除。工具已写入的文件会保留。"))
                     .foregroundStyle(palette.muted)
             }
@@ -262,6 +344,13 @@ struct ChatWindow: View {
                 let starting = !mini && chat.messages.isEmpty
                 if starting { Spacer(minLength: 0) }
                 conversation
+                if !turnQueue.messages.isEmpty && !queueInHeader {
+                    queueBar
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.horizontal, mini ? MiniLayout.inputInset : ChatLayout.gutter)
+                        .padding(.top, 4)
+                        .layoutPriority(1)
+                }
                 composer(for: chat)
                     .padding(.horizontal, mini ? MiniLayout.inputInset : ChatLayout.gutter)
                     .padding(.top, mini ? 6 : (starting ? 24 : 8))
@@ -355,24 +444,36 @@ struct ChatWindow: View {
                 TextField(tr("说明要独立检查的内容"), text: $assignment).inkField().onSubmit(startDelegate)
                 if let error = store.commandError { Text(tr(error)).foregroundStyle(.red) }
             }
+        case .projectSetup:
+            ProjectSetup(store: store)
+        case .projectActions:
+            if let project = store.library.currentProject {
+                ProjectActions(project: project, runtime: store.installer, compact: mini,
+                               busy: !store.workspaceRuns(for: chat).isEmpty, insert: insertStarter)
+            }
         case .search:
             HistorySearch(chats: ordered, compact: mini, select: store.select)
         case .appearance:
-            AppearanceSettings(compact: mini, models: { panel = .models }, pi: { panel = .pi })
+            AppearanceSettings(compact: mini, models: { panel = .models }, pi: { panel = .pi }, updates: { panel = .updates })
+        case .updates:
+            SoftwareUpdates(store: store, compact: mini, close: { panel = nil })
         case .pi, .mcp:
             PiSetup(store: store, compact: mini, done: { panel = nil }, openMCP: item == .mcp).background(palette.canvas)
         case .configuration:
-            ModelConfiguration(store: store, compact: mini, more: { panel = .models }) { service in
+            ModelConfiguration(store: store, compact: mini, more: { connectionSource = $0; panel = .models }) { service in
                 if store.configure(service) { warning = nil }
             }
         case .welcome, .models:
             ModelSettings(store: store, compact: mini, welcome: item == .welcome,
-                          resume: pending?.chat == chat.id) { connected in
+                          resume: pending?.chat == chat.id, source: connectionSource) { connected in
+                connectionSource = nil
                 seenGuide = true
                 let queued = pending
                 pending = nil
                 panel = nil
-                if connected, let queued, queued.chat == chat.id {
+                if connected, item == .welcome, queued == nil, store.library.projects.isEmpty {
+                    panel = .projectSetup
+                } else if connected, let queued, queued.chat == chat.id {
                     submit(retry: queued.retry, suggestion: queued.suggestion)
                 }
             }.background(palette.canvas)
@@ -386,7 +487,8 @@ struct ChatWindow: View {
                 Text(verbatim: chat.title)
                     .font(.system(size: 13, weight: .medium))
                     .lineLimit(1).truncationMode(.middle)
-                    .padding(.horizontal, 122)
+                    .padding(.leading, queueInHeader ? 86 : 122)
+                    .padding(.trailing, queueInHeader ? 166 : 122)
                     .help(chat.title)
                     .allowsHitTesting(false)
                 HStack(spacing: 0) {
@@ -428,6 +530,7 @@ struct ChatWindow: View {
 
     private var tools: some View {
         HStack(spacing: 1) {
+            if queueInHeader { queueBar }
             if !mini && folded {
                 IconControl(symbol: "square.and.pencil", title: tr("新对话"), size: buttonSize, action: store.newConversation)
             }
@@ -460,6 +563,7 @@ struct ChatWindow: View {
                 }
                 if mini { Button(tr("新对话"), action: store.newConversation) }
                 if chat.project != nil {
+                    Button(tr("项目常用操作…")) { panel = .projectActions }
                     Button(tr("新建独立对话"), action: store.create)
                 } else if chat.workspace != nil {
                     Button(tr("在此项目中新建对话"), action: store.createInProject)
@@ -477,7 +581,7 @@ struct ChatWindow: View {
                 ConversationActions(store: store, chat: chat, rename: rename, delete: { deleting = $0 })
                 Divider()
                 Button(tr("设置…")) { panel = .appearance }
-                Button(tr("模型与密钥…")) { panel = .models }.disabled(store.running(chat.id))
+                Button(tr("连接模型…")) { panel = .models }.disabled(store.running(chat.id))
             } label: {
                 Image(systemName: "ellipsis").frame(width: buttonSize, height: buttonSize).contentShape(Rectangle())
             }.menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: buttonSize)
@@ -497,14 +601,56 @@ struct ChatWindow: View {
                    failure: store.failures[chat.id], retry: { submit(retry: true) },
                    fork: store.fork, suggest: { submit(suggestion: $0) }, seed: insertStarter, addImage: { importing = true },
                    following: $following.transcriptFollow(for: chat.id) { store.library.selected },
-                   resizeFollowID: resizeFollowID)
+                   resizeFollowID: resizeFollowID,
+                   changes: chat.project.map { TurnReport.folder(store.installer, project: $0) },
+                   workspaceBusy: !store.workspaceRuns(for: chat).isEmpty ||
+                    recovery.edits.contains { $0.original.root.path == chat.workspace } ||
+                    recovery.rules.contains { $0.root.path == chat.workspace })
             .id(chat.id)
+    }
+
+    private var turnQueue: TurnQueue {
+        TurnQueue(messages: chat.queued ?? [], running: store.running(chat.id),
+                  compacting: store.tools[chat.id] == "压缩上下文", steering: store.steering)
+    }
+
+    private var queueInHeader: Bool {
+        mini && store.approvals[chat.id] != nil && !turnQueue.messages.isEmpty
+    }
+
+    private var queueBar: some View {
+        let item = chat
+        return QueueBar(queue: turnQueue, compact: mini, badgeOnly: queueInHeader, steer: { message in
+            guard let reply = item.messages.last?.id else { return }
+            store.steer(message.id, reply: reply)
+        }, edit: { message in
+            let current = drafts[item.id] ?? Draft()
+            guard current.text.isEmpty && current.images.isEmpty && current.files.isEmpty else {
+                warning = tr("请先处理输入框里的草稿。")
+                return
+            }
+            guard restored else { warning = tr("无法读取草稿，已保留原文件。"); return }
+            var next = recovery
+            next.drafts[item.id] = Draft(text: message.text, images: message.images, files: message.files ?? [])
+            do { try writer.flush(next, to: recoveryURL) }
+            catch { warning = tr("草稿保存失败，请检查磁盘空间。"); return }
+            if store.unqueue(message.id) {
+                drafts[item.id] = next.drafts[item.id]
+                warning = nil
+                typing = true
+            } else { try? writer.flush(recovery, to: recoveryURL) }
+        }, remove: { store.unqueue($0.id) }, resume: {
+            guard item.id == store.library.selected else { return }
+            withKey { store.resume(key: $0) }
+        }).id(item.id)
     }
 
     private func composer(for item: Conversation) -> some View {
         let condensed = mini && store.approvals[item.id] != nil
         return VStack(alignment: .leading, spacing: 8) {
-            if let request = store.approvals[item.id] {
+            if stopping.contains(item.id) {
+                HStack { ProgressView().controlSize(.small); Text(tr("正在停止…")) }
+            } else if let request = store.approvals[item.id] {
                 ToolApproval(request: request, compact: mini) { allow, choice in
                     store.decide(chat: item.id, request: request.id, allow: allow, choice: choice)
                 }.id(request.id)
@@ -514,26 +660,16 @@ struct ChatWindow: View {
                 let status = tool.hasPrefix(reviewing)
                     ? tr("AI 正在审核 %@", String(tool.dropFirst(reviewing.count)))
                     : tr("正在执行 ") + name
-                Label(status, systemImage: "wrench.and.screwdriver").font(.callout)
+                ToolProgress(status: status, compact: mini)
             }
             if !condensed {
                 if !store.installer.ready && !store.locked {
                     Button(tr("内置引擎异常，查看详情")) { panel = .pi }.buttonStyle(.link)
                 } else if !connected && !store.locked {
                     Button { panel = .models } label: {
-                        Label(tr("连接模型后即可发送"), systemImage: "key")
+                        Label(tr("连接模型后即可发送"), systemImage: "link")
                     }.buttonStyle(.link)
                 }
-                QueueBar(store: store, chat: item, edit: { message in
-                    let current = drafts[item.id] ?? Draft()
-                    guard current.text.isEmpty && current.images.isEmpty && current.files.isEmpty else {
-                        warning = tr("请先处理输入框里的草稿。"); return
-                    }
-                    if store.unqueue(message.id) {
-                        drafts[item.id] = Draft(text: message.text, images: message.images, files: message.files ?? [])
-                        typing = true
-                    }
-                }, resume: { withKey { store.resume(key: $0) } })
                 if let notice = store.compactionFailures[chat.id] {
                     Text(tr(notice)).font(.callout).foregroundStyle(palette.muted)
                 }
@@ -543,10 +679,10 @@ struct ChatWindow: View {
                 get: { drafts[item.id] ?? Draft() },
                 set: { drafts[item.id] = $0 }
             ), importing: $importing, typing: $typing, compact: mini, condensed: condensed,
-                     fastAvailable: store.fastAvailable, project: store.library.currentProject,
+                     fastAvailable: store.fastAvailable, connected: connected, project: store.library.currentProject,
                      mode: item.mode, setMode: store.setMode,
                      references: ordered.filter { $0.id != item.id && !$0.messages.isEmpty },
-                     policy: item.policy, setPolicy: store.setPolicy,
+                     policy: store.effectivePolicy(for: item), setPolicy: { store.setPolicy($0, for: item.id) },
                      running: store.running(item.id), palette: palette,
                      showConfiguration: {
                          if typing, let editor = desktop.window?.firstResponder as? NSTextView,
@@ -555,10 +691,16 @@ struct ChatWindow: View {
                          }
                          panel = .configuration
                      }, send: { submit() },
-                     stop: { store.stop(item.id) }, chat: item, runtime: store.installer,
+                     stop: {
+                         guard stopping.insert(item.id).inserted else { return }
+                         Task { @MainActor in
+                             await Task.yield()
+                             if store.running(item.id) { store.stop(item.id) }
+                             stopping.remove(item.id)
+                         }
+                     }, chat: item, runtime: store.installer,
                      command: quickCommand, append: enqueue,
-                     canSteer: store.tools[item.id] != "压缩上下文" &&
-                        !(item.queued ?? []).contains { store.steering.contains($0.id) })
+                     canSteer: turnQueue.canSteer)
                 .id(item.id)
         }.frame(maxWidth: mini ? .infinity : ChatLayout.column)
     }
@@ -609,7 +751,7 @@ struct ChatWindow: View {
         do {
             let key = try credential()
             guard !key.isEmpty else {
-                hasKey = false
+                connected = false
                 pending = (chat.id, retry, suggestion)
                 panel = .models
                 return

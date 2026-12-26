@@ -23,13 +23,18 @@ final class ModelDirectory {
     }
 
     func request(_ runtime: PiRuntime, account: String, provider: String = "", oauth: Bool = false,
-                 input: String, preferred: String) {
+                 input: String, preferred: String, onFailure: @escaping (String) -> Void = { _ in }) {
         let key = input.trimmingCharacters(in: .whitespacesAndNewlines)
         load(preferred: preferred) {
             let token = try oauth ? "" : (key.isEmpty ? Keychain.read(account) : key)
             guard oauth || !token.isEmpty else { throw SetupError("请先粘贴 API 密钥。") }
-            return try await runtime.availableModels(provider: provider, oauth: oauth, key: token,
-                                                      endpoint: provider.isEmpty ? account : nil)
+            do {
+                return try await runtime.availableModels(provider: provider, oauth: oauth, key: token,
+                                                         endpoint: provider.isEmpty ? account : nil)
+            } catch let error as SetupError {
+                if !Task.isCancelled && key.isEmpty { onFailure(error.key) }
+                throw error
+            }
         }
     }
 
@@ -59,7 +64,7 @@ struct DirectoryStatus: View {
     var body: some View {
         Group {
             switch phase {
-            case .waiting: Text(tr("完成鉴权后显示可用模型。"))
+            case .waiting: Text(tr("输入密钥后点「加载模型」。验证成功后，密钥保存在本机钥匙串。"))
             case .loading: ProgressView(tr("正在加载可用模型…")).controlSize(.small)
             case .empty: Text(tr("当前凭据下没有可用的对话模型。"))
             case .failed(let message): Text(message)

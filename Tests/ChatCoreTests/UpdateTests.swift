@@ -1,0 +1,101 @@
+import XCTest
+@testable import ChatCore
+
+final class UpdateTests: XCTestCase {
+    private func folder() throws -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        return root
+    }
+
+    func testStableTagsAndIndependentVersions() throws {
+        let version = try XCTUnwrap(ReleaseVersion("1.10.2"))
+        XCTAssertGreaterThan(version, try XCTUnwrap(ReleaseVersion("1.9.101")))
+        XCTAssertLessThan(version, try XCTUnwrap(ReleaseVersion("2.0.0")))
+        for bad in ["", "v1.2.3", "1.02.3", "0.-1.2", "1.2", "1.2.3\n", "1.2.3-beta", "1.2.3/../"] {
+            XCTAssertNil(ReleaseVersion(bad))
+        }
+        let prefix = "https://github.com/Yunz93/Mowen/releases/tag/v"
+        XCTAssertEqual(try UpdateFeed.releaseTag(XCTUnwrap(URL(string: prefix + "1.10.2"))), version)
+        for url in ["https://example.org/releases/tag/v2.0.0", prefix + "2.0.0-rc1", prefix + "2.0.0?other"] {
+            XCTAssertThrowsError(try UpdateFeed.releaseTag(XCTUnwrap(URL(string: url))))
+        }
+        let sha = String(repeating: "b", count: 64)
+        let line = Data("\(sha)  Mowen-1.10.2-universal.zip\n".utf8)
+        let app = try UpdateFeed.parse(line, product: .app, release: version)
+        XCTAssertEqual(app.version, version)
+        XCTAssertThrowsError(try UpdateFeed.parse(line, product: .app, release: XCTUnwrap(ReleaseVersion("1.10.3"))))
+        func parse(api: Int, digest: String) throws -> UpdatePackage {
+            let data = try JSONSerialization.data(withJSONObject: ["api": api, "version": "1.15.3", "sha256": digest])
+            return try UpdateFeed.parse(data, product: .engine, release: version)
+        }
+        let engine = try parse(api: PiRuntime.api, digest: sha)
+        XCTAssertEqual(engine.name, "Mowen-Pi-1.15.3-api\(PiRuntime.api)-universal.zip")
+        XCTAssertThrowsError(try parse(api: PiRuntime.api + 1, digest: sha))
+        XCTAssertThrowsError(try parse(api: PiRuntime.api, digest: "invalid"))
+    }
+
+    func testChecksumAndAtomicReplacement() throws {
+        let dir = try folder()
+        let old = dir.appendingPathComponent("current"), fresh = dir.appendingPathComponent("candidate")
+        try Data("old".utf8).write(to: old)
+        try Data("abc".utf8).write(to: fresh)
+        let sha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        try UpdateInstaller.checkDigest(fresh, expected: sha)
+        XCTAssertThrowsError(try UpdateInstaller.checkDigest(old, expected: sha))
+        XCTAssertThrowsError(try UpdateInstaller.exchange(dir.appendingPathComponent("missing"), with: old))
+        XCTAssertEqual(try String(contentsOf: old), "old")
+        try UpdateInstaller.exchange(fresh, with: old)
+        XCTAssertEqual(try String(contentsOf: old), "abc")
+        XCTAssertEqual(try String(contentsOf: fresh), "old")
+    }
+
+    func testUntrustedEngineCannotOverrideBundle() throws {
+        let root = try folder()
+        let version = try XCTUnwrap(ReleaseVersion("999.0.1"))
+        let invalid = root.appendingPathComponent("Untrusted.bundle")
+        try FileManager.default.createDirectory(at: invalid, withIntermediateDirectories: true)
+        try UpdateInstaller.installEngine(invalid, version: version, parent: root)
+        XCTAssertNil(UpdateInstaller.activeEngine(in: root))
+        let runtime = PiRuntime(parent: root)
+        XCTAssertTrue(runtime.isBundled)
+        XCTAssertEqual(runtime.activeVersion, PiRuntime.version)
+        try UpdateInstaller.restoreBundled(runtime: runtime)
+        XCTAssertNil(UpdateInstaller.activeEngine(in: root))
+    }
+
+    func testBundledUpdateArtifactsWhenProvided() throws {
+        guard let path = ProcessInfo.processInfo.environment["MOWEN_TEST_UPDATES"] else {
+            throw XCTSkip("Requires local test packages")
+        }
+        let base = URL(fileURLWithPath: path)
+        let version = try XCTUnwrap(ReleaseVersion(PiRuntime.version))
+        XCTAssertThrowsError(try UpdateInstaller.verify(base.appendingPathComponent("MowenPi.bundle"),
+                                                        product: .engine, version: version))
+        let manifest = base.appendingPathComponent("Mowen.app/Contents/Info.plist")
+        let info = try PropertyListSerialization.propertyList(from: Data(contentsOf: manifest), format: nil)
+        let app = try XCTUnwrap(ReleaseVersion((info as? [String: Any])?["CFBundleShortVersionString"] as? String ?? ""))
+        XCTAssertThrowsError(try UpdateInstaller.verify(base.appendingPathComponent("Mowen.app"), product: .app, version: app))
+        let signed = base.appendingPathComponent("signed/Mowen.app")
+        if FileManager.default.fileExists(atPath: signed.path) {
+            try UpdateInstaller.verify(signed, product: .app, version: app)
+            XCTAssertThrowsError(try UpdateInstaller.verify(signed, product: .engine, version: app))
+            XCTAssertThrowsError(try UpdateInstaller.verify(signed, product: .app, version: version))
+        }
+        let engine = base.appendingPathComponent("signed/MowenPi.bundle")
+        if FileManager.default.fileExists(atPath: engine.path) {
+            try UpdateInstaller.verify(engine, product: .engine, version: version)
+            XCTAssertThrowsError(try UpdateInstaller.verify(engine, product: .app, version: version))
+        }
+    }
+
+    func testLiveReleaseMetadataWhenRequested() async throws {
+        guard ProcessInfo.processInfo.environment["MOWEN_CHECK_RELEASE"] == "1" else {
+            throw XCTSkip("Live release check disabled")
+        }
+        let latest = try await UpdateFeed.latest()
+        let pi = try await UpdateFeed.package(for: .engine, release: latest)
+        print("Mowen", latest.value, "Pi", pi?.version.value ?? "no standalone package")
+    }
+}

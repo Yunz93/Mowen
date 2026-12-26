@@ -36,52 +36,144 @@ struct ToolSummary: View {
     }
 }
 
+struct TurnQueue {
+    let messages: [Message]
+    let running: Bool
+    let compacting: Bool
+    let steering: Set<UUID>
+
+    var canSteer: Bool {
+        running && !compacting && !messages.contains { steering.contains($0.id) }
+    }
+
+    func canSteer(_ message: Message) -> Bool {
+        canSteer && message.images.isEmpty && (message.files ?? []).isEmpty
+    }
+}
+
 struct QueueBar: View {
-    let store: ChatStore
-    let chat: Conversation
+    let queue: TurnQueue
+    let compact: Bool
+    let badgeOnly: Bool
+    let steer: (Message) -> Void
     let edit: (Message) -> Void
+    let remove: (Message) -> Void
     let resume: () -> Void
     @State private var open = false
     @Environment(\.inkPalette) private var palette
 
     var body: some View {
-        let messages = chat.queued ?? []
-        if let first = messages.first {
-            HStack {
+        if let first = queue.messages.first {
+            HStack(spacing: compact ? 6 : 9) {
                 Button { open.toggle() } label: {
-                    Label(tr("待发送 %@", String(messages.count)), systemImage: "text.line.first.and.arrowtriangle.forward")
-                }.popover(isPresented: $open) {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(messages) { message in
-                                HStack {
-                                    Text(verbatim: title(message)).lineLimit(3)
-                                    Spacer()
-                                    if store.steering.contains(message.id) {
-                                        Text(tr("补充中")).foregroundStyle(palette.muted)
-                                    } else {
-                                        IconControl(symbol: "pencil", title: tr("移回输入框编辑"), size: 25) {
-                                            open = false
-                                            edit(message)
-                                        }
-                                        IconControl(symbol: "xmark", title: tr("取消排队"), size: 25) { store.unqueue(message.id) }
-                                    }
-                                }
-                            }
-                        }.padding(12)
-                    }.frame(width: 282, height: min(260, CGFloat(messages.count) * 68 + 8))
-                        .inkOutline(WindowCorners.popover).presentationCornerRadius(WindowCorners.popover)
+                    HStack(spacing: 6) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "text.line.first.and.arrowtriangle.forward")
+                            Text(String(queue.messages.count)).monospacedDigit()
+                        }.foregroundStyle(palette.accent).fixedSize()
+                        if !badgeOnly {
+                            Text(verbatim: title(first)).lineLimit(1).truncationMode(.tail)
+                                .frame(maxWidth: compact ? 148 : 238, alignment: .leading)
+                            Image(systemName: "chevron.down").font(.caption2).foregroundStyle(palette.muted)
+                        }
+                    }.frame(minHeight: 26).contentShape(Rectangle())
                 }
-                Text(verbatim: title(first)).lineLimit(1).foregroundStyle(palette.muted)
+                .accessibilityLabel(tr("待发送 %@", String(queue.messages.count)))
+                .help(tr("查看待发送消息"))
+                .popover(isPresented: $open) { details }
+                if !badgeOnly {
+                    if !queue.running { resumeButton }
+                    else { guide(first) }
+                    if !compact { actions(first) }
+                }
+            }
+            .font(.callout).buttonStyle(.plain)
+            .padding(.leading, badgeOnly ? 3 : 10)
+            .padding(.trailing, badgeOnly ? 3 : compact ? 10 : 5)
+            .padding(.vertical, badgeOnly ? 0 : 4)
+            .background(palette.bubble, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(tr("待发送 %@", String(queue.messages.count))).font(.inkTitle(13))
                 Spacer()
-                if !store.running(chat.id) {
-                    Button(tr("继续发送"), action: resume)
+                if !queue.running { resumeButton }
+            }
+            InkRule()
+            ScrollView {
+                VStack(spacing: 4) {
+                    ForEach(queue.messages) { message in
+                        HStack(spacing: 5) {
+                            Text(verbatim: title(message)).lineLimit(3).help(title(message))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            guide(message)
+                            actions(message)
+                        }
+                        .frame(minHeight: 30)
+                    }
                 }
-            }.font(.callout).buttonStyle(.plain).foregroundStyle(palette.accent)
+            }.frame(height: min(254, CGFloat(queue.messages.count) * 54))
+        }
+        .font(.callout).buttonStyle(.plain).foregroundStyle(palette.ink)
+        .padding(13).frame(width: compact ? 294 : 360)
+        .background(palette.canvas)
+        .inkOutline(WindowCorners.popover).presentationCornerRadius(WindowCorners.popover)
+    }
+
+    private var resumeButton: some View {
+        Button(tr("继续发送")) { open = false; resume() }
+            .foregroundStyle(palette.accent).fixedSize()
+    }
+
+    @ViewBuilder
+    private func guide(_ message: Message) -> some View {
+        if queue.steering.contains(message.id) {
+            Text(tr("引导中")).font(.caption).foregroundStyle(palette.muted).fixedSize()
+        } else if queue.canSteer(message) {
+            Button(tr("引导")) { open = false; steer(message) }
+                .fontWeight(.medium).foregroundStyle(palette.accent).fixedSize()
+                .help(tr("将这条消息用于引导本轮"))
+        }
+    }
+
+    @ViewBuilder
+    private func actions(_ message: Message) -> some View {
+        if !queue.steering.contains(message.id) {
+            IconControl(symbol: "pencil", title: tr("移回输入框编辑"), size: 25) {
+                open = false
+                edit(message)
+            }
+            IconControl(symbol: "xmark", title: tr("取消排队"), size: 25) { remove(message) }
         }
     }
 
     private func title(_ message: Message) -> String {
         message.text.isEmpty ? message.files?.first?.name ?? tr("图片") : message.text
+    }
+}
+
+struct ToolProgress: View {
+    let status: String
+    let compact: Bool
+    @State private var began = Date()
+    @State private var expanded = false
+    var body: some View {
+        let parts = status.split(separator: "\n", maxSplits: 1)
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Label(String(parts.first ?? ""), systemImage: "wrench.and.screwdriver").lineLimit(1)
+                Text(began, style: .timer).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+                if parts.count == 2 {
+                    Button(expanded ? tr("收起") : tr("查看输出")) { expanded.toggle() }.buttonStyle(.link)
+                }
+            }.font(.callout)
+            if expanded && parts.count == 2 {
+                ScrollView { Text(verbatim: String(parts[1])).textSelection(.enabled).font(.inkCode(11)) }
+                    .frame(maxHeight: compact ? 52 : 100)
+            }
+        }.onChange(of: parts.first) { began = Date(); expanded = false }
     }
 }

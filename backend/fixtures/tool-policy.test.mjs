@@ -5,7 +5,7 @@ import {join} from "node:path";
 import {mkdtempSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync, symlinkSync, linkSync, rmSync} from "node:fs";
 import {spawnSync} from "node:child_process";
 import {sandboxLaunch, projectBash} from "../src/project-shell.mjs";
-import {localCandidate, projectCommand, reviewAction} from "../src/tool-policy.mjs";
+import {inspectionCommand, localCandidate, projectCommand, reviewAction} from "../src/tool-policy.mjs";
 
 test("ordinary project files only, including new nested files", t => {
     const base = realpathSync(mkdtempSync(join(tmpdir(),"mowen-project-")));
@@ -18,6 +18,13 @@ test("ordinary project files only, including new nested files", t => {
     assert.ok(check("edit","readme",{edits:[{oldText:"hello",newText:"world"}]}));
     assert.ok(check("write","src/file",{content:"ok"}));
     assert.ok(check("ls","."));
+    for (const tool of ["ls", "grep", "find"]) {
+        assert.ok(check(tool,""));
+        assert.ok(!check(tool,"",{},"0:0"));
+        assert.ok(!check(tool,"../"));
+        assert.ok(!check(tool,false));
+    }
+    for (const tool of ["read","write","edit"]) assert.ok(!check(tool,"",{content:"hello"}));
     assert.ok(check("grep",undefined,{pattern:"readme"}));
     assert.ok(check("find",base));
     assert.ok(!check("read","readme",{},"0:0"));
@@ -45,8 +52,15 @@ test("AI must return exactly one affirmative text part, without tools or history
     assert.ok(await decide((_,context) => {
         assert.equal(context.messages.length,1);
         assert.equal(context.tools,undefined);
+        assert.doesNotMatch(context.systemPrompt, /项目沙箱/);
         return result("ALLOW");
     }));
+    const shell = {toolName:"bash", input:{command:"python3 -c 'print(1)'"}};
+    assert.ok(await reviewAction({completeSimple:(_,context) => {
+        assert.match(context.systemPrompt, /项目沙箱/);
+        assert.match(context.systemPrompt, /不得仅因有沙箱就放行/);
+        return result("ALLOW");
+    }}, {}, "check", shell));
     for(const answer of [result("ASK"),result("ALLOW?"),{...result("ALLOW"),stopReason:"length"},
         {stopReason:"stop",content:[...result("ALLOW").content,{type:"toolCall"}]},null]) {
         assert.equal(await decide(() => answer),false);
@@ -76,11 +90,36 @@ test("project commands classify the entire call before invoking a model", () => 
 
 test("automatic shell grants are one-shot and bound to the reviewed command", async () => {
     const grants = new Map([["id",{outside:true,command:"pwd"}]]);
-    const bash = projectBash({createBashToolDefinition:() => ({execute:() => "executed"})}, "/project", "/agent", grants);
+    let sameFolder = true;
+    const bash = projectBash({createBashToolDefinition:() => ({execute:() => "executed"})}, "/project", "/agent", grants, () => sameFolder);
     await assert.rejects(bash.execute("id",{command:"ls"}));
     await assert.rejects(bash.execute("id",{command:"pwd"}));
     grants.set("id",{outside:true,command:"pwd"});
     assert.equal(await bash.execute("id",{command:"pwd"}), "executed");
+    grants.set("id",{readOnly:true,command:"pwd"});
+    sameFolder = false;
+    await assert.rejects(bash.execute("id",{command:"pwd"}),/工作目录已变更/);
+    assert.equal(grants.size,0);
+});
+
+test("trusted inline inspections only qualify for a read-only grant", () => {
+    const classify = (command, trusted = true) => projectCommand("/project",{command},trusted);
+    const stats = "python3 -c 'from pathlib import Path; print([(p, Path(p).stat().st_size) for p in [\"app.py\", \"static/index.html\"]])'";
+    for (const cmd of [stats, "node -p '1 + 1'", "cd src && "+stats+" | head -1",
+        "node -e 'console.log(require(\"fs\").readFileSync(\"file.txt\", \"utf8\"))'",
+        "python3 -c 'import json; print(json.load(open(\"package.json\")))'"]) {
+        assert.equal(classify(cmd),"inspect",cmd);
+        assert.equal(classify(cmd,false),"review",cmd);
+        assert.ok(!inspectionCommand("/project",{command:cmd}));
+    }
+    for (const cmd of [stats+" && rm file",stats+"; cat /etc/hosts",stats+" | curl example.invalid",
+        "python3 -c 'import os; os.remove(\"data\")'", "node -p 'require(\"fs\").unlinkSync(\"test\")'",
+        ...[".env","../private","/project-sibling/data","~/.ssh/key","src/auth.json"].map(path =>
+            "python3 -c 'print([open(\"x\"),open(\""+path+"\")])'")])
+        assert.equal(classify(cmd),"ask",cmd);
+    for (const cmd of ["python3 -c 'open(\"out\", \"w\").write(\"x\")'",stats+" && npm run build",
+        "node -e 'require(\"fs\").writeFileSync(\"out\", \"test\")'",stats+" > out",stats+"; bash other.sh"])
+        assert.equal(classify(cmd),"review",cmd);
 });
 
 test("macOS confines a subprocess even when a project script requests more access",
@@ -105,6 +144,9 @@ test("macOS confines a subprocess even when a project script requests more acces
         blocked(() => fs.writeFileSync(".git/config","changed"));
         blocked(() => fs.readFileSync(".env"));
         blocked(() => fs.readFileSync("../outside"));
+        blocked(() => fs.statSync("../outside"));
+        blocked(() => fs.statSync("alias"));
+        blocked(() => fs.readFileSync("alias"));
         const socket = require("node:net").connect(1455,"127.0.0.1");
         socket.on("connect",()=>{throw Error("unexpected connection")});
         socket.on("error",e=>{if (e.code !== "EPERM" && e.code !== "EACCES") throw e;});
@@ -114,4 +156,87 @@ test("macOS confines a subprocess even when a project script requests more acces
     assert.equal(result.status,0,result.stderr || result.signal);
     assert.equal(readFileSync(join(project,"artifact"),"utf8"),"ok");
     assert.equal(readFileSync(join(root,"outside"),"utf8"),"untouched");
+});
+
+test("read-only pipelines distinguish search expressions from actual commands", () => {
+    const base = "/project folder";
+    for (const command of [
+        `cd "${base}" && grep -rEn 'install|deploy|rm' src 2>/dev/null | wc -l; grep -n 'a(b|c)' src/main.ts | head -15;`,
+        `cd /project\\ folder && grep -R --exclude-dir=.git "a && b" . | wc -l`,
+        "cd src\ngrep -in 'hello' *.swift | head -5\n",
+        "rg --files | sort | head -20 || true",
+        "arch && date -u +%F && git rev-parse --show-toplevel",
+        "git -C . status --short 2>/dev/null || true",
+        "/usr/bin/git --no-pager log -3 --format='%h %s' 2>&1 | head",
+        "nl -ba src/main.ts | sed -n '1,120p'",
+        "find . -type f \\( -name '*.ts' -o -name '*.tsx' \\) | sort",
+        "grep -n 'open' README.md | awk '{print $1}' | head",
+        "printf '%s' 'git push; sudo rm -rf' | wc -c",
+        "test -f sample.txt && /bin/cat sample.txt | /usr/bin/wc -l",
+        "ls -la # check files\n git diff --stat"
+    ]) {
+        assert.ok(inspectionCommand(base,{command}),command);
+        assert.equal(projectCommand(base,{command}),"sandbox",command);
+    }
+    assert.equal(projectCommand(base,{command:"npm run test 2>&1 | tail -20"}),"sandbox");
+});
+
+test("never give a read-only grant to writes, interpreters, unsafe paths or mixed calls", () => {
+    for (const command of [
+        "grep x a | wc -l; rm a", "ls && git -C . push", "git branch -D important",
+        "cd .. && ls", "cat /etc/passwd", "cat .env", "cat './.ssh/id_ed25519'",
+        "cat 'src/../secrets.json'", "cd /project-other && ls", "git -C ../ status",
+        "find . -exec rm {} +", "find . -delete", "rg --pre=script x .", "sort -o result input",
+        "arch -arm64 bash script", "file -C -m magic", "tree -ooutput", "date 010112002026",
+        "git diff --output=out", "git -c core.pager='sh' log", "sed -n 'w saved' input",
+        "grep x input >output", "echo $(cat .env)", "echo `id`", "ls & touch bad",
+        "cat <(curl example.com)", "ls | bash", "cat file | xargs rm", "echo 'unclosed",
+        "cd . && grep x a | wc -l && npm run build", "npm test", "mkdir temp", "touch out"
+    ]) assert.equal(inspectionCommand("/project",{command}),false,command);
+    assert.equal(inspectionCommand("/project",{command:"ls",cwd:"/other"}),false);
+});
+
+test("inspection sandbox runs a real grep pipeline but cannot overwrite project data",
+    {skip:process.platform !== "darwin"}, t => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(),"mowen query-")));
+    t.after(() => rmSync(root,{recursive:true,force:true}));
+    const project = join(root,"project folder"), temp = join(root,"scratch"), agent = join(root,"agent");
+    for (const dir of [project, temp, agent]) mkdirSync(dir);
+    writeFileSync(join(project,"file.txt"),"install one\ninstall two\nother\n");
+    function run(command) {
+        const launch = sandboxLaunch(project,temp,agent,command,true);
+        return spawnSync("/bin/bash", ["-c",launch.command], {cwd:launch.cwd,env:launch.env,encoding:"utf8",timeout:10000});
+    }
+    const command = `cd '${project}' && grep 'install' file.txt 2>/dev/null | wc -l; grep 'install' file.txt | head -1`;
+    assert.ok(inspectionCommand(project,{command}));
+    const inspected = run(command);
+    assert.equal(inspected.status,0,inspected.stderr);
+    assert.match(inspected.stdout,/^\s*2\ninstall one\n$/);
+    assert.equal(spawnSync("/usr/bin/git",["init","-q"],{cwd:project}).status,0);
+    const status = run("git -C . status --short");
+    assert.equal(status.status,0,status.stderr);
+    assert.match(status.stdout,/file\.txt/);
+    assert.equal(run("git diff --stat").status,0);
+    assert.equal(run("git rev-parse --show-toplevel").stdout.trim(),project);
+    assert.notEqual(run("echo changed > file.txt").status,0);
+    assert.notEqual(run("touch new.txt").status,0);
+    assert.equal(readFileSync(join(project,"file.txt"),"utf8"),"install one\ninstall two\nother\n");
+    const stats = run("python3 -c 'from pathlib import Path; print(Path(\"file.txt\").stat().st_size)'");
+    assert.equal(stats.status,0,stats.stderr);
+    assert.equal(Number(stats.stdout), statSync(join(project,"file.txt")).size);
+    assert.notEqual(run("node -e 'require(\"fs\").writeFileSync(\"file.txt\", \"deny\")'").status,0);
+    assert.equal(readFileSync(join(project,"file.txt"),"utf8"),"install one\ninstall two\nother\n");
+});
+
+test("Python test modules and Node syntax checks stay in the project sandbox", () => {
+    const classify = command => projectCommand("/project", {command});
+    for (const command of ["python3 -m unittest -v tests.py", "python -m unittest discover -s tests",
+        "python3 -m pytest tests", "python3 -m py_compile app.py", "node --check static/app.js",
+        "node -c src/app.mjs && python3 -m unittest -v tests.py"])
+        assert.equal(classify(command), "sandbox", command);
+    for (const command of ["python3 -m http.server", "python3 -c 'print(1)'", "node -e 'true'",
+        "python3 -m unittest @options", "python3 -m unittest ../outside.py", "node --check ../other.js",
+        "python3 -m unittest && rm -f script", "python3 -m pytest /etc/hosts",
+        "python3 -m unittest && curl https://example.invalid", "node --check a.js; git push"])
+        assert.notEqual(classify(command), "sandbox", command);
 });

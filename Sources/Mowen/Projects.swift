@@ -117,7 +117,7 @@ struct ProjectHeading: View {
                     store.removeProject(project.id)
                 }) {
                     Text(verbatim: project.name).font(.inkTitle(14))
-                    Text(tr("将撤销文件夹信任，保留本地文件、对话及各自的工作目录。"))
+                    Text(tr("将撤销信任，清除本项目的检查点、变化记录和常用命令。保留项目文件、对话及工作目录。"))
                 }
             }
     }

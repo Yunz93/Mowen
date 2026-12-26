@@ -56,15 +56,15 @@ final class PiAgentTests: XCTestCase {
     }
 
     @MainActor
-    func testPolicyIsPerChatAndDefaultsToAlways() throws {
+    func testPolicyIsPerChatAndDefaultsToRequest() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = ChatStore(directory: dir)
         let first = store.library.selected
-        XCTAssertEqual(store.library.current.policy, .always)
+        XCTAssertEqual(store.library.current.policy, .request)
         store.setPolicy(.risk)
         store.create()
-        XCTAssertEqual(store.library.current.policy, .always)
+        XCTAssertEqual(store.library.current.policy, .request)
         store.setPolicy(.disabled)
         let reopened = ChatStore(directory: dir)
         XCTAssertEqual(reopened.library.current.policy, .disabled)

@@ -42,9 +42,20 @@ package final class ChatStore {
     private var active: Set<UUID> = []
     @ObservationIgnored private var polling: Task<Void, Never>?
 
-    package init(directory: URL) {
-        installer = PiRuntime(parent: directory)
-        if !dispatch(Command(op: "open", directory: directory.path, initial: library)) { locked = true }
+    package init(directory: URL, runtime: URL? = nil) {
+        installer = PiRuntime(parent: directory, runtime: runtime)
+        if runtime == nil && !backend.selectRuntime(installer) {
+            locked = true
+            return
+        }
+        guard dispatch(Command(op: "open", directory: directory.path, initial: library)) else {
+            locked = true
+            return
+        }
+        // A read-only application directory can block both SQLite and its revocation marker.
+        for project in library.projects where UserDefaults.standard.bool(forKey: revocationKey(project.id)) {
+            trustProject(project.id, trusted: false)
+        }
     }
 
     package func running(_ id: UUID) -> Bool { active.contains(id) }
@@ -63,7 +74,20 @@ package final class ChatStore {
     package func fork(_ reply: UUID) { dispatch(Command(op: "fork", id: reply)) }
     package func compact(key: String) { dispatch(Command(op: "compact", key: key)) }
     package func think(_ level: Thinking) { dispatch(Command(op: "thinking", thinking: level)) }
-    package func setPolicy(_ policy: ApprovalPolicy) { dispatch(Command(op: "policy", policy: policy)) }
+    private var fullAccess: Set<UUID> = []
+
+    package func effectivePolicy(for chat: Conversation) -> ApprovalPolicy {
+        fullAccess.contains(chat.id) ? .unrestricted : chat.policy
+    }
+
+    package func setPolicy(_ policy: ApprovalPolicy, for id: UUID? = nil) {
+        if policy == .unrestricted {
+            guard let id else { return }
+            dispatch(Command(op: "fullaccess", id: id))
+        } else if id == nil || id == library.selected {
+            dispatch(Command(op: "policy", policy: policy))
+        }
+    }
     package func decide(chat: UUID, request: UUID, allow: Bool, choice: Int? = nil) {
         dispatch(Command(op: "decide", id: chat, request: request, allow: allow, choice: choice))
     }
@@ -71,14 +95,24 @@ package final class ChatStore {
 
     @discardableResult
     package func addProject(_ directory: URL, trusted: Bool) -> Bool {
-        dispatch(Command(op: "addproject", directory: directory.path, trusted: trusted))
+        dispatch(Command(op: "addproject", directory: directory.path, trusted: trusted)) && storageError == nil
     }
+
+    private func revocationKey(_ id: UUID) -> String { "MowenPendingRevocation." + id.uuidString }
 
     package func trustProject(_ id: UUID, trusted: Bool) {
-        dispatch(Command(op: "trustproject", id: id, trusted: trusted))
+        let key = revocationKey(id)
+        if !trusted { UserDefaults.standard.set(true, forKey: key) }
+        if dispatch(Command(op: "trustproject", id: id, trusted: trusted)), storageError == nil {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
     }
 
-    package func removeProject(_ id: UUID) { dispatch(Command(op: "removeproject", id: id)) }
+    package func removeProject(_ id: UUID) {
+        if dispatch(Command(op: "removeproject", id: id)), storageError != nil {
+            UserDefaults.standard.set(true, forKey: revocationKey(id))
+        }
+    }
     package func projectChat(_ id: UUID) { dispatch(Command(op: "projectchat", id: id)) }
     package func createInProject() {
         if let project = library.current.project { projectChat(project) }
@@ -96,6 +130,11 @@ package final class ChatStore {
     package func enqueue(text: String, images: [Data], files: [Attachment], steer: Bool) -> Bool {
         dispatch(Command(op: "append", text: text, images: images, files: files, steer: steer))
     }
+    @discardableResult
+    package func steer(_ id: UUID, reply: UUID) -> Bool {
+        dispatch(Command(op: "steer", id: id, reply: reply))
+    }
+
     @discardableResult
     package func unqueue(_ id: UUID) -> Bool { dispatch(Command(op: "unqueue", id: id)) }
     package func resume(key: String) { dispatch(Command(op: "resume", key: key)) }
@@ -148,7 +187,19 @@ package final class ChatStore {
                 return false
             }
             if let available = response.fastAvailable { fastAvailable = available }
-            if let snapshot = response.library { library = snapshot }
+            if let selected = response.selected { library.selected = selected }
+            if var snapshot = response.library {
+                if let order = response.order {
+                    var existing = Dictionary(uniqueKeysWithValues: library.chats.map { ($0.id, $0) })
+                    for chat in snapshot.chats { existing[chat.id] = chat }
+                    snapshot.chats = try order.map { id in
+                        guard let chat = existing[id] else { throw CocoaError(.coderReadCorrupt) }
+                        return chat
+                    }
+                }
+                fullAccess = response.fullAccess ?? []
+                library = snapshot
+            }
             for update in updates {
                 guard let index = library.chats.firstIndex(where: { $0.id == update.chat }),
                       library.chats[index].messages.last?.id == update.reply else { continue }
@@ -187,7 +238,7 @@ package final class ChatStore {
             return true
         } catch {
             locked = true
-            storageError = tr("无法读取后端数据，已停止写入。请检查 chats.json。")
+            storageError = tr("无法读取后端数据，已停止写入。请检查 chats.sqlite 和旧版 chats.json。")
             return false
         }
     }

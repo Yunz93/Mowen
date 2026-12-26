@@ -51,11 +51,16 @@ package struct Attachment: Codable, Equatable {
 }
 
 package enum ApprovalPolicy: String, Codable, CaseIterable {
-    case always, ai, risk, disabled
+    case request, ai, unrestricted, always, risk, disabled
+
+    package static let custom: [Self] = [.always, .risk, .disabled]
+    package var isCustom: Bool { Self.custom.contains(self) }
 
     package var label: String {
         switch self {
-        case .always: return tr("请求批准")
+        case .request: return tr("请求批准")
+        case .unrestricted: return tr("完全访问")
+        case .always: return tr("每次询问")
         case .ai: return tr("替我批准")
         case .risk: return tr("按风险询问")
         case .disabled: return tr("禁用工具")
@@ -64,7 +69,8 @@ package enum ApprovalPolicy: String, Codable, CaseIterable {
 
     package var symbol: String {
         switch self {
-        case .always: return "hand.raised"
+        case .request, .always: return "hand.raised"
+        case .unrestricted: return "exclamationmark.shield"
         case .ai: return "checkmark.shield"
         case .risk: return "shield.lefthalf.filled"
         case .disabled: return "shield.slash"
@@ -113,7 +119,7 @@ package enum ToolMode: String, CaseIterable, Codable {
         case .chat: return tr("纯聊天")
         case .read: return tr("只读")
         case .standard: return tr("默认工具")
-        case .full: return tr("完整工具")
+        case .full: return tr("含检索工具")
         }
     }
 }
@@ -140,7 +146,7 @@ package struct Conversation: Identifiable, Codable, Equatable {
     package var parent: UUID?
     package var supervisor: UUID?
     package var queued: [Message]?
-    package var policy: ApprovalPolicy = .always
+    package var policy: ApprovalPolicy = .request
 
     package init(service: Service = Service.presets[0]) {
         id = UUID()

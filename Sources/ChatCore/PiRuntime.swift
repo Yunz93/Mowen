@@ -15,12 +15,15 @@ package struct PiCatalog: Decodable {
 
 package struct PiRuntime {
     package static let version = "1.11.0"
+    package static let api = 1
+    package let activeVersion: String
+    package var isBundled: Bool { activeVersion == Self.version }
     let parent: URL
     let destination: URL
     package var agent: URL { parent.appendingPathComponent("Agent") }
     package var ready: Bool {
         FileManager.default.isExecutableFile(atPath: destination.appendingPathComponent("bin/node").path)
-            && installedVersion == Self.version
+            && installedVersion == activeVersion
     }
     package var installedVersion: String? {
         try? PackageInfo.load(destination.appendingPathComponent("node_modules/@earendil-works/pi-coding-agent")).version
@@ -28,7 +31,19 @@ package struct PiRuntime {
 
     init(parent: URL, runtime: URL? = nil) {
         self.parent = parent
-        destination = runtime ?? Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Pi")
+        if runtime == nil, let selected = UpdateInstaller.activeEngine(in: parent) {
+            destination = selected.url
+            activeVersion = selected.version.value
+        } else {
+            destination = runtime ?? Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Pi")
+            activeVersion = Self.version
+        }
+    }
+
+    init(probe: URL, runtime: URL, version: ReleaseVersion) {
+        parent = probe
+        destination = runtime
+        activeVersion = version.value
     }
 
     package func process(_ operation: String, _ value: String = "", directory: URL? = nil) throws -> Process {

@@ -25,6 +25,10 @@ struct Transcript: View {
     let addImage: () -> Void
     @Binding var following: Bool
     let resizeFollowID: UUID
+    var changes: URL? = nil
+    var workspaceBusy = false
+    @State private var pageSize = 60
+    @AppStorage(MessageFontSize.key) private var fontSize = MessageFontSize.automatic
 
     var body: some View {
         if chat.messages.isEmpty {
@@ -38,13 +42,20 @@ struct Transcript: View {
             ScrollViewReader { reader in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(chat.messages) { message in
+                        if chat.messages.count > pageSize {
+                            Button(tr("加载更早消息")) { pageSize += 60 }.buttonStyle(.link)
+                        }
+                        ForEach(chat.messages.suffix(pageSize)) { message in
                             let last = chat.messages.last?.id == message.id
                             MessageRow(message: message, palette: palette, streaming: last && running,
                                        compact: compact, failure: last ? failure : nil,
                                        retry: last && !running ? retry : nil,
-                                       fork: { fork(message.id) }, suggest: suggest)
+                                       fork: { fork(message.id) }, suggest: suggest, fontSize: fontSize)
                                 .padding(.top, message.role == .user ? (compact ? 22 : 26) : (compact ? 12 : 14))
+                            if message.role == .assistant, let changes, let path = chat.workspace, !last || !running {
+                                TurnChanges(folder: changes, root: URL(fileURLWithPath: path, isDirectory: true),
+                                            reply: message.id, compact: compact, busy: workspaceBusy)
+                            }
                         }
                         Color.clear.frame(height: compact ? 14 : 20).id("end")
                             .onAppear { following = true }
@@ -57,7 +68,10 @@ struct Transcript: View {
                 }
                 .onAppear { following = true; reader.scrollTo("end", anchor: .bottom) }
                 .onChange(of: chat.messages.last?.id) { following = true; reader.scrollTo("end", anchor: .bottom) }
-                // The approval panel reduces the viewport, and actions appear only after streaming.
+                // Keep the latest reply visible on reflow only when the reader was at the bottom.
+                .onChange(of: fontSize) {
+                    if following { reader.scrollTo("end", anchor: .bottom) }
+                }
                 .onChange(of: approvalID) {
                     if following { reader.scrollTo("end", anchor: .bottom) }
                 }
@@ -116,7 +130,7 @@ private struct Suggestion: View {
     }
 }
 
-private struct MessageRow: View {
+struct MessageRow: View {
     let message: Message
     let palette: Palette
     let streaming: Bool
@@ -125,6 +139,7 @@ private struct MessageRow: View {
     let retry: (() -> Void)?
     let fork: () -> Void
     let suggest: (String) -> Void
+    var fontSize = MessageFontSize.automatic
     @State private var copied = false
     @State private var hovered = false
     @FocusState private var menuFocused: Bool
@@ -160,9 +175,7 @@ private struct MessageRow: View {
                     }
                 }
                 if !message.text.isEmpty {
-                    Text(verbatim: message.text)
-                        .font(.system(size: compact ? 14 : 15)).lineSpacing(compact ? 4 : 6)
-                        .textSelection(.enabled)
+                    MessageMarkdown(text: message.text, compact: compact, fontSize: fontSize, streaming: streaming).equatable()
                         .padding(.vertical, compact ? 8 : 10).padding(.horizontal, compact ? 12 : 15)
                         .background(palette.bubble, in: UnevenRoundedRectangle(
                             topLeadingRadius: compact ? 15 : 18, bottomLeadingRadius: compact ? 15 : 18,
@@ -174,8 +187,7 @@ private struct MessageRow: View {
                     ToolSummary(steps: steps)
                 }
                 if !message.text.isEmpty {
-                    Answer(text: message.text, compact: compact)
-                        .textSelection(.enabled)
+                    MessageMarkdown(text: message.text, compact: compact, fontSize: fontSize, streaming: streaming).equatable()
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.trailing, controls == .hoverMenu || controls == .retryLink ? MiniLayout.menuWidth : 0)
                         .overlay(alignment: .topTrailing) {
@@ -271,35 +283,5 @@ private struct MessageRow: View {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(message.text, forType: .string)
         copied = true
-    }
-}
-
-private struct Answer: View {
-    let text: String
-    let compact: Bool
-    @Environment(\.inkPalette) private var palette
-
-    var body: some View {
-        let blocks = ReplyBlock.parse(text, splitParagraphs: true)
-        VStack(alignment: .leading, spacing: compact ? 8 : 10) {
-            ForEach(blocks.indices, id: \.self) { index in
-                switch blocks[index] {
-                case .body(let body):
-                    inline(body).font(.system(size: compact ? 14 : 15)).lineSpacing(compact ? 4 : 6)
-                case .heading(let heading):
-                    inline(heading).font(.inkTitle(compact ? 16 : 19))
-                case .code(let code):
-                    ScrollView(.horizontal) {
-                        Text(verbatim: code).font(.inkCode(compact ? 12 : 13)).lineSpacing(4).padding(12)
-                    }.frame(maxWidth: .infinity, alignment: .leading).inkSurface()
-                }
-            }
-        }
-    }
-
-    private func inline(_ string: String) -> Text {
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        if let formatted = try? AttributedString(markdown: string, options: options) { return Text(formatted) }
-        return Text(verbatim: string)
     }
 }

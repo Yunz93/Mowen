@@ -14,6 +14,7 @@ struct Command: Encodable {
     var files: [Attachment]?
     var thinking: Thinking?
     var request: UUID?
+    var reply: UUID?
     var allow: Bool?
     var choice: Int?
     var policy: ApprovalPolicy?
@@ -30,9 +31,10 @@ package struct ToolRequest: Decodable, Equatable, Identifiable {
     package let detail: String
     package let options: [String]?
     package let isExtension: Bool
+    package var sandboxed: Bool? = nil
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, detail, options
+        case id, name, detail, options, sandboxed
         case isExtension = "extension"
     }
 }
@@ -50,6 +52,9 @@ struct Response: Decodable {
     let usage: [String: SessionUsage]?
     let verified: Bool?
     let library: Library?
+    let order: [UUID]?
+    let selected: UUID?
+    let fullAccess: Set<UUID>?
     let fastAvailable: Bool?
     let active: Set<UUID>?
     let steering: Set<UUID>?
@@ -63,6 +68,10 @@ struct Response: Decodable {
 @MainActor
 final class Bridge {
     private let handle = mowen_new()
+
+    func selectRuntime(_ runtime: PiRuntime) -> Bool {
+        runtime.destination.path.withCString { mowen_select_pi_runtime($0) == 1 }
+    }
 
     func call(_ command: Command) throws -> Response {
         let data = try JSONEncoder().encode(command)

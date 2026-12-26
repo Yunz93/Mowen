@@ -9,10 +9,23 @@ struct InspectorGit: View {
     @Environment(\.inkPalette) private var palette
     @State private var pending: WorkspaceGit.Action?
     @State private var needsRefresh = false
+    @State private var parent: URL?
+    @State private var useParent = false
+    @StateObject private var parentReview = ReviewSession()
 
     var body: some View {
+        if useParent, let parent {
+            VStack(alignment: .leading) {
+                Button(tr("返回项目目录")) { useParent = false; refresh() }.buttonStyle(.link)
+                Text(tr("Git 操作范围：%@", parent.path)).font(.caption).foregroundStyle(.orange)
+                ParentRepository(root: parent, revision: revision, review: parentReview, insert: insert)
+            }.padding(.top, 8)
+        } else { content }
+    }
+
+    private var content: some View {
         let summary = review.summary
-        ScrollView {
+        return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Label(summary?.displayBranch ?? "Git", systemImage: "arrow.triangle.branch")
@@ -71,8 +84,14 @@ struct InspectorGit: View {
                         }.disabled(review.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 } else if review.loaded && review.error == nil {
-                    Text(tr("当前文件夹没有 Git 仓库。")).foregroundStyle(palette.muted)
-                    Button(tr("初始化仓库…")) { pending = .initialize }
+                    if let parent {
+                        Text(tr("当前项目位于已有仓库内。"))
+                        Text(verbatim: parent.path).font(.caption).textSelection(.enabled)
+                        Button(tr("查看整个仓库")) { useParent = true }
+                    } else {
+                        Text(tr("当前文件夹没有 Git 仓库。")).foregroundStyle(palette.muted)
+                        Button(tr("初始化仓库…")) { pending = .initialize }
+                    }
                 }
             }.padding(InkLayout.inset).disabled(review.busy)
         }
@@ -114,6 +133,7 @@ struct InspectorGit: View {
                 do { return (try git.summary(), failure) }
                 catch { return (nil, error.localizedDescription) }
             }.value
+            parent = result.0 == nil ? git.enclosingRepository : nil
             review.update(result.0)
             review.error = result.1
             if case .commit(let submitted, _) = action, review.error == nil, review.message == submitted {
@@ -121,6 +141,17 @@ struct InspectorGit: View {
             }
             review.busy = false
         }
+    }
+}
+
+private struct ParentRepository: View {
+    let root: URL
+    let revision: UUID
+    let review: ReviewSession
+    let insert: (String) -> Void
+
+    var body: some View {
+        AnyView(InspectorGit(git: WorkspaceGit(root: root), revision: revision, review: review, insert: insert))
     }
 }
 

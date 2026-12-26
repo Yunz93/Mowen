@@ -1,14 +1,12 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::HashSet, fs, io::ErrorKind, os::unix::fs::DirBuilderExt, path::Path,
-    time::SystemTime,
-};
+use std::{collections::HashSet, fs, io::ErrorKind, path::Path, time::SystemTime};
 use uuid::Uuid;
 
 pub type Result<T> = std::result::Result<T, &'static str>;
-const CORRUPT: &str = "历史记录损坏，已停止写入。请检查 chats.json。";
-const WRITE: &str = "无法保存对话，请检查磁盘空间和目录权限。";
+pub(crate) const CORRUPT: &str =
+    "历史记录损坏，已停止写入。请检查 chats.sqlite 和旧版 chats.json。";
+pub(crate) const WRITE: &str = "无法保存对话，请检查磁盘空间和目录权限。";
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub struct Catalog {
@@ -191,7 +189,8 @@ pub enum Thinking {
 #[serde(rename_all = "lowercase")]
 pub enum ApprovalPolicy {
     #[default]
-    Always,
+    Always, // Keep legacy chats without a policy on per-call approval.
+    Request,
     Ai,
     Risk,
     Disabled,
@@ -259,7 +258,7 @@ impl Chat {
             parent: None,
             usage: None,
             thinking: service.thinking_levels()[0].clone(),
-            policy: ApprovalPolicy::Always,
+            policy: ApprovalPolicy::Request,
             fast: false,
             updated: now(),
             messages: vec![],
@@ -312,6 +311,11 @@ impl Library {
             Err(e) if e.kind() == ErrorKind::NotFound => initial,
             Err(_) => return Err("无法打开对话文件，请检查权限。"),
         };
+        library.validate()
+    }
+
+    pub fn validate(self) -> Result<Self> {
+        let library = self;
         let mut projects = std::collections::HashMap::new();
         let mut directories = HashSet::new();
         for project in &library.projects {
@@ -356,21 +360,6 @@ impl Library {
             return Err(CORRUPT);
         }
         Ok(library)
-    }
-
-    pub fn save(&self, file: &Path) -> Result<()> {
-        let directory = file.parent().ok_or(WRITE)?;
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(directory)
-            .map_err(|_| WRITE)?;
-        let mut temp = tempfile::NamedTempFile::new_in(directory).map_err(|_| WRITE)?;
-        let data = serde_json::to_vec(self).map_err(|_| WRITE)?;
-        std::io::Write::write_all(&mut temp, &data).map_err(|_| WRITE)?;
-        temp.as_file().sync_all().map_err(|_| WRITE)?;
-        temp.persist(file).map_err(|_| WRITE)?;
-        Ok(())
     }
 
     pub fn chat(&mut self, id: Uuid) -> Result<&mut Chat> {

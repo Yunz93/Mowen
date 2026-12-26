@@ -19,6 +19,8 @@ pub struct Approval {
     pub options: Option<Vec<String>>,
     #[serde(default)]
     pub extension: bool,
+    #[serde(default)]
+    pub sandboxed: bool,
 }
 
 #[derive(Serialize, Default)]
@@ -41,6 +43,7 @@ pub enum Event {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 enum Frame {
+    Heartbeat,
     Delta { text: String },
     Approval(Approval),
     Dismiss { id: Uuid },
@@ -77,7 +80,7 @@ pub fn body(chat: &Chat, compact: bool) -> Value {
             messages.push(json!({"role":m.role,"text":m.text,"images":m.images,"files":m.files}));
         }
     }
-    json!({"workspace":chat.workspace,"project":chat.project.is_some(),"endpoint":chat.service.endpoint,"model":chat.service.model,
+    json!({"workspace":chat.workspace,"project":chat.project.is_some(),"projectID":chat.project,"endpoint":chat.service.endpoint,"model":chat.service.model,
            "fast":chat.fast && chat.service.supports_fast(),"thinking":chat.thinking,"policy":chat.policy,"mode":chat.mode,"catalog":chat.service.catalog,
            "compact":compact,"completed":completed,"parent":chat.parent,"reply":chat.messages.last().map(|m|m.id),"messages":messages})
 }
@@ -102,21 +105,27 @@ fn reason(code: &str) -> &'static str {
     }
 }
 
-// The child starts in its own process group. Stop also cancels any running tool subprocess.
-struct Group(i32);
-impl Drop for Group {
+// Keep ownership of the child until Pi has had time to reap detached tools.
+impl Drop for Worker {
     fn drop(&mut self) {
-        // SAFETY: positive pid from a child we just spawned in a dedicated group.
-        if self.0 > 1 {
-            unsafe {
-                libc::kill(-self.0, libc::SIGKILL);
+        let Some(pid) = self.child.id() else { return };
+        // SAFETY: the child is unreaped and owns a dedicated process group.
+        unsafe {
+            libc::kill(pid as i32, libc::SIGTERM);
+        }
+        for _ in 0..60 {
+            if matches!(self.child.try_wait(), Ok(Some(_))) {
+                return;
             }
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        unsafe {
+            libc::kill(-(pid as i32), libc::SIGKILL);
         }
     }
 }
 
 struct Worker {
-    _group: Group,
     child: tokio::process::Child,
     input: tokio::process::ChildStdin,
     output: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
@@ -126,15 +135,20 @@ struct Worker {
 #[derive(Default, Clone)]
 pub struct Slot(std::sync::Arc<tokio::sync::Mutex<Option<Worker>>>);
 
+// Selected once by the native host. Never take executable paths from a
+// conversation, project, extension or inherited environment.
+static RUNTIME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+pub fn select_runtime(path: PathBuf) -> bool {
+    path.is_absolute() && RUNTIME.get_or_init(|| path.clone()) == &path
+}
+
 impl Worker {
     fn launch(root: &std::path::Path, chat: Uuid, workspace: Option<&str>) -> Result<Self> {
         #[cfg(test)]
         let runtime = root.join("Pi");
         #[cfg(not(test))]
-        let runtime = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent()?.parent().map(|dir| dir.join("Resources/Pi")))
-            .ok_or(MISSING)?;
+        let runtime = RUNTIME.get().ok_or(MISSING)?.clone();
         let cwd = if let Some(selected) = workspace {
             let path = PathBuf::from(selected);
             if !path.is_dir() || path.canonicalize().ok().as_ref() != Some(&path) {
@@ -173,11 +187,9 @@ impl Worker {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|_| MISSING)?;
-        let _group = Group(child.id().ok_or(INVALID)? as i32);
         let input = child.stdin.take().ok_or(INVALID)?;
         let output = BufReader::new(child.stdout.take().ok_or(INVALID)?).lines();
         Ok(Self {
-            _group,
             child,
             input,
             output,
@@ -220,6 +232,7 @@ impl Worker {
                 line = output.next_line() => line.map_err(|_| INVALID)?.ok_or(INVALID)?,
             };
             let event = match serde_json::from_str::<Frame>(&line).map_err(|_| INVALID)? {
+                Frame::Heartbeat => continue,
                 Frame::Delta { text } => Event::Delta(text),
                 Frame::Tool { name } => Event::Tool(name),
                 Frame::Step(step) => Event::Step(step),
@@ -252,6 +265,10 @@ impl Worker {
 }
 
 impl Slot {
+    pub fn idle(&self) -> Option<tokio::time::Instant> {
+        self.0.try_lock().ok()?.as_ref().map(|w| w.idle_since)
+    }
+
     async fn turn(
         &self,
         root: PathBuf,
@@ -279,7 +296,7 @@ impl Slot {
             *slot = Some(worker);
             let weak = std::sync::Arc::downgrade(&self.0);
             tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_secs(600)).await;
+                tokio::time::sleep(Duration::from_secs(120)).await;
                 if let Some(slot) = weak.upgrade() {
                     if let Ok(mut idle) = slot.try_lock() {
                         if idle.as_ref().is_some_and(|w| w.idle_since == now) {
@@ -302,7 +319,21 @@ pub async fn run(
     tx: Sender<Event>,
     controls: tokio::sync::mpsc::Receiver<Value>,
 ) {
+    let watch = if request["project"] == true {
+        let base = root.clone();
+        let descriptor = json!({"projectID":request["projectID"],"reply":request["reply"],
+            "workspace":request["workspace"],"mode":request["mode"],"compact":request["compact"],"policy":request["policy"]});
+        tokio::task::spawn_blocking(move || crate::changes::Watch::begin(&base, &descriptor))
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
     request["key"] = Value::String(key);
     let result = slot.turn(root, chat, request, &tx, controls).await;
+    if let Some(watch) = watch {
+        let _ = tokio::task::spawn_blocking(move || watch.finish()).await;
+    }
     let _ = tx.send(Event::End(result)).await;
 }

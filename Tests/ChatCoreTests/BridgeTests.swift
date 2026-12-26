@@ -95,7 +95,7 @@ final class BridgeTests: XCTestCase {
         store.select(id)
         XCTAssertEqual(store.library.current.messages.count, 2)
         XCTAssertEqual(store.library.current.messages.first?.images, [Data([42])])
-        XCTAssertFalse(try String(contentsOf: file).contains("private-test-key"))
+        XCTAssertNil(try Data(contentsOf: directory.appendingPathComponent("chats.sqlite")).range(of: Data("private-test-key".utf8)))
         store.retry(key: "key")
         store.delete(id)
         XCTAssertFalse(store.running(id))

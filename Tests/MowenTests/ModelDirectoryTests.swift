@@ -58,10 +58,202 @@ final class ModelDirectoryTests: XCTestCase {
         let store = ChatStore(directory: folder)
         defer { store.shutdown() }
         for compact in [false,true] {
-            let view = PiCatalogView(store:store,compact:compact,back:{},finish:{_ in})
-            let size = NSHostingView(rootView:view).fittingSize
-            XCTAssertEqual(size.width,compact ? 326 : 480,accuracy:1)
-            XCTAssertEqual(size.height,compact ? 356 : 480,accuracy:1)
+            for welcome in [true, false] {
+                let view = ModelSettings(store: store, compact: compact, welcome: welcome, resume: false, finish: { _ in })
+                let size = NSHostingView(rootView: view).fittingSize
+                XCTAssertEqual(size.width, compact ? 326 : 480, accuracy: 1)
+                XCTAssertEqual(size.height, compact ? 356 : 480, accuracy: 1)
+            }
+        }
+    }
+
+    func testProvidersOfferOnlySupportedMethodsAndKeepLegacyKeysSeparate() {
+        let both = PiCatalog.Vendor(id: "openai", name: "OpenAI", oauth: true, apiKey: true, signed: false)
+        let login = PiCatalog.Vendor(id: "openai-codex", name: "OpenAI Codex", oauth: true, apiKey: false, signed: false)
+        let key = PiCatalog.Vendor(id: "deepseek", name: "DeepSeek", oauth: false, apiKey: true, signed: false)
+        let signed = PiCatalog.Vendor(id: "anthropic", name: "Anthropic", oauth: true, apiKey: true, signed: true)
+        let catalog = PiCatalog(providers: [login, both, key, signed])
+        let choices = ConnectionProvider.list(catalog, saved: Service.presets + Service.presets)
+        XCTAssertEqual(choices.filter { $0.id == "openai" }.count, 1)
+        XCTAssertEqual(choices.first { $0.id == "openai" }?.methods, [.oauth, .apiKey, .compatible])
+        XCTAssertEqual(choices.first { $0.id == login.id }?.methods, [.oauth])
+        XCTAssertEqual(choices.first { $0.id == key.id }?.methods, [.apiKey, .compatible])
+        XCTAssertEqual(choices.first { $0.id == signed.id }?.methods, [.oauth, .apiKey])
+        XCTAssertEqual(choices.last?.methods, [.compatible])
+        XCTAssertEqual(choices.first { $0.id == "openai" }?.preferred(for: Service.presets[1]), .compatible)
+    }
+
+    @MainActor
+    func testReopeningOAuthModelReadsPiSessionWithoutAKey() async throws {
+        guard let path = ProcessInfo.processInfo.environment["MOWEN_PI_RUNTIME"] else { throw XCTSkip("Requires embedded Pi") }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = ChatStore(directory: folder, runtime: URL(fileURLWithPath: path))
+        defer { store.shutdown() }
+        let catalog = try await store.installer.catalog()
+        let vendor = try XCTUnwrap(catalog.providers.first { $0.id == "openai" && $0.oauth })
+        let entry = PiCatalog.Entry(id: "test", name: "test", endpoint: "https://example.org", levels: [.off], images: false)
+        let service = Service(vendor: vendor, entry: entry, oauth: true)
+        XCTAssertTrue(store.configure(service))
+        for compact in [false, true] {
+            store.setSignedIn(true, provider: vendor.id)
+            let view = ModelSettings(store: store, compact: compact, welcome: false, resume: false) { _ in
+                XCTFail("Opening a connection should not verify or dismiss it")
+            }
+            let scheme: ColorScheme = compact ? .dark : .light
+            let palette = Palette(scheme, accent: .clay, glass: false)
+            let host = NSHostingView(rootView: view.environment(\.colorScheme, scheme)
+                .environment(\.inkPalette, palette).foregroundStyle(palette.ink))
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: .borderless,
+                                  backing: .buffered, defer: false)
+            window.contentView = host
+            defer { window.contentView = nil }
+            host.layoutSubtreeIfNeeded()
+            let deadline = ContinuousClock.now + .seconds(6)
+            while store.signedIn(service) == true && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            XCTAssertEqual(store.signedIn(service), false)
+            if let directory = ProcessInfo.processInfo.environment["MOWEN_OAUTH_PREVIEW"] {
+                try await Task.sleep(for: .milliseconds(300))
+                host.layoutSubtreeIfNeeded()
+                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("oauth-\(compact).png"))
+            }
+        }
+    }
+}
+
+extension ModelDirectoryTests {
+    private func temporaryFolder() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("Agent"), withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        return folder
+    }
+
+    private func login(in folder: URL, account: String, refresh: String = "sample-refresh") throws {
+        let data: [String: Any] = ["openai": ["type": "oauth", "accountId": account, "access": "sample-access",
+                                               "refresh": refresh, "expires": 4_102_444_800_000] as [String: Any]]
+        try JSONSerialization.data(withJSONObject: data).write(to: folder.appendingPathComponent("Agent/auth.json"))
+    }
+
+    private func model(_ id: String, oauth: Bool = true) -> Service {
+        let vendor = PiCatalog.Vendor(id: "openai", name: "OpenAI", oauth: true, apiKey: true, signed: true)
+        let entry = PiCatalog.Entry(id: id, name: id, endpoint: "https://api.openai.com/v1",
+                                    levels: [.off, .low, .medium, .high], images: true)
+        return Service(vendor: vendor, entry: entry, oauth: oauth)
+    }
+
+    @MainActor
+    func testOnlyVerifiedModelsSurviveReopeningAndCredentialChanges() throws {
+        let folder = try temporaryFolder()
+        let store = ChatStore(directory: folder)
+        defer { store.shutdown() }
+        let service = model("alpha", oauth: false)
+        let other = model("beta", oauth: false)
+        let custom = Service(endpoint: "https://other.invalid/v1/chat/completions", model: "alpha")
+        var keys = [service.account: "temporary-test-key", custom.account: "custom-test-key"]
+        let access = VerifiedModels(store.installer, readKey: { keys[$0] ?? "" })
+        XCTAssertTrue(store.configure(service))
+        XCTAssertTrue(access.groups(current: service).isEmpty)
+        XCTAssertEqual(try access.credential(for: service), "")
+        let original = try XCTUnwrap(access.fingerprint(service))
+        try access.record(service, name: "OpenAI", verifiedWith: original)
+        XCTAssertFalse(access.allows(other))
+        try access.record(other, name: "OpenAI", verifiedWith: original)
+        try access.record(service, name: "OpenAI", verifiedWith: original)
+        try access.record(custom, name: "Other", verifiedWith: XCTUnwrap(access.fingerprint(custom)))
+        let reopened = VerifiedModels(store.installer, readKey: { keys[$0] ?? "" })
+        XCTAssertEqual(reopened.groups(current: custom).map(\.services), [[custom], [service, other]])
+        XCTAssertEqual(try reopened.credential(for: service), keys[service.account])
+        access.handleDenial("没有模型访问权限。", for: service)
+        XCTAssertFalse(access.allows(service))
+        XCTAssertTrue(access.allows(other))
+        access.handleDenial("请求过于频繁或额度不足。", for: other)
+        XCTAssertTrue(access.allows(other))
+        try access.record(service, name: "OpenAI", verifiedWith: original)
+        keys[service.account] = "replacement"
+        XCTAssertThrowsError(try access.record(other, name: "OpenAI", verifiedWith: original))
+        XCTAssertFalse(access.allows(service))
+        XCTAssertEqual(access.groups(current: service).map(\.services), [[custom]])
+        try access.record(other, name: "OpenAI", verifiedWith: XCTUnwrap(access.fingerprint(other)))
+        XCTAssertFalse(access.allows(service))
+        keys.removeValue(forKey: custom.account)
+        XCTAssertEqual(access.groups(current: custom).map(\.services), [[other]])
+        access.handleDenial("认证失败，请检查 API 密钥。", for: service)
+        XCTAssertTrue(access.groups(current: service).isEmpty)
+    }
+
+    @MainActor
+    func testOAuthAndKeyShareAProviderButNeverAnAuthorization() throws {
+        let folder = try temporaryFolder()
+        let store = ChatStore(directory: folder)
+        defer { store.shutdown() }
+        let oauth = model("alpha"), key = model("alpha", oauth: false)
+        let access = VerifiedModels(store.installer, readKey: { _ in "temporary-test-key" })
+        try login(in: folder, account: "first-account")
+        try access.record(oauth, name: "OpenAI", verifiedWith: XCTUnwrap(access.fingerprint(oauth)))
+        XCTAssertFalse(access.allows(key))
+        try access.record(key, name: "OpenAI", verifiedWith: XCTUnwrap(access.fingerprint(key)))
+        try login(in: folder, account: "first-account", refresh: "rotated")
+        XCTAssertEqual(access.groups(current: oauth).map(\.services), [[oauth, key]])
+        let text = try String(contentsOf: folder.appendingPathComponent("verified-models.json"), encoding: .utf8)
+        for secret in ["first-account", "temporary-test-key", "sample-access", "sample-refresh"] {
+            XCTAssertFalse(text.contains(secret))
+        }
+        try login(in: folder, account: "second-account")
+        XCTAssertEqual(try access.credential(for: oauth), "")
+        XCTAssertEqual(access.groups(current: oauth).map(\.services), [[key]])
+        try access.record(oauth, name: "OpenAI", verifiedWith: XCTUnwrap(access.fingerprint(oauth)))
+        try access.forget(account: oauth.account, oauth: true)
+        XCTAssertFalse(access.allows(oauth))
+        XCTAssertTrue(access.allows(key))
+        try access.record(oauth, name: "OpenAI", verifiedWith: XCTUnwrap(access.fingerprint(oauth)))
+        try Data("{}".utf8).write(to: folder.appendingPathComponent("Agent/auth.json"))
+        XCTAssertFalse(access.allows(oauth))
+    }
+
+    @MainActor
+    func testConfigurationFitsVerifiedAndEmptyStates() async throws {
+        let folder = try temporaryFolder()
+        let store = ChatStore(directory: folder)
+        defer { store.shutdown() }
+        let service = model("gpt-5.6-luna")
+        XCTAssertTrue(store.configure(service))
+        try login(in: folder, account: "test-account")
+        let access = VerifiedModels(store.installer)
+        for populated in [false, true] {
+            if populated {
+                for item in [service, model("gpt-5.6-sol"), model("extended-model-name-with-a-very-long-identifier-2026")] {
+                    try access.record(item, name: "OpenAI", verifiedWith: XCTUnwrap(access.fingerprint(item)))
+                }
+            }
+            for compact in [false, true] {
+                let scheme: ColorScheme = compact ? .dark : .light
+                let palette = Palette(scheme, accent: .clay, glass: false)
+                let panel = ModelConfiguration(store: store, compact: compact, more: { _ in }, configure: { _ in XCTFail() })
+                    .environment(\.colorScheme, scheme).environment(\.inkPalette, palette).foregroundStyle(palette.ink)
+                let host = NSHostingView(rootView: panel)
+                let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
+                                      styleMask: .borderless, backing: .buffered, defer: false)
+                window.contentView = host
+                defer { window.contentView = nil }
+                try await Task.sleep(for: .milliseconds(120))
+                window.setContentSize(host.fittingSize)
+                host.layoutSubtreeIfNeeded()
+                XCTAssertEqual(host.fittingSize.width, compact ? 326 : 454, accuracy: 1)
+                XCTAssertLessThanOrEqual(host.fittingSize.height, compact ? 418 : 570)
+                XCTAssertGreaterThan(host.fittingSize.height, populated ? 264 : 124)
+                if let path = ProcessInfo.processInfo.environment["MOWEN_OAUTH_PREVIEW"] {
+                    let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                    host.cacheDisplay(in: host.bounds, to: bitmap)
+                    let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                    try png.write(to: URL(fileURLWithPath: path).appendingPathComponent("models-\(populated)-\(compact).png"))
+                }
+            }
         }
     }
 }

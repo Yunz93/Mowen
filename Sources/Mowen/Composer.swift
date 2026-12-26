@@ -22,6 +22,7 @@ struct Composer: View {
     let compact: Bool
     let condensed: Bool
     let fastAvailable: Bool
+    var connected = true
     let project: LocalProject?
     let mode: ToolMode
     let setMode: (ToolMode) -> Void
@@ -87,12 +88,28 @@ struct Composer: View {
                     Spacer(minLength: 1)
                 }
                 if running && !empty {
-                    Menu {
-                        if supplemental { Button(tr("补充到本轮")) { append(true) } }
-                        Button(tr("排队发送")) { append(false) }
-                    } label: {
-                        Image(systemName: "text.badge.plus").frame(width: 22)
-                    }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help(tr("补充或排队"))
+                    if supplemental {
+                        Button {
+                            guard !ChoiceCursor.composing else { return }
+                            append(true)
+                        } label: {
+                            if compact {
+                                Image(systemName: "arrow.turn.up.right").frame(width: 22, height: 28)
+                            } else {
+                                Label(tr("引导"), systemImage: "arrow.turn.up.right")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .padding(.horizontal, 9).frame(height: 28)
+                                    .background(palette.accent.opacity(0.10), in: Capsule())
+                            }
+                        }
+                        .fixedSize().foregroundStyle(palette.accent)
+                        .accessibilityLabel(tr("引导本轮")).help(tr("引导本轮（⌥⌘↩）"))
+                        .keyboardShortcut(typing.wrappedValue ? KeyboardShortcut(.return, modifiers: [.command, .option]) : nil)
+                    }
+                    IconControl(symbol: "text.badge.plus", title: tr("排队发送（⌘↩）"), size: compact ? 23 : 28) {
+                        guard !ChoiceCursor.composing else { return }
+                        append(false)
+                    }
                 }
                 Button(action: running ? stop : send) {
                     Image(systemName: running ? "stop.fill" : "arrow.up")
@@ -118,7 +135,8 @@ struct Composer: View {
         .padding(compact ? 8 : 14)
         .modifier(ComposerSurface(compact: compact, focused: typing.wrappedValue, targeted: targeted))
         .inkSheet(isPresented: $showingApproval) {
-            ApprovalSettings(compact: compact, chat: chat, project: project, setMode: setMode, setPolicy: setPolicy)
+            ApprovalSettings(compact: compact, chat: chat, project: project, policy: policy,
+                             setMode: setMode, setPolicy: setPolicy)
                 .disabled(running)
         }
         .task(id: token) {
@@ -184,7 +202,7 @@ struct Composer: View {
 
     private var messageField: some View {
         TextField(tr("发消息"), text: $draft.text,
-                  prompt: Text(compact ? tr("发消息…") : tr("输入消息，@ 引用文件，/ 使用指令")).foregroundColor(palette.muted), axis: .vertical)
+                  prompt: Text(running ? tr("输入后引导或排队…") : (compact ? tr("发消息…") : tr("输入消息，@ 引用文件，/ 使用指令"))).foregroundColor(palette.muted), axis: .vertical)
             .font(.system(size: compact ? 14 : 15)).textFieldStyle(.plain).lineLimit(condensed ? 1...1 : compact ? 1...4 : 2...8)
             .padding(.horizontal, compact ? 0 : 5)
             .focused(typing)
@@ -275,9 +293,10 @@ struct Composer: View {
     }
 
     private var modelButton: some View {
-        let fast = fastAvailable && chat.fast
-        let level = chat.service.levels.count > 1 ? (chat.thinking ?? .off).label : nil
-        let summary = [chat.service.displayName, level, fast ? "Fast" : nil]
+        let fast = connected && fastAvailable && chat.fast
+        let level = connected && chat.service.levels.count > 1 ? (chat.thinking ?? .off).label : nil
+        let name = connected ? chat.service.displayName : tr("选择模型")
+        let summary = [name, level, fast ? "Fast" : nil]
             .compactMap { $0 }.joined(separator: " · ")
         return Button(action: showConfiguration) {
             HStack(spacing: 6) {
@@ -285,7 +304,7 @@ struct Composer: View {
                     Image(systemName: fast ? "bolt.fill" : "slider.horizontal.3")
                         .font(.system(size: 14)).foregroundStyle(fast ? palette.accent : palette.muted)
                 } else {
-                    Text(chat.service.displayName).fontWeight(.medium).foregroundStyle(palette.ink)
+                    Text(name).fontWeight(.medium).foregroundStyle(palette.ink)
                         .lineLimit(1).truncationMode(.middle).frame(maxWidth: 180, alignment: .leading)
                     if let level { Text("·  " + level).fixedSize() }
                     if fast {
@@ -308,10 +327,10 @@ struct Composer: View {
             HStack(spacing: 4) {
                 Image(systemName: policy.symbol)
                 if !iconOnly {
-                    Text(mode == .standard || policy == .disabled ? policy.label : mode.label)
+                    Text(mode == .standard || mode == .full || policy == .disabled ? policy.label : mode.label)
                     Image(systemName: "chevron.down").font(.caption2)
                 }
-            }.font(.system(size: 13)).foregroundStyle(palette.muted)
+            }.font(.system(size: 13)).foregroundStyle(policy == .unrestricted ? Color.orange : palette.muted)
                 .frame(minWidth: 24, minHeight: 28).contentShape(Rectangle())
         }.buttonStyle(.plain).fixedSize()
             .disabled(running).help(mode.label + " · " + policy.label)

@@ -63,6 +63,9 @@ if [[ "$mode" == notarize ]]; then
 fi
 hdiutil verify "$dmg"
 bash scripts/check-image.sh "$dmg"
+if [[ "$mode" != test ]]; then
+    bash scripts/package-updates.sh --app "$app"
+fi
 mv "$dmg" dist/
 (cd dist && shasum -a 256 "$name.dmg" > "$name.dmg.sha256")
 echo "已生成 dist/$name.dmg"

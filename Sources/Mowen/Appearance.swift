@@ -293,6 +293,39 @@ struct LanguagePicker: View {
     }
 }
 
+enum MessageFontSize {
+    static let key = "messageFontSize"
+    static let automatic = 0
+    static let choices = 12...24
+
+    static func points(_ value: Int, compact: Bool) -> CGFloat {
+        choices.contains(value) ? CGFloat(value) : (compact ? 14 : 15)
+    }
+}
+
+struct MessageFontPicker: View {
+    let compact: Bool
+    @AppStorage(MessageFontSize.key) private var selection = MessageFontSize.automatic
+
+    var body: some View {
+        let value = MessageFontSize.choices.contains(selection) ? selection : MessageFontSize.automatic
+        let normal = MessageFontSize.points(MessageFontSize.automatic, compact: compact)
+        HStack(spacing: compact ? 5 : 8) {
+            Label(tr("消息字号"), systemImage: "textformat.size")
+            Spacer(minLength: 4)
+            Text(verbatim: "Aa").font(.system(size: MessageFontSize.points(value, compact: compact)))
+                .foregroundStyle(.secondary).accessibilityHidden(true)
+            Picker(tr("消息字号"), selection: Binding(get: { value }, set: { selection = $0 })) {
+                Text(verbatim: compact ? tr("默认") : "\(tr("默认")) · \(Int(normal)) pt").tag(MessageFontSize.automatic)
+                Divider()
+                ForEach(MessageFontSize.choices, id: \.self) { size in
+                    Text(verbatim: "\(size) pt").tag(size)
+                }
+            }.labelsHidden().pickerStyle(.menu).controlSize(compact ? .small : .regular).fixedSize()
+        }
+    }
+}
+
 struct AppearanceSettings: View {
     @AppStorage("inkTheme") private var theme = Theme.system
     @AppStorage("inkAccent") private var accent = InkAccent.clay
@@ -304,9 +337,10 @@ struct AppearanceSettings: View {
     let compact: Bool
     let models: () -> Void
     let pi: () -> Void
+    let updates: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 10 : 16) {
+        VStack(alignment: .leading, spacing: compact ? 8 : 14) {
             PanelHeader(title: tr("设置"), symbol: "gearshape", compact: compact) {
                 IconControl(symbol: "xmark", title: tr("关闭")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
@@ -330,7 +364,7 @@ struct AppearanceSettings: View {
                             }.buttonStyle(.plain).accessibilityLabel(tr(item.rawValue))
                                 .accessibilityAddTraits(theme == item ? .isSelected : [])
                         }
-                    }.padding(.vertical, 14)
+                    }.padding(.vertical, 10)
                 }
                 InkRule()
                 HStack(spacing: compact ? 8 : 14) {
@@ -346,6 +380,8 @@ struct AppearanceSettings: View {
                             .accessibilityAddTraits(tone == accent ? .isSelected : [])
                     }
                 }.frame(height: rowHeight)
+                InkRule()
+                MessageFontPicker(compact: compact).frame(height: rowHeight)
                 InkRule()
                 HStack {
                     Label(tr("语言"), systemImage: "globe")
@@ -363,9 +399,11 @@ struct AppearanceSettings: View {
                 switchRow(tr("迷你窗口置顶"), symbol: "pin", preference: $pinned)
             }
             PanelGroup {
-                destination(tr("模型与密钥"), symbol: "key", action: models)
+                destination(tr("连接模型"), symbol: "link", action: models)
                 InkRule()
                 destination(tr("Pi 引擎与扩展"), symbol: "puzzlepiece.extension", action: pi)
+                InkRule()
+                destination(tr("软件更新"), symbol: "arrow.triangle.2.circlepath", action: updates)
             }
         }
         .labelStyle(SettingsLabelStyle())
@@ -403,7 +441,7 @@ struct AppearanceSettings: View {
         }.background(colors.canvas)
     }
 
-    private var rowHeight: CGFloat { compact ? 36 : 46 }
+    private var rowHeight: CGFloat { compact ? 32 : 36 }
 
     private func switchRow(_ title: String, symbol: String, preference: Binding<Bool>) -> some View {
         HStack {

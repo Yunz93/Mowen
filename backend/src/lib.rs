@@ -1,11 +1,13 @@
+mod changes;
 mod model;
+mod storage;
 mod transport;
 
 use model::{Library, Message, Result, Service};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::{c_char, CStr, CString},
     path::PathBuf,
 };
@@ -41,6 +43,10 @@ enum Command {
         images: Vec<String>,
         files: Vec<model::Attachment>,
         steer: bool,
+    },
+    Steer {
+        id: Uuid,
+        reply: Uuid,
     },
     Unqueue {
         id: Uuid,
@@ -116,6 +122,9 @@ enum Command {
     Thinking {
         thinking: model::Thinking,
     },
+    FullAccess {
+        id: Uuid,
+    },
     Policy {
         policy: model::ApprovalPolicy,
     },
@@ -136,6 +145,19 @@ struct Flow {
     control: mpsc::Sender<Value>,
     steering: Option<Uuid>,
     drain: bool,
+}
+
+impl Flow {
+    fn steer(&mut self, compact: bool, reply: Uuid, item: &Message) -> Result<()> {
+        if compact || !item.images.is_empty() || !item.files.is_empty() || self.steering.is_some() {
+            return Err("当前仅支持排队发送。");
+        }
+        self.control
+            .try_send(json!({"steer":true,"reply":reply,"id":item.id,"text":item.text}))
+            .map_err(|_| "暂时无法引导，请稍后重试。")?;
+        self.steering = Some(item.id);
+        Ok(())
+    }
 }
 
 struct Run {
@@ -159,6 +181,10 @@ struct Backend {
     reply_in_english: bool,
     file: PathBuf,
     library: Library,
+    persisted: bool,
+    changed: Option<HashSet<Uuid>>,
+    // Never part of Library, so saving, forking and delegating cannot copy a grant.
+    full_access: HashSet<Uuid>,
     runs: HashMap<Uuid, Run>,
     slots: HashMap<Uuid, transport::Slot>,
     probe: Option<(Uuid, Run)>,
@@ -170,8 +196,8 @@ struct Backend {
 
 impl Backend {
     fn open(directory: PathBuf, initial: Library) -> Result<Self> {
-        let file = directory.join("chats.json");
-        let mut library = Library::load(&file, initial)?;
+        let file = directory.join("chats.sqlite");
+        let (mut library, persisted) = storage::load(&file, initial)?;
         for chat in &mut library.chats {
             let levels = chat.service.thinking_levels();
             if !levels.contains(&chat.thinking) {
@@ -180,11 +206,23 @@ impl Backend {
         }
         for project in &mut library.projects {
             if project.identity.is_some()
-                && model::Project::fingerprint(&project.directory).ok() != project.identity
+                && (directory
+                    .join(format!("revoked-{}", project.id))
+                    .try_exists()
+                    .unwrap_or(true)
+                    || model::Project::fingerprint(&project.directory).ok() != project.identity)
             {
                 project.identity = None;
             }
         }
+        // Even a fresh, empty conversation owns drafts keyed by its UUID.
+        // Preserve that identity before the first message or clean shutdown.
+        let migration_error = if !persisted {
+            storage::save(&file, &mut library, None, None).err()
+        } else {
+            None
+        };
+        let persisted = migration_error.is_none();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -194,13 +232,16 @@ impl Backend {
             reply_in_english: false,
             file,
             library,
+            persisted,
+            changed: None,
+            full_access: HashSet::new(),
             runs: HashMap::new(),
             slots: HashMap::new(),
             probe: None,
             failures: HashMap::new(),
 
             runtime,
-            storage_error: None,
+            storage_error: migration_error,
         })
     }
 
@@ -317,6 +358,9 @@ impl Backend {
             chat.updated = model::now();
         }
         let mut body = transport::body(chat, compact);
+        if self.full_access.contains(&id) {
+            body["policy"] = json!("unrestricted");
+        }
         body["language"] = json!(if self.reply_in_english {
             "en"
         } else {
@@ -373,14 +417,24 @@ impl Backend {
         Ok(())
     }
 
-    fn save(&mut self) {
-        self.storage_error = self.library.save(&self.file).err();
+    fn save(&mut self, deleted: Option<Uuid>) {
+        let incremental = self.persisted && self.storage_error.is_none();
+        let ids = if incremental {
+            self.changed.as_ref()
+        } else {
+            None
+        };
+        self.storage_error = storage::save(&self.file, &mut self.library, ids, deleted).err();
+        if self.storage_error.is_none() {
+            self.persisted = true;
+        }
     }
 
     // Each run owns its receiver. Stop/delete drops it, so delayed chunks cannot reach a retry.
     fn poll(&mut self) -> Result<Value> {
         let mut updates = vec![];
         let mut finished = vec![];
+        self.changed = Some(self.runs.keys().copied().collect());
         let mut snapshot = false;
         for (&id, run) in &mut self.runs {
             let chat = self.library.chat(id)?;
@@ -483,7 +537,17 @@ impl Backend {
             }
         }
         if save {
-            self.save();
+            let mut idle: Vec<_> = self
+                .slots
+                .iter()
+                .filter(|(id, _)| !self.runs.contains_key(id))
+                .filter_map(|(id, s)| Some((s.idle()?, *id)))
+                .collect();
+            idle.sort_unstable();
+            for (_, id) in idle.into_iter().rev().skip(3) {
+                self.slots.remove(&id);
+            }
+            self.save(None);
         }
         Ok(self.response(snapshot, if snapshot { vec![] } else { updates }))
     }
@@ -500,6 +564,7 @@ impl Backend {
             .library
             .chats
             .iter()
+            .filter(|c| !snapshot && self.changed.as_ref().is_some_and(|ids| ids.contains(&c.id)))
             .filter_map(|c| c.usage.as_ref().map(|usage| (c.id, usage)))
             .collect::<HashMap<_, _>>());
         value["approvals"] = json!(self
@@ -520,9 +585,25 @@ impl Backend {
                 .iter()
                 .find(|chat| chat.id == self.library.selected)
                 .is_some_and(|chat| chat.service.supports_fast()));
-            value["library"] = json!(self.library);
+            if let Some(ids) = &self.changed {
+                value["order"] = json!(self.library.chats.iter().map(|c| c.id).collect::<Vec<_>>());
+                value["library"] = json!({"selected":self.library.selected,"projects":self.library.projects,
+                  "services":self.library.services,"chats":self.library.chats.iter().filter(|c|ids.contains(&c.id)).collect::<Vec<_>>()});
+            } else {
+                value["library"] = json!(self.library);
+            }
+            value["fullAccess"] = json!(self.full_access);
         }
         value
+    }
+
+    fn cancel(&mut self, id: Uuid) {
+        if let Some(mut run) = self.runs.remove(&id) {
+            run.task.abort();
+            // Do not report idle or permit a retry until Worker::drop ran.
+            let _ = self.runtime.block_on(&mut run.task);
+        }
+        self.slots.remove(&id);
     }
 
     fn project_chat(&mut self, id: Uuid) -> Result<()> {
@@ -547,6 +628,28 @@ impl Backend {
     fn execute(&mut self, command: Command) -> Result<Value> {
         let current = self.library.selected;
         let mut deleted = None;
+        let mut dirty = HashSet::from([current]);
+        let mut revoke = None;
+        let mut grant = None;
+        let mut added = None;
+        let mut removed_reports = Vec::new();
+        let mut removed_project = None;
+        match &command {
+            Command::Pin { id } | Command::Rename { id, .. } | Command::Stop { id } => {
+                dirty.insert(*id);
+            }
+            Command::RemoveProject { id } | Command::TrustProject { id, .. } => {
+                dirty.extend(
+                    self.library
+                        .chats
+                        .iter()
+                        .filter(|c| c.project == Some(*id))
+                        .map(|c| c.id),
+                );
+            }
+            Command::Shutdown | Command::Save => dirty.extend(self.runs.keys().copied()),
+            _ => {}
+        }
         match command {
             Command::Open { .. } => return Err("对话文件已打开。"),
             Command::Verify { id, service, key } => return self.verify(id, service, key),
@@ -564,7 +667,10 @@ impl Backend {
             }
             Command::Save => {}
             Command::Shutdown => {
-                self.runs.clear();
+                self.full_access.clear();
+                for id in self.runs.keys().copied().collect::<Vec<_>>() {
+                    self.cancel(id);
+                }
                 self.slots.clear();
                 self.probe = None;
             }
@@ -608,6 +714,7 @@ impl Backend {
                     return Err("项目对话的工作目录由项目管理。");
                 }
                 chat.workspace = workspace;
+                self.full_access.remove(&current);
                 self.slots.remove(&current);
             }
             Command::Mode { mode } => {
@@ -620,6 +727,7 @@ impl Backend {
                     return Err("请在本轮结束后切换工具。");
                 }
                 self.library.chat(current)?.mode = mode;
+                self.full_access.remove(&current);
                 self.slots.remove(&current);
             }
             Command::Compact { key } => self.start(current, None, key, true)?,
@@ -651,11 +759,26 @@ impl Backend {
                 self.library.selected = fork.id;
                 self.library.chats.insert(0, fork);
             }
+            Command::FullAccess { id } => {
+                if id != current || self.runs.contains_key(&id) {
+                    return Err("请在当前对话空闲时确认完全访问。");
+                }
+                let chat = self.library.chat(id)?;
+                if chat.supervisor.is_some()
+                    || !matches!(chat.mode, model::ToolMode::Standard | model::ToolMode::Full)
+                {
+                    return Err("当前工具模式不支持完全访问。");
+                }
+                self.full_access.insert(id);
+                self.slots.remove(&id);
+            }
             Command::Policy { policy } => {
                 if self.runs.contains_key(&current) {
                     return Err("请在本轮结束后调整工具审批。");
                 }
                 self.library.chat(current)?.policy = policy;
+                self.full_access.remove(&current);
+                self.slots.remove(&current);
             }
             Command::Decide {
                 id,
@@ -675,6 +798,14 @@ impl Backend {
             Command::Select { id } => {
                 self.library.chat(id)?;
                 self.library.selected = id;
+                if self.persisted && self.storage_error.is_none() {
+                    self.storage_error = storage::select(&self.file, id).err();
+                    let mut response = self.response(false, vec![]);
+                    response["selected"] = json!(id);
+                    response["fastAvailable"] =
+                        json!(self.library.chat(id)?.service.supports_fast());
+                    return Ok(response);
+                }
             }
             Command::Append {
                 text,
@@ -693,25 +824,33 @@ impl Backend {
                 }
                 let item = Message::prompt(text, images, files)?;
                 if steer {
-                    if run.compact
-                        || !item.images.is_empty()
-                        || !item.files.is_empty()
-                        || flow.steering.is_some()
-                    {
-                        return Err("当前仅支持排队发送。");
-                    }
-                    let reply = chat.messages.last().unwrap().id;
-                    if flow
-                        .control
-                        .try_send(json!({"steer":true,"reply":reply,"id":item.id,"text":item.text}))
-                        .is_ok()
-                    {
-                        flow.steering = Some(item.id);
-                    }
+                    let reply = chat.messages.last().ok_or("本轮已结束，请直接发送。")?.id;
+                    flow.steer(run.compact, reply, &item)?;
                     chat.queued.insert(0, item);
                 } else {
                     chat.queued.push(item);
                 }
+                flow.drain = true;
+            }
+            Command::Steer { id, reply } => {
+                let chat = self.library.chat(current)?;
+                let run = self
+                    .runs
+                    .get_mut(&current)
+                    .ok_or("本轮已结束，请直接发送。")?;
+                if chat.messages.last().map(|m| m.id) != Some(reply) {
+                    return Err("本轮已结束，请直接发送。");
+                }
+                let index = chat
+                    .queued
+                    .iter()
+                    .position(|m| m.id == id)
+                    .ok_or("此消息已发出。")?;
+                let flow = run.flow.as_mut().ok_or("请稍后重试。")?;
+                flow.steer(run.compact, reply, &chat.queued[index])?;
+                // Keep the original message until Pi acknowledges it. If the turn
+                // ends first, it is next in line, with the other messages in order.
+                chat.queued[..=index].rotate_right(1);
                 flow.drain = true;
             }
             Command::Unqueue { id } => {
@@ -759,6 +898,7 @@ impl Backend {
                         identity: trusted.then_some(fingerprint),
                     },
                 );
+                added = Some(id);
                 self.project_chat(id)?;
             }
             Command::ProjectChat { id } => self.project_chat(id)?,
@@ -774,14 +914,27 @@ impl Backend {
                 } else {
                     None
                 };
-                for chat in self.library.chats.iter().filter(|c| c.project == Some(id)) {
-                    // Revocation also cancels queued approvals in an active worker.
-                    if !trusted {
-                        self.runs.remove(&chat.id);
-                    }
-                    self.slots.remove(&chat.id);
+                if trusted {
+                    grant = Some(id);
+                } else {
+                    revoke = Some(id);
                 }
                 project.identity = identity;
+                let ids: Vec<_> = self
+                    .library
+                    .chats
+                    .iter()
+                    .filter(|c| c.project == Some(id))
+                    .map(|c| c.id)
+                    .collect();
+                for chat in ids {
+                    if !trusted {
+                        self.cancel(chat);
+                        self.full_access.remove(&chat);
+                    } else {
+                        self.slots.remove(&chat);
+                    }
+                }
             }
             Command::RemoveProject { id } => {
                 if self
@@ -792,6 +945,11 @@ impl Backend {
                 {
                     return Err("请先停止该项目中运行的对话。");
                 }
+                if !self.library.projects.iter().any(|p| p.id == id) {
+                    return Err("项目不存在。");
+                }
+                removed_project = Some(id);
+                revoke = Some(id);
                 self.library.projects.retain(|p| p.id != id);
                 for chat in self
                     .library
@@ -800,6 +958,7 @@ impl Backend {
                     .filter(|c| c.project == Some(id))
                 {
                     self.slots.remove(&chat.id);
+                    self.full_access.remove(&chat.id);
                     chat.project = None;
                 }
             }
@@ -885,6 +1044,7 @@ impl Backend {
                 }
                 if chat.service != service {
                     chat.fast = false;
+                    self.full_access.remove(&current);
                 }
                 chat.service = service.clone();
                 self.slots.remove(&current);
@@ -894,9 +1054,13 @@ impl Backend {
             }
             Command::Delete { id } => {
                 deleted = Some(id);
-                let service = self.library.chat(id)?.service.clone();
-                self.runs.remove(&id);
-                self.slots.remove(&id);
+                self.full_access.remove(&id);
+                let chat = self.library.chat(id)?;
+                let service = chat.service.clone();
+                if let Some(project) = chat.project {
+                    removed_reports.extend(chat.messages.iter().map(|m| (project, m.id)));
+                }
+                self.cancel(id);
                 self.failures.remove(&id);
                 self.library.chats.retain(|c| c.id != id);
                 if self.library.chats.is_empty() {
@@ -906,8 +1070,7 @@ impl Backend {
                 }
             }
             Command::Stop { id } => {
-                self.runs.remove(&id);
-                self.slots.remove(&id);
+                self.cancel(id);
             }
             Command::Send {
                 text,
@@ -922,7 +1085,55 @@ impl Backend {
             )?,
             Command::Retry { key } => self.start(current, None, key, false)?,
         }
-        self.save();
+        dirty.insert(self.library.selected);
+        self.changed = Some(dirty);
+        // A failed database commit must not resurrect a revoked grant on restart.
+        if let Some(id) = revoke {
+            let marker = self.file.with_file_name(format!("revoked-{id}"));
+            let _ = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(marker)
+                .and_then(|f| f.sync_all());
+        }
+        self.save(deleted);
+        if let Some(id) = added.filter(|_| self.storage_error.is_some()) {
+            self.library.projects.retain(|p| p.id != id);
+            self.library.chats.retain(|c| c.project != Some(id));
+            self.library.selected = current;
+        }
+        if let Some(id) = removed_project.filter(|_| self.storage_error.is_none()) {
+            if changes::remove_project(self.file.parent().unwrap(), id).is_err() {
+                self.storage_error = Some("项目已移除，部分本地检查点未能清除。");
+            }
+        }
+        if self.storage_error.is_none() && !removed_reports.is_empty() {
+            let retained: HashSet<_> = self
+                .library
+                .chats
+                .iter()
+                .flat_map(|c| c.messages.iter().map(|m| m.id))
+                .collect();
+            for (project, reply) in removed_reports {
+                if !retained.contains(&reply) {
+                    changes::remove(self.file.parent().unwrap(), project, reply);
+                }
+            }
+        }
+        if let Some(id) = grant {
+            let marker = self.file.with_file_name(format!("revoked-{id}"));
+            if self.storage_error.is_none()
+                && marker.exists()
+                && std::fs::remove_file(marker).is_err()
+            {
+                self.storage_error = Some(model::WRITE);
+            }
+            if self.storage_error.is_some() {
+                if let Some(p) = self.library.projects.iter_mut().find(|p| p.id == id) {
+                    p.identity = None;
+                }
+            }
+        }
         if let Some(id) = deleted.filter(|_| self.storage_error.is_none()) {
             let mut folder = self.file.parent().unwrap().to_path_buf();
             for name in ["Agent", "sessions", &id.to_string()] {
@@ -960,6 +1171,17 @@ impl Handle {
             }
             _ => Err("请先打开对话文件。"),
         }
+    }
+}
+
+#[no_mangle]
+unsafe extern "C" fn mowen_select_pi_runtime(directory: *const c_char) -> i32 {
+    if directory.is_null() {
+        return 0;
+    }
+    match CStr::from_ptr(directory).to_str() {
+        Ok(path) => i32::from(transport::select_runtime(PathBuf::from(path))),
+        Err(_) => 0,
     }
 }
 

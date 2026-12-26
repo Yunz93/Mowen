@@ -35,7 +35,7 @@ final class ProjectTests: XCTestCase {
         XCTAssertEqual(reopened.library.current.policy, .always)
         reopened.select(independent)
         XCTAssertNil(reopened.library.currentProject)
-        XCTAssertEqual(reopened.library.current.policy, .always)
+        XCTAssertEqual(reopened.library.current.policy, .request)
         reopened.delete(first)
         reopened.delete(second)
         XCTAssertEqual(reopened.library.projects.count, 1)
@@ -70,5 +70,61 @@ final class ProjectTests: XCTestCase {
         XCTAssertFalse(reopened.library.current.fast)
         reopened.configure(Service(endpoint: "https://api.openai.com/v1/chat/completions", model: "unknown"))
         XCTAssertFalse(reopened.fastAvailable)
+    }
+}
+
+extension ProjectTests {
+    @MainActor
+    func testTemporaryAccessIsChatScopedAndRestoresCustomPolicy() throws {
+        let root = try directory()
+        let store = ChatStore(directory: root)
+        let id = store.library.selected
+        store.setPolicy(.always)
+        store.setPolicy(.unrestricted, for: id)
+        XCTAssertEqual(store.effectivePolicy(for: store.library.current), .unrestricted)
+        XCTAssertEqual(store.library.current.policy, .always)
+        store.create()
+        let other = store.library.selected
+        XCTAssertEqual(store.effectivePolicy(for: store.library.current), .request)
+        store.setPolicy(.unrestricted, for: id)
+        XCTAssertNotNil(store.commandError)
+        XCTAssertEqual(store.effectivePolicy(for: store.library.current), .request)
+        store.select(id)
+        XCTAssertEqual(store.effectivePolicy(for: store.library.current), .unrestricted)
+        store.setPolicy(.risk, for: id)
+        XCTAssertEqual(store.effectivePolicy(for: store.library.current), .risk)
+        store.setPolicy(.unrestricted, for: id)
+        store.shutdown()
+        let reopened = ChatStore(directory: root)
+        defer { reopened.shutdown() }
+        XCTAssertEqual(reopened.effectivePolicy(for: reopened.library.current), .risk)
+        reopened.select(other)
+        XCTAssertEqual(reopened.effectivePolicy(for: reopened.library.current), .request)
+        XCTAssertEqual(ApprovalPolicy.custom, [.always, .risk, .disabled])
+    }
+}
+
+extension ProjectTests {
+    @MainActor
+    func testRevocationSurvivesUnavailableStorageAndMissingMarker() throws {
+        let root = try directory(), folder = try directory()
+        let store = ChatStore(directory: root)
+        XCTAssertTrue(store.addProject(folder, trusted: true))
+        let id = try XCTUnwrap(store.library.currentProject?.id)
+        let db = root.appendingPathComponent("chats.sqlite")
+        let backup = root.appendingPathComponent("backup.sqlite")
+        try FileManager.default.moveItem(at: db, to: backup)
+        try FileManager.default.createDirectory(at: db, withIntermediateDirectories: false)
+        store.trustProject(id, trusted: false)
+        XCTAssertNotNil(store.storageError)
+        XCTAssertEqual(store.library.currentProject?.trusted, false)
+        try FileManager.default.removeItem(at: root.appendingPathComponent("revoked-" + id.uuidString.lowercased()))
+        try FileManager.default.removeItem(at: db)
+        try FileManager.default.moveItem(at: backup, to: db)
+        let reopened = ChatStore(directory: root)
+        XCTAssertEqual(reopened.library.currentProject?.trusted, false)
+        XCTAssertNil(reopened.storageError)
+        reopened.trustProject(id, trusted: true)
+        XCTAssertEqual(ChatStore(directory: root).library.currentProject?.trusted, true)
     }
 }
