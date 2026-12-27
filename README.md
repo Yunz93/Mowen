@@ -1,22 +1,29 @@
-# Mowen · 墨问
+# Mowen · A native Mac client for Pi Agent
 
-**A native macOS client for [Pi](https://github.com/earendil-works/pi).** Work on a local project, review a diff, run tests and preview the result alongside your conversation.
+[简体中文](README.zh-CN.md) · [Download](https://github.com/Yunz93/Mowen/releases/latest) · [Website](https://mowen.yunz93.dev/?lang=en) · [Development](docs/README.md) · [Changelog](CHANGELOG.md) · [MPL-2.0](LICENSE) · [Brand policy](BRANDING.md)
 
-[简体中文](README.zh-CN.md) · [Development](docs/README.md) · [Changelog](CHANGELOG.md) · [MPL-2.0](LICENSE) · [Brand policy](BRANDING.md)
+Review a split Git diff, click a line and send your feedback to [Pi](https://github.com/earendil-works/pi). Run tests and preview the result beside the same conversation.
+
+[<img src="docs/images/mowen-cover-en.webp" alt="Mowen on macOS, showing the project window and Mini" width="100%">](https://mowen.yunz93.dev/?lang=en)
+
+[Watch the 40-second demo](https://mowen.yunz93.dev/?lang=en#film) · [Download the video](https://mowen.yunz93.dev/downloads/Mowen-Pi-Agent-Mac.mp4) · [Try a line comment](https://mowen.yunz93.dev/?lang=en#review)
 
 [![SwiftUI and Rust CI](https://github.com/Yunz93/Mowen/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Yunz93/Mowen/actions/workflows/ci.yml)
 ![macOS 14 and later](https://img.shields.io/badge/macOS-14%2B-252525)
 ![Apple silicon and Intel](https://img.shields.io/badge/Mac-Apple_silicon_%C2%B7_Intel-226e63)
 
-<img src="docs/images/mowen-cover-en.webp" alt="Mowen, a native Mac client for Pi Agent built with SwiftUI and Rust, showing the main window and local Agent Skills" width="100%">
+## From feedback to a tested change
 
-Mowen uses SwiftUI for the interface and Rust for session management and local processes. The app includes Pi and Node.js. Go to **Settings → Software Updates** to check for Mowen releases and separately signed, compatible Pi updates. Track downloads and installation in the same panel. After restarting, open **Mowen → What’s New** to revisit the release notes. Your global command-line setup stays unchanged. The interface is available in English and Simplified Chinese.
+1. **Start in a folder.** Open a local project and choose a verified model. Mention a file or local Agent Skill with `@`, or pick a reusable project prompt with `/`.
+2. **Steer a running task.** Press **⌥⌘Return** to send a correction to the current run. Use **⌘Return** to queue a separate follow-up. **⇧⌘M** takes the same draft and streaming reply into Mini.
+3. **Review the exact line.** Press **⇧⌘I** to open the sidebar, choose Git and select a changed line in the split diff. Add “Cover the empty input case, too” to your draft with the file and line attached. Review it before sending.
+4. **Check the result.** Run the test in a zsh tab or open a local page in the browser. If you enabled checkpoints before the task, review each saved file before restoring it.
 
-## Quick start
+New projects start with **Approve for me** and folder trust off. Trust a folder to allow routine file operations within it. Deletion, access outside the project and sending data out still need your approval in this mode. AI review may incur model charges.
 
-[Download the universal DMG](https://github.com/Yunz93/Mowen/releases/latest) · [Watch the demo](https://mowen.yunz93.dev/?lang=en) · [Download the video (1080p)](https://github.com/Yunz93/Mowen/releases/download/v1.2.0/Mowen-Pi-Agent-Mac-v1.2.0-Architecture.mp4)
+**New in v1.3.0** · Separate Git worktrees, hunk staging, per-turn checkpoint comparisons and direct model switching within a provider. [Release notes](CHANGELOG.md#130)
 
-### Install v1.2.1 on macOS 14 or later
+## Install v1.3.0 on macOS 14 or later
 
 The app and disk image are signed with Developer ID but **have not been notarized by Apple**. If macOS reports malware or damage, or automatically moves Mowen to the Trash, stop and [check the warning](https://support.apple.com/en-us/102445).
 
@@ -30,26 +37,11 @@ If the website returns HTTP 403 or times out, the startup script fetches the ins
 
 Mowen does not automatically migrate conversations or credentials from the earlier Qingzhou desktop client.
 
-### Build from source
-
-On a Mac running macOS 14 or later, install Xcode (26 recommended), Git and stable Rust with Cargo. The first build downloads dependencies.
-
-```bash
-git clone https://github.com/Yunz93/Mowen.git
-cd Mowen
-bash scripts/build-macos.sh
-open dist/Mowen.app
-```
+### Your first conversation
 
 1. **Connect a model.** Choose a provider in **Connect a model**, then sign in with OAuth or enter an API key. OpenAI and OpenAI Codex browser sign-in opens the authorization page automatically. Follow the prompts to return to Mowen. After sign-in, choose a model from the list and click **Verify & use**. For a new API key, click **Load models**. Custom HTTPS services must support Chat Completions and a matching models endpoint. Verification sends a short request that may incur a charge. Models saved before credential-specific verification was introduced need to be verified again.
 2. **Open a project.** Choose **New project** and select a local folder. Leave folder trust off while you explore. Use the **+** beside the project to start another conversation in the same folder.
 3. **Try a read-only task.** Select **Read only** in the tool menu and ask Pi to find the test entry point and explain how to run one test. Press **⌘ Return** to send. Use **⇧⌘I** to inspect the files it mentions.
-
-## Language
-
-Choose **English** or **简体中文** on first launch or in **Settings → Language** (⌘,). The default, **System**, uses Simplified Chinese when your preferred macOS language is Chinese and English otherwise.
-
-The interface switches immediately and remembers your choice. Pi uses the selected language for new replies unless you ask for another language. Existing messages, drafts and files stay as they are.
 
 ## Working with Pi
 
@@ -57,7 +49,7 @@ The interface switches immediately and remembers your choice. Pi uses the select
 | --- | --- |
 | Conversations | Search history and branch from a reply. While Pi works, queue a follow-up with ⌘↩ or steer the current turn with ⌥⌘↩. You can also steer with a queued text message on the right. Attach images, text, PDFs and Word documents. |
 | Markdown | Both windows render your messages and Pi’s replies, including lists, quotes, tables and code. Copy a code block on its own or copy the original Markdown for the entire message. |
-| Model controls | In **Model settings**, choose a provider and click the model name to switch immediately. The menu shows only models verified with that provider’s current credentials. Adjust the thinking level and Fast mode where supported. Fast may cost more. |
+| Model controls | Choose a provider, then click the model name to switch between models verified with its current credentials. Adjust the thinking level and Fast mode where supported. Fast may cost more. |
 | Prompt templates | Create a template for one project or all chats under **Resources → Prompts**. Type `/` to find it by name, or use **+ → Prompt templates** in either window. Project templates include build, test and start prompts. Inserting a template only updates the draft. |
 | Drafts and files | Open several files in tabs. Unsent messages and unsaved edits are saved locally. When you quit, keep the drafts, save all edits or cancel. |
 | Project sidebar | Preview Markdown, code, tables and documents. Edit UTF-8 files and save with **⌘S**. Reference files with `@`, review staged and unstaged changes side by side, and send line comments back to Pi. Run zsh sessions or preview a local server. |
@@ -66,17 +58,11 @@ The interface switches immediately and remembers your choice. Pi uses the select
 
 Use **⌘N** for a new conversation, **⌘K** to search and **⌘,** for settings.
 
-### Parallel work and review
+### Language
 
-- Use **New chat in a worktree…** in the project menu to start from the primary repository’s HEAD. Each checkout gets its own branch and files. Uncommitted changes stay in the original folder. Worktrees inherit project trust and keep their own checkpoint preference. Deleting the chat leaves the checkout and branch intact.
-- Open **… → Conversation branches** to switch between related chats or fork at a completed turn. Forks share the current directory. Switching chats leaves files on disk unchanged.
-- In **Git**, use **+** or **−** to stage or unstage a file. Expand a modified text file to stage individual hunks. A commit includes only the staged changes, including any changes previously staged outside Mowen.
+Choose **English** or **简体中文** on first launch or in **Settings → Language** (⌘,). The default, **System**, uses Simplified Chinese when your preferred macOS language is Chinese and English otherwise.
 
-### Optional checkpoints
-
-Checkpoints are **off by default**. Enable them in **… → Task checkpoints** before starting a task. Use **… → Changes by turn** to inspect saved versions. Mowen stores UTF-8 text before and after edits, up to 512 KiB per copy and 8 MiB total per turn, prioritizing originals for restore. Review each file and confirm its restore separately. Restoring a newly created file moves it to the Trash. Later edits block a restore.
-
-The change list compares the project before and after a turn, so it can include manual edits. It skips hidden paths, common dependencies, links and known sensitive filenames. Scans stop at 5,000 entries. Incomplete scans disable restore. Turning checkpoints off stops new copies. Clear previous records in **… → Task checkpoints**. Removing a project also clears its reports, checkpoints and project templates.
+The interface switches immediately and remembers your choice. Pi uses the selected language for new replies unless you ask for another language. Existing messages, drafts and files stay as they are.
 
 ## Trust, approvals and local data
 
@@ -96,6 +82,39 @@ Full access lasts only for this chat in the current app session. Select it again
 API keys are stored in macOS Keychain. Pi manages OAuth credentials in the app's agent directory. Mowen stores chats, attachments and tool results in local files under `~/Library/Application Support/MowenChat/` without app-level encryption. Requests can send conversation history, attachments and tool output to the selected provider. Review that context before switching providers or sharing logs.
 
 Chat history is stored in `chats.sqlite` and drafts in `drafts.plist`. The first migration keeps the original `chats.json` as a backup. File change reports and any enabled checkpoints live under `Changes/`. These files can contain private data. Protect backups accordingly.
+
+## Parallel work and review
+
+- Use **New chat in a worktree…** in the project menu to start from the primary repository’s HEAD. Each checkout gets its own branch and files. Uncommitted changes stay in the original folder. Worktrees inherit project trust and keep their own checkpoint preference. Deleting the chat leaves the checkout and branch intact.
+- Open **… → Conversation branches** to switch between related chats or fork at a completed turn. Forks share the current directory. Switching chats leaves files on disk unchanged.
+- In **Git**, use **+** or **−** to stage or unstage a file. Expand a modified text file to stage individual hunks. A commit includes only the staged changes, including any changes previously staged outside Mowen.
+
+### Optional checkpoints
+
+Checkpoints are **off by default**. Enable them in **… → Task checkpoints** before starting a task. Use **… → Changes by turn** to inspect saved versions. Mowen stores UTF-8 text before and after edits, up to 512 KiB per copy and 8 MiB total per turn, prioritizing originals for restore. Review each file and confirm its restore separately. Restoring a newly created file moves it to the Trash. Later edits block a restore.
+
+The change list compares the project before and after a turn, so it can include manual edits. It skips hidden paths, common dependencies, links and known sensitive filenames. Scans stop at 5,000 entries. Incomplete scans disable restore. Turning checkpoints off stops new copies. Clear previous records in **… → Task checkpoints**. Removing a project also clears its reports, checkpoints and project templates.
+
+## Inside Mowen
+
+| Layer | What it does |
+| --- | --- |
+| [SwiftUI and AppKit](Sources/Mowen) | Render streaming replies and keep the main and Mini windows in sync. |
+| [Rust](backend/src) | Persist sessions locally, manage processes and check tool requests. Swift calls Rust through a [C interface](Sources/CMowen/mowen.h). |
+| [Embedded Pi](backend/src/pi-agent.mjs) | Run the agent and tools on the bundled Node.js runtime. Pi exchanges JSON Lines with Rust and contacts the provider you select. |
+
+No global Pi or Node.js install is required. **Settings → Software Updates** checks for the app and signed, compatible Pi engine packages separately. Restart to apply updates. Your command-line setup stays intact.
+
+### Build from source
+
+On a Mac running macOS 14 or later, install Xcode (26 recommended), Git and stable Rust with Cargo. The first build downloads dependencies.
+
+```bash
+git clone https://github.com/Yunz93/Mowen.git
+cd Mowen
+bash scripts/build-macos.sh
+open dist/Mowen.app
+```
 
 ## Contributing
 

@@ -9,8 +9,8 @@ final class SoftwareUpdatesTests: XCTestCase {
         let domain = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
         defer { defaults.removePersistentDomain(forName: domain) }
-        let first = ReleaseNotice(version: try XCTUnwrap(ReleaseVersion("1.2.0")))
-        let next = ReleaseNotice(version: try XCTUnwrap(ReleaseVersion("1.2.1")))
+        let first = ReleaseNotice(version: try XCTUnwrap(ReleaseVersion("1.2.1")))
+        let next = ReleaseNotice(version: try XCTUnwrap(ReleaseVersion("1.3.0")))
         XCTAssertFalse(first.shouldPresent(ready: false, defaults: defaults))
         XCTAssertTrue(first.shouldPresent(ready: true, defaults: defaults))
         XCTAssertTrue(first.shouldPresent(ready: true, defaults: defaults))
@@ -39,7 +39,7 @@ final class SoftwareUpdatesTests: XCTestCase {
 
     @MainActor
     func testNotesAndProgressFitMiniAndStandardWindows() throws {
-        let notice = ReleaseNotice(version: try XCTUnwrap(ReleaseVersion("1.2.0")))
+        let notice = ReleaseNotice(version: try XCTUnwrap(ReleaseVersion("1.3.0")))
         for compact in [true, false] {
             let width: CGFloat = compact ? 326 : 480
             let notes = NSHostingView(rootView: WhatsNew(notice: notice, compact: compact, close: {}))

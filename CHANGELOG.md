@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.0
 
 - Start project chats in separate Git worktrees, navigate conversation branches and compare checkpointed files by turn.
 - Stage or unstage individual files and hunks in the split diff. Commits include only staged changes.

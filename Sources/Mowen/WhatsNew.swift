@@ -29,12 +29,12 @@ struct WhatsNew: View {
             DialogHeading(title: tr("墨问 %@ 新特性", notice.version.value), symbol: "sparkles", compact: compact)
             ScrollView {
                 VStack(alignment: .leading, spacing: compact ? 14 : 18) {
-                    feature("arrow.down.circle", tr("更新进度一目了然"),
-                            tr("下载墨问和 Pi 时查看已下载大小和进度，随后跟踪校验和安装状态。"))
-                    feature("sidebar.right", tr("右栏开合更流畅"),
-                            tr("窄窗口中，右栏会覆盖在对话上方。收起右栏后，可以从原来的光标或选区继续输入。"))
-                    feature("sparkle.magnifyingglass", tr("随时查看更新说明"),
-                            tr("每个版本首次启动时显示一次。之后可在「墨问」菜单中选择「版本新特性」重新查看。"))
+                    feature("arrow.triangle.branch", tr("独立工作树与对话分支"),
+                            tr("为并行任务创建独立工作树，或从某轮回复分出新对话，继续使用原目录。"))
+                    feature("checkmark.rectangle", tr("逐块选择提交内容"),
+                            tr("在 Git 分屏里按文件或片段暂存。提交只包含已暂存的改动。开启检查点后，还能按轮对比文件。"))
+                    feature("switch.2", tr("直接切换模型"),
+                            tr("在主窗口或 Mini 中点模型名称，切换到同一服务商下已验证的其他模型。"))
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 6)
             }.scrollBounceBehavior(.basedOnSize)
             HStack {
