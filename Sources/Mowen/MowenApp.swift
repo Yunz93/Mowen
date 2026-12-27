@@ -80,6 +80,30 @@ enum MiniLayout {
     static let menuWidth: CGFloat = 22
 }
 
+struct MiniWindowHeader<Tools: View>: View {
+    let title: String
+    @ViewBuilder let tools: () -> Tools
+    @Environment(\.inkPalette) private var palette
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(verbatim: title)
+                .font(.system(size: 13, weight: .medium))
+                .lineLimit(1).truncationMode(.middle)
+                .frame(minWidth: 0, maxWidth: .infinity)
+                .clipped()
+                .allowsHitTesting(false)
+                .help(title)
+            tools().fixedSize().glassToolbar().foregroundStyle(palette.muted).tint(palette.muted)
+        }
+        .padding(.leading, 86) // Leave the macOS window controls clear.
+        .padding(.trailing, 10)
+        .frame(height: 42)
+        .background(WindowDragArea())
+        .overlay(alignment: .bottom) { InkRule() }
+    }
+}
+
 @MainActor
 struct ChatWindow: View {
     let store: ChatStore
@@ -174,12 +198,10 @@ struct ChatWindow: View {
                 do {
                     try await sessions.saveAll()
                     try writer.flush(recovery, to: recoveryURL)
-                    if recovery.hasChanges { QuitGuard.relaunch = nil }
-                    NSApp.reply(toApplicationShouldTerminate: !recovery.hasChanges)
+                    QuitGuard.finishDeferredQuit(allow: !recovery.hasChanges)
                 } catch {
                     NSAlert(error: error).runModal()
-                    QuitGuard.relaunch = nil
-                    NSApp.reply(toApplicationShouldTerminate: false)
+                    QuitGuard.finishDeferredQuit(allow: false)
                 }
             }
             return .terminateLater
@@ -314,6 +336,18 @@ struct ChatWindow: View {
             }
         }
         .inkSheet(item: $panel, onDismiss: {
+            if QuitGuard.update.requested {
+                // AppKit ignores terminate while a sheet still owns the window.
+                // A deferred quit spins AppKit's modal loop. Don't occupy the
+                // main dispatch queue that the asynchronous save must resume on.
+                RunLoop.main.perform(inModes: [.default]) {
+                    MainActor.assumeIsolated {
+                        QuitGuard.update.afterDismissal(busy: store.busy) { NSApp.terminate(nil) }
+                        if QuitGuard.update.required && panel == nil { panel = .updates }
+                    }
+                }
+                return
+            }
             pending = nil
             connected = access.allows(chat.service)
             presentReleaseNotice()
@@ -540,24 +574,7 @@ struct ChatWindow: View {
 
     @ViewBuilder private var header: some View {
         if mini {
-            ZStack {
-                WindowDragArea()
-                Text(verbatim: chat.title)
-                    .font(.system(size: 13, weight: .medium))
-                    .lineLimit(1).truncationMode(.middle)
-                    .padding(.leading, queueInHeader ? 86 : 122)
-                    .padding(.trailing, queueInHeader ? 166 : 122)
-                    .help(chat.title)
-                    .allowsHitTesting(false)
-                HStack(spacing: 0) {
-                    Spacer()
-                    tools.fixedSize().glassToolbar().foregroundStyle(palette.muted).tint(palette.muted)
-                }.padding(.trailing, 10)
-            }
-            .frame(height: 42)
-            .overlay(alignment: .bottom) {
-                InkRule()
-            }
+            MiniWindowHeader(title: chat.title) { tools }
         } else {
             HStack(spacing: 10) {
                 if folded {
@@ -656,7 +673,7 @@ struct ChatWindow: View {
     }
 
     private var conversation: some View {
-        Transcript(chat: chat, running: store.running(chat.id), approvalID: store.approvals[chat.id]?.id,
+        Transcript(chat: chat, running: store.running(chat.id),
                    palette: palette, compact: mini,
                    failure: store.failures[chat.id], retry: { submit(retry: true) },
                    fork: store.fork, suggest: { submit(suggestion: $0) }, seed: insertStarter, addImage: { importing = true },

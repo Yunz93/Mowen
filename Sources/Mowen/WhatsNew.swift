@@ -29,10 +29,14 @@ struct WhatsNew: View {
             DialogHeading(title: tr("墨问 %@ 新特性", notice.version.value), symbol: "sparkles", compact: compact)
             ScrollView {
                 VStack(alignment: .leading, spacing: compact ? 14 : 18) {
-                    feature("menubar.rectangle", tr("从菜单栏打开 Mini"),
-                            tr("单击 Mac 菜单栏里的墨问图标，直接打开当前对话。关闭、隐藏或最小化窗口后也能唤回。"))
-                    feature("bubble.left.and.bubble.right", tr("继续当前对话"),
-                            tr("再次点击图标可将 Mini 带到前台。按 ⇧⌘M 回到标准窗口，草稿和正在生成的回复都会保留。"))
+                    feature("arrow.down.doc", tr("从本地 Pi 同步"),
+                            tr("在「Pi 引擎与扩展」中选择模型偏好、授权、技能、模板、插件、MCP 和历史会话。墨问继续使用独立引擎。"))
+                    feature("arrow.clockwise", tr("更新后重启"),
+                            tr("修复了点击重启无响应的问题。取消退出后可以再次重启，无需重新下载。"))
+                    feature("text.bubble", tr("更顺畅的对话"),
+                            tr("快速回复不再滚出视野，上滑可暂停跟随。Mini 标题会给按钮留出空间。"))
+                    feature("doc.on.clipboard", tr("输入与粘贴"),
+                            tr("用 Ctrl+V 或 ⌘V 粘贴文字、图片和文件。思考强度紧跟模型名称。"))
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 6)
             }.scrollBounceBehavior(.basedOnSize)
             HStack {

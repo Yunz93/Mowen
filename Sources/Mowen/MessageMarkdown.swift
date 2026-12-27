@@ -16,10 +16,16 @@ struct MessageMarkdown: View, Equatable {
 
     var body: some View {
         if text.utf8.count < 3072 {
-            rows(ReplyBlock.parse(text))
+            let blocks = ReplyBlock.parse(text)
+            rows(blocks)
+                .onChange(of: streaming ? text : nil, initial: true) {
+                    // Keep the last formatted frame while the first background parse runs.
+                    chunks.preview = streaming ? blocks : nil
+                }
         } else {
             Group {
                 if let rendered { rows(rendered.blocks) }
+                else if let preview = chunks.preview { rows(preview) }
                 else { Text(verbatim: String(text.prefix(800))).textSelection(.enabled) }
             }
             .task(id: streaming ? "" : text) {
@@ -34,6 +40,7 @@ struct MessageMarkdown: View, Equatable {
                     }.value
                     guard !Task.isCancelled else { return }
                     rendered = fresh
+                    chunks.preview = nil
                     if !streaming { return }
                     try? await Task.sleep(for: .milliseconds(80))
                 }
@@ -282,6 +289,7 @@ private struct CodePanel: View {
 }
 
 private final class MarkdownBuffer {
+    var preview: [ReplyBlock]?
     private var continuation: AsyncStream<String>.Continuation?
     func reset() -> AsyncStream<String> {
         continuation?.finish()

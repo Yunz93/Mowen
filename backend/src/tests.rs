@@ -1759,3 +1759,88 @@ fn real_pi_worktree_turn_fork_and_checkpoint_scope() {
         })
         .is_err());
 }
+
+#[test]
+fn import_history_preserves_identity_and_rejects_divergence() {
+    let (_dir, mut app) = setup();
+    let selected = app.library.selected;
+    let import = |turns: &[(&str, &str)]| Command::ImportHistory {
+        origin: "source".into(),
+        name: "Example".into(),
+        updated: 3.,
+        turns: turns
+            .iter()
+            .map(|(q, a)| [q.to_string(), a.to_string()])
+            .collect(),
+    };
+    app.execute(import(&[("q", "a")])).unwrap();
+    let id = app.library.chats[1].id;
+    let original = app.library.chat(id).unwrap().messages[1].id;
+    app.execute(import(&[("q", "a"), ("next", "reply")]))
+        .unwrap();
+    assert_eq!(app.library.selected, selected);
+    assert_eq!(app.library.chats.len(), 2);
+    assert!(app.execute(import(&[("q", "changed")])).is_err());
+    let chat = app.library.chat(id).unwrap();
+    assert_eq!(chat.messages[1].id, original);
+    assert_eq!(chat.messages.len(), 4);
+    assert!(chat.project.is_none() && chat.workspace.is_none());
+    assert!(matches!(chat.policy, model::ApprovalPolicy::Request));
+}
+
+#[test]
+#[ignore = "Set MOWEN_PI_RUNTIME to a trusted isolated Pi runtime"]
+fn real_pi_continues_imported_turns() {
+    use std::{fs, time::Duration};
+    let (dir, mut backend) = setup();
+    attach_test_runtime(dir.path());
+    backend
+        .execute(Command::Configure {
+            service: Service {
+                catalog: None,
+                endpoint: "https://mowen.invalid/v1/chat/completions".into(),
+                model: "test".into(),
+            },
+        })
+        .unwrap();
+    backend
+        .execute(Command::ImportHistory {
+            origin: "session".into(),
+            name: "Local".into(),
+            updated: 0.,
+            turns: vec![["previous-question".into(), "previous-answer".into()]],
+        })
+        .unwrap();
+    let id = backend.library.chats[1].id;
+    backend.execute(Command::Select { id }).unwrap();
+    backend
+        .execute(Command::Send {
+            text: "follow-up".into(),
+            images: vec![],
+            files: vec![],
+            key: "test".into(),
+        })
+        .unwrap();
+    for _ in 0..500 {
+        std::thread::sleep(Duration::from_millis(20));
+        backend.poll().unwrap();
+        if backend.runs.is_empty() {
+            break;
+        }
+    }
+    let request = fs::read_to_string(
+        dir.path()
+            .join("Sessions")
+            .join(id.to_string())
+            .join("request.json"),
+    )
+    .unwrap();
+    assert!(
+        request.contains("previous-question")
+            && request.contains("previous-answer")
+            && request.contains("follow-up")
+    );
+    let chat = backend.library.chat(id).unwrap();
+    assert_eq!(chat.messages.len(), 4);
+    assert!(!chat.messages.last().unwrap().interrupted);
+}

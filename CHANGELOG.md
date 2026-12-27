@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.2
+
+- Import model preferences, credentials, skills, prompt templates, plugins, MCP servers and chat history from local Pi. Sync selected items again on demand. Mowen keeps its own Pi engine and leaves your CLI files untouched.
+- Restart reliably after updating Mowen or Pi. If you cancel quitting, retry without downloading the update again.
+- Keep the thinking level next to the model name in the composer, even with short names.
+- Paste text, images and files with Control-V or Command-V in the main window and Mini.
+- Keep fast replies visible as Markdown reflows. Scrolling up pauses automatic scrolling until you return to the bottom or start a new turn.
+- Keep long Mini titles clear of the toolbar and queue badge.
+
 ## 1.3.1
 
 - Click the Mowen icon in the Mac menu bar to open the current chat in Mini, even after closing, hiding or minimizing the window.

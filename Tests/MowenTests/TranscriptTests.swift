@@ -235,7 +235,7 @@ extension TranscriptTests {
         var chat = Conversation()
         let text = String(repeating: "一段既有消息，调整字号时应重新换行。", count: 26)
         chat.messages = [Message(id: UUID(), role: .assistant, text: text, images: [], interrupted: false, model: nil)]
-        let view = Transcript(chat: chat, running: false, approvalID: nil,
+        let view = Transcript(chat: chat, running: false,
                               palette: Palette(.light, accent: .clay, glass: false), compact: false,
                               failure: nil, retry: {}, fork: { _ in }, suggest: { _ in }, seed: { _ in },
                               addImage: {}, following: .constant(false), resizeFollowID: UUID())

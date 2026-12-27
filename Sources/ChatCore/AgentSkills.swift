@@ -33,6 +33,13 @@ package struct AgentSkill: Identifiable, Sendable {
         return try handle.read(upToCount: 16 * 1024) ?? Data()
     }
 
+    package static func validDocument(_ bytes: Data) -> Bool {
+        let fields = header(Data(bytes.prefix(16 * 1024)))
+        guard let name = fields["name"], !name.isEmpty, name.count <= 128,
+              let summary = fields["description"], !summary.isEmpty else { return false }
+        return String(data: bytes, encoding: .utf8) != nil
+    }
+
     fileprivate static func header(_ bytes: Data) -> [String: String] {
         let lines = String(decoding: bytes, as: UTF8.self).split(whereSeparator: \.isNewline)
         guard lines.first == "---" else { return [:] }

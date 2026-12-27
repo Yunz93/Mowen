@@ -39,6 +39,12 @@ enum Command {
         id: Uuid,
     },
     Create,
+    ImportHistory {
+        origin: String,
+        name: String,
+        updated: f64,
+        turns: Vec<[String; 2]>,
+    },
     Append {
         text: String,
         images: Vec<String>,
@@ -1107,6 +1113,80 @@ impl Backend {
                     return Err(e);
                 }
                 self.library.selected = id;
+            }
+            Command::ImportHistory {
+                origin,
+                name,
+                updated,
+                turns,
+            } => {
+                if origin.is_empty()
+                    || origin.len() > 128
+                    || !updated.is_finite()
+                    || turns.is_empty()
+                {
+                    return Err("无法读取 Pi 会话，已保留原文件。");
+                }
+                let mut messages = Vec::new();
+                for [question, answer] in turns {
+                    if answer.trim().is_empty() {
+                        return Err("无法读取 Pi 会话，已保留原文件。");
+                    }
+                    messages.push(Message::prompt(question, vec![], vec![])?);
+                    let mut reply = Message::reply("Pi".into());
+                    reply.text = answer;
+                    reply.interrupted = false;
+                    messages.push(reply);
+                }
+                // Source data can never supply an app UUID, workspace, tool call or grant.
+                let service = self.library.chat(current)?.service.clone();
+                let existing = self
+                    .library
+                    .chats
+                    .iter_mut()
+                    .find(|c| c.pi_origin.as_ref() == Some(&origin));
+                let mut new_chat = model::Chat::new(service);
+                let is_new = existing.is_none();
+                let chat = if let Some(chat) = existing {
+                    if self.runs.contains_key(&chat.id)
+                        || !chat.queued.is_empty()
+                        || chat.messages.len() > messages.len()
+                        || chat.messages.iter().zip(&messages).any(|(a, b)| {
+                            a.text != b.text
+                                || a.interrupted
+                                || !a.files.is_empty()
+                                || !a.images.is_empty()
+                        })
+                    {
+                        return Err("会话已变动，保留墨问中的版本。");
+                    }
+                    chat
+                } else {
+                    new_chat.pi_origin = Some(origin);
+                    new_chat.name = name;
+                    &mut new_chat
+                };
+                let old = (chat.messages.len(), chat.updated);
+                chat.messages.extend(messages.into_iter().skip(old.0));
+                chat.updated = updated.min(model::now());
+                let id = chat.id;
+                dirty.insert(id);
+                if is_new {
+                    self.library.chats.push(new_chat);
+                }
+                self.changed = Some(dirty);
+                self.save(None);
+                if let Some(error) = self.storage_error {
+                    if is_new {
+                        self.library.chats.retain(|c| c.id != id);
+                    } else {
+                        let chat = self.library.chat(id)?;
+                        chat.messages.truncate(old.0);
+                        chat.updated = old.1;
+                    }
+                    return Err(error);
+                }
+                return Ok(self.response(true, vec![]));
             }
             Command::Create => {
                 let service = self.library.chat(current)?.service.clone();

@@ -171,3 +171,54 @@ final class WindowCornerTests: XCTestCase {
         XCTAssertFalse(window.titlebarAppearsTransparent)
     }
 }
+
+extension WindowCornerTests {
+    @MainActor
+    func testMiniTitleLeavesRoomForToolbarAndQueueBadge() async throws {
+        let width = WindowLayout.miniMinimum.width
+        let palette = Palette(.light, accent: .clay, glass: false)
+        for badge: CGFloat in [0, 48, 56] {
+            var clicked = false
+            let header = MiniWindowHeader(title: String(repeating: "杭州旅行计划 Hangzhou ", count: 4)) {
+                HStack(spacing: 0) {
+                    Color.clear.frame(width: badge, height: 26)
+                    IconControl(symbol: "magnifyingglass", title: "搜索", size: 27) { clicked = true }
+                    Color.clear.frame(width: 84, height: 27)
+                }
+            }
+            .frame(width: width).environment(\.inkPalette, palette)
+            .foregroundStyle(.black).background(.white)
+            let host = NSHostingView(rootView: header)
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
+                                  styleMask: .borderless, backing: .buffered, defer: false)
+            window.contentView = host
+            window.alphaValue = 0
+            window.orderFront(nil)
+            defer { window.orderOut(nil); window.contentView = nil }
+            try await Task.sleep(for: .milliseconds(50))
+            host.layoutSubtreeIfNeeded()
+            XCTAssertEqual(host.bounds.size, CGSize(width: width, height: 42))
+            let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            let scale = CGFloat(bitmap.pixelsWide) / width
+            let toolbarX = width - 10 - 111 - badge
+            // The title must be visible and stop before the glass plate's four-point overhang.
+            let ink = (0..<bitmap.pixelsWide).filter { x in
+                (Int(8 * scale)..<Int(34 * scale)).contains { y in
+                    (bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB)?.redComponent ?? 1) < 0.5
+                }
+            }
+            let title = ink.filter { CGFloat($0) / scale < width - 121 }
+            XCTAssertGreaterThanOrEqual(CGFloat(try XCTUnwrap(title.first)) / scale, 85)
+            XCTAssertLessThan(CGFloat(try XCTUnwrap(title.last)) / scale, toolbarX - 8)
+
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: CGPoint(x: width - 108, y: 21),
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+                window.sendEvent(event)
+            }
+            XCTAssertTrue(clicked)
+        }
+    }
+}

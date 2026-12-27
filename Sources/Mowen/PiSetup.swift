@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 @MainActor
 struct PiSetup: View {
     @Environment(\.inkPalette) private var palette
+    @Environment(\.dismiss) private var dismiss
     let store: ChatStore
     let compact: Bool
     let done: () -> Void
@@ -13,6 +14,8 @@ struct PiSetup: View {
     private var installer: PiRuntime { store.installer }
     @State private var page = 0
     @State private var updates = false
+    @State private var localPi = false
+    @State private var detected = false
     @State private var task: Task<Void, Never>?
     @State private var status = ""
     @State private var mcp = ""
@@ -26,6 +29,7 @@ struct PiSetup: View {
     @State private var results: [PackageInfo] = []
     @State private var importing = false
     @State private var pending: Action?
+    @State private var enabling: PiResource?
     private enum Action {
         case mcp, git(String), local(URL), npm(PackageInfo), update(PiResource), remove(PiResource)
         var button: String {
@@ -106,7 +110,31 @@ struct PiSetup: View {
         .inkConfirmation(tr("放弃未保存的修改？"), isPresented: $discarding, symbol: "exclamationmark.triangle",
                          confirm: tr("放弃修改"), destructive: true, compact: compact,
                          message: tr("关闭后将丢弃未保存的 MCP 配置。"), action: done)
-        .inkSheet(isPresented: $updates) {
+        .task { detected = await Task.detached { LocalPi.standard.detected }.value }
+        .inkSheet(isPresented: $localPi) {
+            LocalPiView(store: store, compact: compact, close: { localPi = false })
+        }
+        .onChange(of: localPi) {
+            if !localPi {
+                reload()
+                originalMCP = try? installer.mcpText()
+                mcp = originalMCP ?? ""
+            }
+        }
+        .inkSheet(item: $enabling) { item in
+            ActionDialog(title: tr("启用资源"), symbol: "puzzlepiece.extension", confirm: tr("启用"),
+                         compact: compact, action: {
+                enabling = nil
+                perform { try installer.toggle(item); return tr("已启用") }
+            }) {
+                DialogDetail(item.name)
+                Text(tr("请确认你信任此资源。插件可执行本机代码，技能可影响模型行为。"))
+            }
+        }
+        .inkSheet(isPresented: $updates, onDismiss: {
+            // The engine page can itself be inside the model connection sheet.
+            if QuitGuard.update.requested { dismiss() }
+        }) {
             SoftwareUpdates(store: store, compact: compact, close: { updates = false })
         }
         .onChange(of: query) { results = []; status = "" }
@@ -147,6 +175,15 @@ struct PiSetup: View {
                 Text(tr("仅安装墨问签名的兼容引擎，重启后生效。"))
                     .foregroundStyle(palette.muted).font(.callout)
             }.padding(.vertical, 14)
+            InkRule()
+            Button { localPi = true } label: {
+                HStack {
+                    Label(tr("从本地 Pi 同步"), systemImage: "arrow.down.doc")
+                    Spacer()
+                    if detected { Text(tr("已检测到")).font(.caption).foregroundStyle(palette.muted) }
+                    Image(systemName: "chevron.right").font(.caption)
+                }.frame(height: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).disabled(modified)
             InkRule()
             Button { page = 1; status = "" } label: {
                 HStack {
@@ -189,10 +226,18 @@ struct PiSetup: View {
                         }
                         Spacer()
                         Toggle(tr("启用 ") + item.name, isOn: Binding(get: { item.enabled }, set: { _ in
-                            perform { try installer.toggle(item); return item.enabled ? tr("已停用") : tr("已启用") }
+                            if !item.enabled && item.hasPlugin && item.piSource != nil {
+                                enabling = item
+                            } else {
+                                perform { try installer.toggle(item); return item.enabled ? tr("已停用") : tr("已启用") }
+                            }
                         })).labelsHidden().toggleStyle(.switch).controlSize(.small).tint(palette.accent)
                         Menu {
-                            Button(tr("更新")) { pending = .update(item) }
+                            if item.piSource != nil {
+                                Button(tr("从本地 Pi 同步")) { localPi = true }.disabled(modified)
+                            } else {
+                                Button(tr("更新")) { pending = .update(item) }
+                            }
                             Button(tr("移除"), role: .destructive) { pending = .remove(item) }
                         } label: {
                             Image(systemName: "ellipsis").frame(width: 24, height: 28)

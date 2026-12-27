@@ -3,7 +3,7 @@ import SwiftUI
 import ChatCore
 
 extension Binding where Value == Bool {
-    // The outgoing lazy stack may report its end disappearing after the new chat appears.
+    // Ignore pending geometry updates from the outgoing conversation.
     func transcriptFollow(for id: UUID, selected: @escaping () -> UUID) -> Binding<Bool> {
         Binding(get: { wrappedValue }, set: { value in
             guard selected() == id else { return }
@@ -15,7 +15,6 @@ extension Binding where Value == Bool {
 struct Transcript: View {
     let chat: Conversation
     let running: Bool
-    let approvalID: UUID?
     let palette: Palette
     let compact: Bool
     let failure: String?
@@ -42,7 +41,9 @@ struct Transcript: View {
         } else {
             ScrollViewReader { reader in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
+                    // A lazy stack can move the end offscreen as tall replies replace its estimates.
+                    // Measure the loaded page so the scroll target and text share the same layout.
+                    VStack(alignment: .leading, spacing: 0) {
                         if chat.messages.count > pageSize {
                             Button(tr("加载更早消息")) { pageSize += 60 }.buttonStyle(.link)
                         }
@@ -59,44 +60,53 @@ struct Transcript: View {
                             }
                         }
                         Color.clear.frame(height: compact ? 14 : 20).id("end")
-                            .onAppear { following = true }
-                            .onDisappear { following = false }
                     }
                     .frame(maxWidth: compact ? .infinity : ChatLayout.column)
                     .padding(.leading, compact ? MiniLayout.inset : ChatLayout.gutter)
                     .padding(.trailing, compact ? 2 : ChatLayout.gutter)
                     .frame(maxWidth: .infinity)
+                    .onGeometryChange(for: TranscriptPosition?.self) { proxy in
+                        guard let viewport = proxy.bounds(of: .scrollView) else { return nil }
+                        return TranscriptPosition(height: proxy.size.height, viewport: viewport)
+                    } action: { position in
+                        guard let position else { return }
+                        let previous = lastPosition
+                        lastPosition = position
+                        // Reflow (including asynchronous Markdown) is not a user scroll.
+                        if position.atEnd {
+                            if !following { following = true }
+                        } else if previous?.height != position.height || previous?.viewport.size != position.viewport.size {
+                            if following { reader.scrollTo("end", anchor: .bottom) }
+                        } else if following, let previous, position.viewport.minY < previous.viewport.minY {
+                            following = false
+                        }
+                    }
                 }
-                .onAppear { following = true; reader.scrollTo("end", anchor: .bottom) }
-                .onChange(of: chat.messages.last?.id) { following = true; reader.scrollTo("end", anchor: .bottom) }
-                // Keep the latest reply visible on reflow only when the reader was at the bottom.
-                .onChange(of: fontSize) {
-                    if following { reader.scrollTo("end", anchor: .bottom) }
-                }
-                .onChange(of: approvalID) {
-                    if following { reader.scrollTo("end", anchor: .bottom) }
-                }
-                .onChange(of: running) {
-                    if !running && following { reader.scrollTo("end", anchor: .bottom) }
-                }
-                .onChange(of: resizeFollowID) {
+                .onChange(of: chat.messages.last?.id, initial: true) {
+                    following = true
                     reader.scrollTo("end", anchor: .bottom)
                 }
-                .onChange(of: chat.messages.last?.steps?.count) {
-                    if following { reader.scrollTo("end", anchor: .bottom) }
-                }
-                .onChange(of: chat.messages.last?.text) {
+                .onChange(of: resizeFollowID) {
                     if following { reader.scrollTo("end", anchor: .bottom) }
                 }
                 .overlay(alignment: .bottom) {
                     if !following {
                         IconControl(symbol: "arrow.down", title: tr("回到最新消息")) {
+                            following = true
                             reader.scrollTo("end", anchor: .bottom)
                         }.floatingSurface(18).padding(8)
                     }
                 }
             }
         }
+    }
+
+    @State private var lastPosition: TranscriptPosition?
+
+    private struct TranscriptPosition: Equatable {
+        let height: CGFloat
+        let viewport: CGRect
+        var atEnd: Bool { height - viewport.maxY <= 1 }
     }
 
     private var welcome: some View {

@@ -180,8 +180,9 @@ extension View {
             .presentationCornerRadius(WindowCorners.sheet)
     }
 
-    func inkSheet<Content: View>(isPresented: Binding<Bool>, @ViewBuilder content: @escaping () -> Content) -> some View {
-        sheet(isPresented: isPresented) { content().sheetOutline() }
+    func inkSheet<Content: View>(isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil,
+                                 @ViewBuilder content: @escaping () -> Content) -> some View {
+        sheet(isPresented: isPresented, onDismiss: onDismiss) { content().sheetOutline() }
     }
 
     func inkSheet<Item: Identifiable, Content: View>(item: Binding<Item?>, onDismiss: (() -> Void)? = nil,

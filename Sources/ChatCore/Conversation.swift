@@ -139,6 +139,7 @@ package struct ChatWorktree: Codable, Equatable, Sendable {
 
 package struct Conversation: Identifiable, Codable, Equatable {
     package let id: UUID
+    package var piOrigin: String?
     package var name = ""
     package var pinned = false
     package var updated = Date()

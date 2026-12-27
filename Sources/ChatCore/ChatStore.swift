@@ -169,6 +169,12 @@ package final class ChatStore {
     package func resume(key: String) { dispatch(Command(op: "resume", key: key)) }
     package func save() { dispatch(Command(op: "save")) }
     package func select(_ id: UUID) { dispatch(Command(op: "select", id: id)) }
+    package func importHistory(origin: String, name: String, updated: Date, turns: [[String]]) throws {
+        guard !busy, dispatch(Command(op: "importhistory", name: name, origin: origin, updated: updated, turns: turns)) else {
+            throw SetupError(commandError ?? "无法读取 Pi 会话，已保留原文件。")
+        }
+    }
+
     package func create() { dispatch(Command(op: "create")) }
     package func delete(_ id: UUID) { dispatch(Command(op: "delete", id: id)) }
     package func pin(_ id: UUID) { dispatch(Command(op: "pin", id: id)) }

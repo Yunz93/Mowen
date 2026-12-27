@@ -25,6 +25,9 @@ struct Command: Encodable {
     var trusted: Bool?
     var enabled: Bool?
     var english: Bool?
+    var origin: String?
+    var updated: Date?
+    var turns: [[String]]?
 }
 
 package struct ToolRequest: Decodable, Equatable, Identifiable {

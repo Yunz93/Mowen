@@ -19,7 +19,7 @@ package struct PiRuntime {
     package static let api = 1
     package let activeVersion: String
     package var isBundled: Bool { activeVersion == Self.version }
-    let parent: URL
+    package let parent: URL
     let destination: URL
     package var agent: URL { parent.appendingPathComponent("Agent") }
     package var ready: Bool {
@@ -143,5 +143,6 @@ package struct PiRuntime {
         try FileManager.default.createDirectory(at: agent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted,.sortedKeys,.withoutEscapingSlashes])
             .write(to: mcpFile, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: mcpFile.path)
     }
 }

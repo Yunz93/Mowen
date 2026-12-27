@@ -13,6 +13,9 @@ struct PiCatalogView: View {
     let source: Service
     let showPi: () -> Void
     let finish: (Bool) -> Void
+    @State private var localDetected = false
+    @State private var importingPi = false
+    @State private var imported = PiSyncState()
     @State private var providers: [ConnectionProvider] = []
     @State private var provider = ""
     @State private var method = ConnectionMethod.apiKey
@@ -79,7 +82,11 @@ struct PiCatalogView: View {
                     IconControl(symbol: "xmark", title: tr("关闭")) { finish(false) }.keyboardShortcut(.cancelAction)
                 }
             }
-            if welcome {
+            if welcome && localDetected {
+                Button { directory.reset(); importingPi = true } label: {
+                    Label(tr("发现本地 Pi，选择要导入的内容…"), systemImage: "arrow.down.doc")
+                }.buttonStyle(.link).disabled(task != nil || login != nil)
+            } else if welcome {
                 Text(tr("连接模型 → 选择项目文件夹 → 开始任务")).font(.callout).foregroundStyle(palette.muted)
             }
             Group {
@@ -101,6 +108,11 @@ struct PiCatalogView: View {
         .padding(InkLayout.panelInset(compact))
         .frame(width: compact ? ChatLayout.compactWidth : ChatLayout.panelWidth,
                height: compact ? 356 : 480, alignment: .topLeading)
+        .task { if welcome { localDetected = await Task.detached { LocalPi.standard.detected }.value } }
+        .inkSheet(isPresented: $importingPi) {
+            LocalPiView(store: store, compact: compact, close: { importingPi = false })
+        }
+        .onChange(of: importingPi) { if !importingPi { providers = []; provider = ""; revision += 1 } }
         .task(id: revision) { await reload() }
         .onDisappear { cancel(); directory.reset() }
         .inkConfirmation(tr("删除密钥"), isPresented: $removeKey, symbol: "key",
@@ -252,6 +264,11 @@ struct PiCatalogView: View {
     private func select(_ id: String) {
         guard let item = providers.first(where: { $0.id == id }) else { return }
         provider = id
+        if imported.preferredID == id, let pref = imported.preference {
+            if imported.endpoints[pref.provider] != nil && item.methods.contains(.compatible) { choose(.compatible); return }
+            if item.vendor?.signed == true { choose(.oauth); return }
+            if item.vendor?.apiKey == true && Keychain.contains("pi:" + id) { choose(.apiKey); return }
+        }
         choose(item.preferred(for: source, hasKey: item.vendor?.apiKey == true && Keychain.contains("pi:" + id)))
     }
 
@@ -266,7 +283,9 @@ struct PiCatalogView: View {
     private func loadModels() {
         guard canLoad else { return }
         let service = source
-        let preferred = directory.selection?.id ?? (service.account == account ? service.model : "")
+        let suggested = imported.preferredID == provider ? imported.preference?.model : nil
+        let keepCurrent = service.account == account && !welcome && access.allows(service)
+        let preferred = directory.selection?.id ?? (keepCurrent ? service.model : suggested ?? "")
         search = ""
         status = ""
         directory.request(store.installer, account: account, provider: method == .compatible ? "" : provider,
@@ -295,11 +314,14 @@ struct PiCatalogView: View {
                 guard $0.catalog == nil, checked.insert($0.endpoint).inserted else { return false }
                 return ($0 == current && Provider.matching($0) == .custom) || Keychain.contains($0.endpoint)
             }
-            providers = ConnectionProvider.list(catalog, saved: saved)
+            imported = (try? PiSyncState.read(store.installer)) ?? PiSyncState()
+            providers = ConnectionProvider.list(catalog, saved: saved + Array(imported.endpoints.values))
             if revision > 0, selected?.methods.contains(.oauth) == true {
                 choose(.oauth)
             } else {
-                let preferred = providers.first { $0.id == current.providerID }
+                let suggest = welcome || !access.allows(current)
+                let suggested = suggest ? imported.preferredID : nil
+                let preferred = providers.first { $0.id == suggested } ?? providers.first { $0.id == current.providerID }
                 select(preferred?.id ?? providers.first(where: { $0.vendor?.signed == true })?.id ?? "custom-https")
             }
         } catch { if !Task.isCancelled { catalogFailed = true } }
@@ -349,6 +371,10 @@ struct PiCatalogView: View {
                 guard store.configure(service) else {
                     status = (store.commandError ?? store.storageError).map { tr($0) } ?? tr("保存模型失败。")
                     return
+                }
+                if imported.preferredID == service.providerID, imported.preference?.model == service.model,
+                   let level = imported.preference?.thinking, service.levels.contains(level) {
+                    store.think(level)
                 }
                 key = ""
                 finish(true)

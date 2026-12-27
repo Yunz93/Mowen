@@ -60,9 +60,19 @@ package struct PiResource: Codable, Identifiable {
     package var enabled: Bool
     package var relativePath: String?
     package var git: Bool?
+    package var piSource: String?
+    package var piDigest: String?
 
     package var hasPlugin: Bool { kind == "插件" || kind == "插件与技能" }
     var hasSkills: Bool { kind == "技能" || kind == "插件与技能" }
+}
+
+extension PiResource {
+    package init(snapshot: UUID, name: String, kind: String, version: String,
+                 path: String?, source: String, digest: String) {
+        self.init(id: snapshot, name: name, version: version, kind: kind, npm: false, source: "",
+                  enabled: kind == "技能", relativePath: path, piSource: source, piDigest: digest)
+    }
 }
 
 extension PiRuntime {
@@ -75,6 +85,17 @@ extension PiRuntime {
 
     private func save(_ items: [PiResource]) throws {
         try JSONEncoder().encode(items).write(to: index, options: .atomic)
+    }
+
+    package func registerSnapshot(_ item: PiResource) throws -> Bool {
+        var list = try resources()
+        if let index = list.firstIndex(where: { $0.piSource == item.piSource }) {
+            guard list[index].piDigest != item.piDigest else { return false }
+            list.remove(at: index)
+        }
+        guard !list.contains(where: { $0.name == item.name }) else { throw SetupError("已有同名资源，已保留。") }
+        try save(list + [item])
+        return true
     }
 
     package func toggle(_ item: PiResource, remove: Bool = false) throws {

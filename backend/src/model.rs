@@ -225,6 +225,8 @@ pub struct Worktree {
 
 #[derive(Serialize, Deserialize)]
 pub struct Chat {
+    #[serde(default, rename = "piOrigin", skip_serializing_if = "Option::is_none")]
+    pub pi_origin: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<Worktree>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -256,6 +258,7 @@ pub struct Chat {
 impl Chat {
     pub fn new(service: Service) -> Self {
         Self {
+            pi_origin: None,
             id: Uuid::new_v4(),
             name: String::new(),
             pinned: false,

@@ -18,7 +18,8 @@ struct SoftwareUpdates: View {
     @State private var task: Task<Void, Never>?
     @State private var installing = false
     @State private var pending: Action?
-    @State private var restartRequired = false
+    private let update = QuitGuard.update
+    @State private var confirmed: Action?
 
     private enum Action {
         case install(UpdatePackage), restore
@@ -43,8 +44,12 @@ struct SoftwareUpdates: View {
                 row(tr("Pi 引擎"), symbol: "cpu", version: store.installer.activeVersion,
                     status: engineStatus, offer: engineUpdate)
             }
+            if update.required {
+                Text(tr("更新已安装，重启墨问后生效。")).font(.callout)
+                if let error = update.error { Text(tr(error)).font(.callout).foregroundStyle(.red) }
+            }
             if store.busy {
-                Text(tr("请等待所有对话任务结束后再安装。")).font(.callout)
+                Text(update.required ? tr("请等待所有对话任务结束后再重启。") : tr("请等待所有对话任务结束后再安装。")).font(.callout)
             }
             if !issue.isEmpty {
                 Text(issue).foregroundStyle(.red).font(.callout).fixedSize(horizontal: false, vertical: true)
@@ -58,8 +63,8 @@ struct SoftwareUpdates: View {
                     Spacer()
                     Button(tr("取消")) { task?.cancel() }
                 }
-            } else if restartRequired {
-                Button(tr("重启"), action: restart).disabled(store.busy)
+            } else if update.required {
+                Button(tr("重启"), action: restart).buttonStyle(.borderedProminent).disabled(store.busy || update.requested)
             } else {
                 HStack {
                     if !store.installer.isBundled {
@@ -73,14 +78,19 @@ struct SoftwareUpdates: View {
         .padding(InkLayout.panelInset(compact))
         .frame(width: compact ? ChatLayout.compactWidth : ChatLayout.panelWidth)
         .interactiveDismissDisabled(installing)
-        .onAppear { if task == nil && appStatus.isEmpty { check() } }
+        .onAppear { if task == nil && appStatus.isEmpty && !update.required { check() } }
         .onDisappear { if !installing { task?.cancel() } }
-        .inkSheet(isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
+        .inkSheet(isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }), onDismiss: {
+            if let action = confirmed {
+                confirmed = nil
+                apply(action)
+            }
+        }) {
             if let action = pending {
                 ActionDialog(title: action.name, symbol: "arrow.clockwise", confirm: tr("确认并重启"),
                              compact: compact, defaultAction: false, action: {
+                    confirmed = action
                     pending = nil
-                    apply(action)
                 }) {
                     Text(tr("更新完成后会重启墨问。请先保存文件和草稿，运行中的终端将关闭。"))
                 }
@@ -101,7 +111,7 @@ struct SoftwareUpdates: View {
             Spacer(minLength: 0)
             if let offer {
                 Button(tr("更新")) { pending = .install(offer) }
-                    .buttonStyle(.borderedProminent).disabled(task != nil || store.busy || restartRequired)
+                    .buttonStyle(.borderedProminent).disabled(task != nil || store.busy || update.required)
             }
         }.padding(.vertical, 14)
     }
@@ -160,23 +170,18 @@ struct SoftwareUpdates: View {
                         transfer.phase = $0
                     }
                 }
-                restartRequired = true
+                appUpdate = nil
+                engineUpdate = nil
+                appStatus = ""
+                engineStatus = ""
+                update.installed()
                 restart()
             } catch { issue = Task.isCancelled ? tr("已取消。") : error.localizedDescription }
         }
     }
 
     private func restart() {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        // Wait for the chat database and terminal sessions to close before reopening.
-        process.arguments = ["-c", """
-            while kill -0 "$1" 2>/dev/null; do /bin/sleep 0.25; done
-            exec /usr/bin/open -n "$2"
-            """, "mowen-relaunch", String(ProcessInfo.processInfo.processIdentifier), Bundle.main.bundlePath]
-        process.environment = ["PATH": "/usr/bin:/bin"]
-        // Launch the helper only if the user actually confirms quitting.
-        QuitGuard.relaunch = process
-        NSApp.terminate(nil)
+        guard !store.busy, update.request() else { return }
+        close()
     }
 }

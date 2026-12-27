@@ -41,6 +41,7 @@ struct Composer: View {
     let command: (String) -> Void
     let append: (Bool) -> Void
     let canSteer: Bool
+    var pasteboard: () -> NSPasteboard = { .general }
     @State private var showingApproval = false
     @State private var shortPolicy = false
     @State private var managingTemplates = false
@@ -230,6 +231,9 @@ struct Composer: View {
             .font(.system(size: compact ? 14 : 15)).textFieldStyle(.plain).lineLimit(condensed ? 1...1 : compact ? 1...4 : 2...8)
             .padding(.horizontal, compact ? 0 : 5)
             .focused(typing)
+            .background {
+                if typing.wrappedValue { ComposerPaste(paste: paste) }
+            }
             .onKeyPress(keys: [.upArrow, .downArrow, .escape]) { key in
                 guard typing.wrappedValue, key.modifiers.intersection([.command,.option,.control,.shift]).isEmpty,
                       !ChoiceCursor.composing, token != nil, dismissedToken == nil else { return .ignored }
@@ -240,6 +244,27 @@ struct Composer: View {
                 return cursor.move(key.key, count: suggestions.count) ? .handled : .ignored
             }
             .onSubmit { if !empty && !ChoiceCursor.composing { submit() } }
+    }
+
+    private func paste(into editor: NSTextView, modifiers: NSEvent.ModifierFlags) -> Bool {
+        guard typing.wrappedValue else { return false }
+        let board = pasteboard()
+        if board.availableType(from: [.fileURL]) != nil,
+           let urls = board.readObjects(forClasses: [NSURL.self],
+                                        options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+            addFiles(urls)
+        } else if board.availableType(from: [.string]) != nil {
+            // Leave Command-V to AppKit when the clipboard includes plain text.
+            guard modifiers == .control, let text = board.string(forType: .string) else { return false }
+            editor.breakUndoCoalescing()
+            editor.insertText(text, replacementRange: editor.selectedRange())
+            editor.breakUndoCoalescing()
+        } else if let image = NSImage(pasteboard: board) {
+            add(image)
+        } else {
+            return false
+        }
+        return true
     }
 
     private func submit(explicit: Bool = false) {
@@ -347,8 +372,11 @@ struct Composer: View {
                         .font(.system(size: 14)).foregroundStyle(fast ? palette.accent : palette.muted)
                 } else {
                     Text(name).fontWeight(.medium).foregroundStyle(palette.ink)
-                        .lineLimit(1).truncationMode(.middle).frame(maxWidth: 180, alignment: .leading)
-                    if let level { Text("·  " + level).fixedSize() }
+                        .lineLimit(1).truncationMode(.middle)
+                    if let level {
+                        Text("·").fixedSize()
+                        Text(level).fixedSize()
+                    }
                     if fast {
                         HStack(spacing: 3) {
                             Image(systemName: "bolt.fill").font(.caption)

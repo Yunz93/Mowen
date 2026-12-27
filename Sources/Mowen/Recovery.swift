@@ -45,16 +45,18 @@ final class QuitGuard: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
-    static var relaunch: Process?
+    static let update = UpdateRestart()
     func applicationWillTerminate(_ notification: Notification) {
         miniStatus.remove()
-        try? Self.relaunch?.run()
     }
     static var check: (() -> NSApplication.TerminateReply)?
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let reply = Self.check?() ?? .terminateNow
-        if reply == .terminateCancel { Self.relaunch = nil }
-        return reply
+        Self.update.resolve(Self.check?() ?? .terminateNow)
+    }
+
+    static func finishDeferredQuit(allow: Bool) {
+        let decision = update.resolve(allow ? .terminateNow : .terminateCancel)
+        NSApp.reply(toApplicationShouldTerminate: decision == .terminateNow)
     }
 }
 

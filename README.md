@@ -32,7 +32,7 @@ You ask Pi to fix a sign-in issue. Halfway through, you remember that the public
 
 Turn on checkpoints **before** a task if you want to compare saved versions by turn. Review and confirm each file before restoring it.
 
-## Install v1.3.1 on macOS 14 or later
+## Install v1.3.2 on macOS 14 or later
 
 The app and disk image are signed with Developer ID but **have not been notarized by Apple**. If macOS reports malware or damage, or automatically moves Mowen to the Trash, stop and [check the warning](https://support.apple.com/en-us/102445).
 
@@ -121,6 +121,14 @@ Chat history is stored in `chats.sqlite` and drafts in `drafts.plist`. The first
 | [Embedded Pi](backend/src/pi-agent.mjs) | Run the agent and tools on the bundled Node.js runtime. Pi exchanges JSON Lines with Rust and contacts the provider you select. |
 
 No global Pi or Node.js install is required. **Settings → Software Updates** checks for the app and signed, compatible Pi engine packages separately. Restart to apply updates. Your command-line setup stays intact.
+
+### Import from a local Pi installation
+
+Mowen detects `~/.pi/agent` or `PI_CODING_AGENT_DIR` when available. Choose what to copy during setup or open **Pi & extensions → Engine → Sync from local Pi**. You can select another agent directory. Sync runs on demand, remembers your selection and leaves the CLI installation intact.
+
+- Import model preferences, compatible HTTPS Chat Completions endpoints, literal API keys and supported OAuth credentials. Verify the model in **Connect a model**. Either client may need a fresh login after OAuth token rotation.
+- Copy skills, prompt templates, local extensions and installed packages. New or updated plugins start disabled. Review MCP servers before syncing as they may run local commands or connect to the network.
+- Continue the active branch of a session as a standalone chat. Only completed text exchanges are copied. Sync appends matching history and keeps divergent chats, local edits and folder permissions intact.
 
 ### Build from source
 

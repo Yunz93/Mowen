@@ -829,3 +829,57 @@
 "缺少该轮的文本快照。" = "No text snapshot for this turn.";
 "保存当前工作目录的任务检查点" = "Save checkpoints for this working folder";
 "默认关闭。开启后保存变动前后的文本，每份最多 512 KB，每轮合计最多 8 MB。优先保留恢复所需的原文。" = "Off by default. Save text before and after edits, up to 512 KB per copy and 8 MB per turn. Originals needed for restore take priority.";
+
+/* Local Pi */
+"从本地 Pi 同步" = "Sync from local Pi";
+"已检测到" = "Detected";
+"发现本地 Pi，选择要导入的内容…" = "Local Pi found. Choose what to import…";
+"模型偏好" = "Model preferences";
+"授权信息" = "Credentials";
+"提示模板" = "Prompt templates";
+"历史会话" = "Chat history";
+"MCP" = "MCP";
+"选择目录…" = "Choose folder…";
+"重新扫描" = "Rescan";
+"正在扫描本地 Pi…" = "Scanning local Pi…";
+"未发现可导入的数据。请选择 Pi 的 agent 目录。" = "No data found. Choose your Pi agent directory.";
+"仅复制到墨问，保留冲突项。历史仅同步当前分支的文字问答。" = "One-way import. Keeps local changes. Only text from the active branch is copied.";
+"密钥存入钥匙串，OAuth 复制到墨问。两端刷新授权后可能需要重新登录。" = "Keys go to Keychain. OAuth is copied to Mowen. Token rotation may require signing in again.";
+"导入或更新的插件默认停用。启用后可执行本机代码并读取凭据。" = "New and updated plugins start disabled. Enabled plugins can run code and read credentials.";
+"MCP 配置保存在本机，下一轮可能执行命令或联网。仅同步可信服务。" = "MCP settings are saved locally. Servers can run commands or go online on the next turn. Only sync trusted servers.";
+"确认同步所选内容？" = "Sync selected items?";
+"请等待任务结束。" = "Wait for tasks to finish.";
+"全选" = "Select all";
+"清空" = "Clear";
+"已选 %@ 项" = "%@ selected";
+"同步所选" = "Sync selected";
+"停止" = "Stop";
+"%@ 轮" = "%@ turns";
+"已跳过 %@ 项不兼容或无法读取的内容。" = "Skipped %@ unsupported or unreadable items.";
+"正在同步 %@" = "Syncing %@";
+"无变化" = "Unchanged";
+"已同步" = "Synced";
+"已停止。" = " Stopped.";
+"已同步 %@ 项，无变化 %@ 项，跳过 %@ 项。" = "%@ synced, %@ unchanged, %@ skipped.";
+"请在「连接模型」中验证后使用。" = " Verify in Connect Model before use.";
+"无法同步，请检查文件和访问权限。" = "Could not sync. Check files and permissions.";
+"墨问中已有不同内容，已保留。" = "Kept the conflicting version in Mowen.";
+"来源已变动或格式不受支持。" = "Source changed or unsupported format.";
+"仅支持直接保存的密钥，已跳过命令或环境变量。" = "Only literal keys are supported. Commands and environment variables are skipped.";
+"资源不完整、过大或包含不支持的路径。" = "Resource incomplete, too large or contains unsupported paths.";
+"会话已变动，保留墨问中的版本。" = "Chat diverged. Kept the Mowen version.";
+"已有同名资源，已保留。" = "Kept the existing resource with this name.";
+"墨问已内置 MCP，已略过重复的适配器。" = "Mowen includes MCP. The duplicate adapter was skipped.";
+"在访达中查看 mcp.json" = "Show mcp.json in Finder";
+
+"更新已安装，重启墨问后生效。" = "Update installed. Restart Mowen to apply it.";
+"请等待所有对话任务结束后再重启。" = "Wait for all conversations to finish before restarting.";
+"未能自动重启。请重试，或退出后重新打开墨问。" = "Couldn’t restart automatically. Try again or quit and reopen Mowen.";
+
+"在「Pi 引擎与扩展」中选择模型偏好、授权、技能、模板、插件、MCP 和历史会话。墨问继续使用独立引擎。" = "Choose model preferences, credentials, skills, templates, plugins, MCP servers and chats in Pi & extensions. Mowen keeps its own engine.";
+"更新后重启" = "Restart after updates";
+"修复了点击重启无响应的问题。取消退出后可以再次重启，无需重新下载。" = "The Restart button works again. If you cancel quitting, you can retry without another download.";
+"更顺畅的对话" = "Smoother chats";
+"快速回复不再滚出视野，上滑可暂停跟随。Mini 标题会给按钮留出空间。" = "Fast replies stay in view. Scroll up to pause automatic scrolling. Mini titles leave room for the toolbar.";
+"输入与粘贴" = "Composing and pasting";
+"用 Ctrl+V 或 ⌘V 粘贴文字、图片和文件。思考强度紧跟模型名称。" = "Paste text, images and files with Ctrl+V or ⌘V. The thinking level sits next to the model name.";
