@@ -1,27 +1,36 @@
 # 墨问 · Pi Agent Mac 原生客户端
 
-[English](README.md) · [下载正式版](https://github.com/Yunz93/Mowen/releases/latest) · [官网](https://mowen.yunz93.dev/) · [使用指南](docs/USAGE.zh-CN.md) · [开发指南](docs/README.md) · [更新记录](CHANGELOG.md) · [MPL-2.0](LICENSE) · [品牌声明](BRANDING.md#中文)
+[English](README.md) · [官网](https://mowen.yunz93.dev/?lang=zh) · [下载 macOS 版](https://github.com/Yunz93/Mowen/releases/latest) · [使用指南](docs/USAGE.zh-CN.md) · [开发指南](docs/README.md) · [更新记录](CHANGELOG.md) · [MPL-2.0](LICENSE)
 
-在 Git 分屏里点一行代码，把评论发给 [Pi](https://github.com/earendil-works/pi)。修改完成后，在对话旁打开终端跑测试，用内置浏览器检查结果。
+[<img src="docs/images/mowen-cover-zh-CN.webp" alt="墨问 · 自由选择模型，并行推进任务。" width="100%">](https://mowen.yunz93.dev/?lang=zh#film)
 
-[<img src="docs/images/mowen-cover-zh-CN.webp" alt="墨问的项目窗口和可置顶的 Mini 窗口" width="100%">](https://mowen.yunz93.dev/)
+[观看 45 秒宣传片](https://mowen.yunz93.dev/?lang=zh#film) · [下载原片（1080p）](https://mowen.yunz93.dev/downloads/Mowen-Pi-Agent-Mac.mp4) · [体验任务引导与排队](https://mowen.yunz93.dev/?lang=zh#parallel)
 
-[观看 40 秒演示](https://mowen.yunz93.dev/#film) · [下载宣传片](https://mowen.yunz93.dev/downloads/Mowen-Pi-Agent-Mac.mp4) · [试试行评论](https://mowen.yunz93.dev/#review)
+**自由选择模型，并行推进任务。** 墨问把 [Pi Agent](https://github.com/earendil-works/pi) 带到 Mac，支持本机 Agent Skills、MCP 和智能审批。应用内置 Pi 和 Node.js，无需改动现有命令行环境。
 
 [![SwiftUI 和 Rust 持续集成](https://github.com/Yunz93/Mowen/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Yunz93/Mowen/actions/workflows/ci.yml)
 ![macOS 14 及以上](https://img.shields.io/badge/macOS-14%2B-252525)
 ![Apple 芯片和 Intel](https://img.shields.io/badge/Mac-Apple_silicon_%C2%B7_Intel-226e63)
 
-## 从一句反馈到验证改动
+## 墨问能做什么
 
-1. **在项目里开始。** 选本地文件夹和已验证的模型。输入 `@` 引用文件或本机 Agent Skills，输入 `/` 调出项目模板。
-2. **执行中随时补充。** 按 **⌥⌘回车** 引导本轮，按 **⌘回车** 把下一项要求放进队列。用 **⇧⌘M** 切到 Mini，草稿和正在生成的回复都在。
-3. **对着改动说。** 按 **⇧⌘I** 展开侧栏，打开 Git 分屏，点行号写下「这里还要补一条空输入测试」。把带文件位置的评论加入草稿，核对后发给 Pi。
-4. **自己验证结果。** 在终端里跑测试，或用内置浏览器打开本地页面。如果任务开始前开启了检查点，还可以逐个文件查看并确认恢复。
+| 功能 | 使用方式 |
+| --- | --- |
+| **[自由选择模型](https://mowen.yunz93.dev/?lang=zh#models)** | 连接 OpenAI、Anthropic、Google、DeepSeek 等服务商或自定义兼容服务。直接切换已验证的模型，按模型能力调整思考强度和 Fast 模式。 |
+| **[并行推进任务](https://mowen.yunz93.dev/?lang=zh#parallel)** | 让 Pi 编辑文件、执行命令、运行测试。为不同对话创建独立 Git 工作树，也可以启动只读子任务排查问题。 |
+| **[接入已有工具](https://mowen.yunz93.dev/?lang=zh#extensions)** | 输入 `@` 引用本机 Agent Skills，输入 `/` 调用模板。按需安装 Pi 扩展，连接本机或远程 MCP 服务。 |
+| **[智能审批](https://mowen.yunz93.dev/?lang=zh#approval)** | 自己决定信任哪些文件夹。使用「替我批准」时，模型独立审核符合条件的操作。删除、越界和外发仍需你确认。 |
+| **[Mac 原生窗口](https://mowen.yunz93.dev/?lang=zh#native)** | 按 **⇧⌘M** 切换到可置顶的 Mini。主窗口与 Mini 共用对话，切换时保留草稿、选区和正在生成的回复。 |
 
-新项目默认使用「替我批准」，文件夹信任默认关闭。信任后，目录内的普通文件操作可自动执行。此模式下删除、越界和外发仍需你确认。AI 审核可能产生额外费用。
+### 任务执行到一半，想补一句
 
-**v1.3.0 新增** · 独立 Git 工作树对话、逐块暂存、按轮对比检查点和服务商内直接切换模型。[更新记录](CHANGELOG.md#130)
+比如，Pi 正在修复登录问题，你想起还有一个要求。
+
+- **引导本轮** · 按 **⌥⌘回车** 发送「保留原有接口」，让 Pi 在当前任务里考虑这条要求。
+- **排队发送** · 按 **⌘回车** 把「再跑一遍完整测试」排到本轮结束后。
+- **并行开发** · 另开一段独立工作树对话，同时处理另一项修改。普通对话分支仍会共用当前目录。
+
+需要回看或恢复文件时，请在**任务开始前**开启检查点。之后可以按轮对比已保存的版本，逐个文件确认恢复。
 
 ## 在 macOS 14 及以上版本安装 v1.3.0
 
@@ -37,13 +46,16 @@ curl -fsSL https://raw.githubusercontent.com/Yunz93/Mowen/main/install.sh | bash
 
 墨问不会自动迁移旧版 Qingzhou 桌面端的对话和登录凭据。
 
-### 第一次对话
+### 连接模型，开始第一个项目
 
 1. **连接模型。** 选择服务商，再按提示使用 OAuth 登录或填写 API 密钥。选择 OpenAI 或 OpenAI Codex 的浏览器登录后，墨问会自动打开授权页。登录后从列表中选择模型，点击「验证并使用」。首次输入 API 密钥后点「加载模型」。自定义 HTTPS 服务需支持 Chat Completions 和对应的模型列表接口。验证会发送一条简短请求，可能产生费用。旧版保存的模型没有与凭据绑定的验证记录，首次使用需重新验证。
 2. **新建项目。** 选择本地文件夹。初次体验可以先不勾选信任。点击项目旁的「＋」即可在同一目录新建对话。
 3. **从只读任务开始。** 将工具模式切到「只读」，输入「找到这个项目的测试入口，告诉我如何只运行其中一个测试」，按 **⌘ Return** 发送。按 **⇧⌘I** 打开侧栏，检查 Pi 提到的文件。
 
-## 主要功能
+## 工作区速查
+
+<details>
+<summary>窗口、文件、提示词和快捷键</summary>
 
 | 功能 | 使用方式 |
 | --- | --- |
@@ -64,6 +76,23 @@ curl -fsSL https://raw.githubusercontent.com/Yunz93/Mowen/main/install.sh | bash
 
 切换立即生效，重启后保留。Pi 从下一轮起默认使用所选语言回复，你也可以在消息里指定其他语言。已有消息、草稿和文件内容保持原样。
 
+</details>
+
+<details>
+<summary>独立工作树、对话分支和检查点限制</summary>
+
+- 在项目菜单选择 **新建独立工作树对话…**，从主仓库 HEAD 创建新分支和独立目录。未提交的修改留在原目录。工作树沿用项目信任，检查点单独开启。删除对话会保留工作树和分支。
+- 在 **… → 对话分支** 查看分叉位置、切换对话，或从某轮回复继续。对话分支共用当前目录，切换时不会回退文件。
+- 在 **Git** 面板点 **＋** 或 **－** 暂存或取消暂存文件。展开修改过的文本文件可逐块操作。提交只包含暂存区的改动，包括此前通过其他工具暂存的内容。
+
+### 可选的任务检查点
+
+检查点**默认关闭**。在任务开始前打开「… → 任务检查点」，按工作目录开启。用「… → 按轮查看变更」对比已保存的版本。墨问在本机保存变动前后的 UTF-8 文本，每份上限 512 KiB，每轮合计上限 8 MiB，优先保留恢复所需的原文。恢复前逐个文件查看并确认。本轮新建的文件会移到废纸篓。文件后来又有修改时会停止恢复。
+
+变化清单比较任务前后的项目目录，可能包含同期手动编辑。扫描会跳过隐藏路径、常见依赖、链接和已识别的敏感文件名，最多检查 5,000 项。扫描不完整时禁用恢复。关闭开关后停止保存新副本，已有记录可在「… → 任务检查点」中清除。移除项目时也会清理项目的变化记录、检查点和项目模板。
+
+</details>
+
 ## 文件夹信任、审批与数据
 
 新项目默认不信任文件夹。主动开启后，同一项目下的所有对话均可自动读取、检索、编辑和写入目录内的普通文件，仍受工具模式限制。可在项目菜单随时撤销信任。
@@ -82,18 +111,6 @@ curl -fsSL https://raw.githubusercontent.com/Yunz93/Mowen/main/install.sh | bash
 API 密钥保存在 macOS 钥匙串。Pi 在应用专用的 Agent 目录管理 OAuth 凭据。墨问将对话、附件和工具结果保存在 `~/Library/Application Support/MowenChat/`，应用层不额外加密。请求可能把历史消息、附件和工具输出发给当前服务商。切换服务商或分享日志前，请检查相关内容。
 
 历史记录保存到 `chats.sqlite`，草稿保存在 `drafts.plist`。首次迁移后保留原 `chats.json` 作为备份。文件变化记录和已开启的检查点位于 `Changes/`。这些文件可能包含私有内容，请妥善保管。
-
-## 并行开发和审查
-
-- 在项目菜单选择 **新建独立工作树对话…**，从主仓库 HEAD 创建新分支和独立目录。未提交的修改留在原目录。工作树沿用项目信任，检查点单独开启。删除对话会保留工作树和分支。
-- 在 **… → 对话分支** 查看分叉位置、切换对话，或从某轮回复继续。对话分支共用当前目录，切换时不会回退文件。
-- 在 **Git** 面板点 **＋** 或 **－** 暂存或取消暂存文件。展开修改过的文本文件可逐块操作。提交只包含暂存区的改动，包括此前通过其他工具暂存的内容。
-
-### 可选的任务检查点
-
-检查点**默认关闭**。在任务开始前打开「… → 任务检查点」，按工作目录开启。用「… → 按轮查看变更」对比已保存的版本。墨问在本机保存变动前后的 UTF-8 文本，每份上限 512 KiB，每轮合计上限 8 MiB，优先保留恢复所需的原文。恢复前逐个文件查看并确认。本轮新建的文件会移到废纸篓。文件后来又有修改时会停止恢复。
-
-变化清单比较任务前后的项目目录，可能包含同期手动编辑。扫描会跳过隐藏路径、常见依赖、链接和已识别的敏感文件名，最多检查 5,000 项。扫描不完整时禁用恢复。关闭开关后停止保存新副本，已有记录可在「… → 任务检查点」中清除。移除项目时也会清理项目的变化记录、检查点和项目模板。
 
 ## 技术架构
 
