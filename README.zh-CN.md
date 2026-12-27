@@ -2,7 +2,10 @@
 
 [English](README.md) · [官网](https://mowen.yunz93.dev/?lang=zh) · [下载 macOS 版](https://github.com/Yunz93/Mowen/releases/latest) · [使用指南](docs/USAGE.zh-CN.md) · [开发指南](docs/README.md) · [更新记录](CHANGELOG.md) · [MPL-2.0](LICENSE)
 
-[<img src="docs/images/mowen-cover-zh-CN.webp" alt="墨问 · 自由选择模型，并行推进任务。" width="100%">](https://mowen.yunz93.dev/?lang=zh#film)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/mowen-main-dark-zh.webp">
+  <img src="docs/images/mowen-main-zh.webp" alt="墨问主窗口，左侧是项目对话，中间是补货清单，右侧预览库存计算源码" width="100%">
+</picture>
 
 [观看 45 秒宣传片](https://mowen.yunz93.dev/?lang=zh#film) · [下载原片（1080p）](https://mowen.yunz93.dev/downloads/Mowen-Pi-Agent-Mac.mp4) · [体验任务引导与排队](https://mowen.yunz93.dev/?lang=zh#parallel)
 
@@ -21,6 +24,16 @@
 | **[接入已有工具](https://mowen.yunz93.dev/?lang=zh#extensions)** | 输入 `@` 引用本机 Agent Skills，输入 `/` 调用模板。按需安装 Pi 扩展，连接本机或远程 MCP 服务。 |
 | **[智能审批](https://mowen.yunz93.dev/?lang=zh#approval)** | 自己决定信任哪些文件夹。使用「替我批准」时，模型独立审核符合条件的操作。删除、越界和外发仍需你确认。 |
 | **[Mac 原生窗口](https://mowen.yunz93.dev/?lang=zh#native)** | 单击 Mac 菜单栏的墨问图标打开 Mini，按 **⇧⌘M** 切换窗口。主窗口与 Mini 共用对话，切换时保留草稿、选区和正在生成的回复。 |
+
+### 从主窗口切到 Mini
+
+按 **⇧⌘M**，在编辑器旁继续同一段对话。在主窗口点模型名称，可以切换已验证的模型、调整思考强度，或在支持的模型上开启 Fast 模式。
+
+<p align="center">
+  <img src="docs/images/mowen-mini-zh.webp" alt="在 Mini 中继续查看同一份补货清单" width="31%">
+  &nbsp;&nbsp;
+  <img src="docs/images/mowen-configuration-zh.webp" alt="模型、思考强度与 Fast 模式设置" width="56%">
+</p>
 
 ### 任务执行到一半，想补一句
 

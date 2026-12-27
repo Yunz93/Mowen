@@ -2,7 +2,10 @@
 
 [简体中文](README.zh-CN.md) · [Website](https://mowen.yunz93.dev/?lang=en) · [Download for Mac](https://github.com/Yunz93/Mowen/releases/latest) · [Development](docs/README.md) · [Changelog](CHANGELOG.md) · [MPL-2.0](LICENSE)
 
-[<img src="docs/images/mowen-cover-en.webp" alt="Mowen · Choose your models. Run tasks in parallel." width="100%">](https://mowen.yunz93.dev/?lang=en#film)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/mowen-main-dark-en.webp">
+  <img src="docs/images/mowen-main-en.webp" alt="Mowen on macOS with project chats, a restock report and the inventory code side by side" width="100%">
+</picture>
 
 [Watch the 45-second film](https://mowen.yunz93.dev/?lang=en#film) · [Download the film (1080p)](https://mowen.yunz93.dev/downloads/Mowen-Pi-Agent-Mac.mp4) · [Try steering and queueing](https://mowen.yunz93.dev/?lang=en#parallel)
 
@@ -21,6 +24,16 @@
 | **[Skills and tools](https://mowen.yunz93.dev/?lang=en#extensions)** | Type `@` to attach a local Agent Skill or `/` to reuse a prompt. Add Pi extensions and connect local or remote MCP servers. |
 | **[Approvals](https://mowen.yunz93.dev/?lang=en#approval)** | Decide which folders to trust. With **Approve for me**, the model reviews eligible actions. Deletion, outside access and external transfers still need your approval. |
 | **[Native Mac windows](https://mowen.yunz93.dev/?lang=en#native)** | Click Mowen in the Mac menu bar to open Mini, or press **⇧⌘M** to switch windows. Your draft, selection and streaming reply follow you between windows. |
+
+### From the main window to Mini
+
+Press **⇧⌘M** to keep the same chat beside your editor. In the main window, click the model name to switch models, change thinking effort or turn on Fast mode when available.
+
+<p align="center">
+  <img src="docs/images/mowen-mini-en.webp" alt="Mini showing the same restock report" width="31%">
+  &nbsp;&nbsp;
+  <img src="docs/images/mowen-configuration-en.webp" alt="Model, thinking level and Fast mode controls" width="56%">
+</p>
 
 ### While a task is running
 
