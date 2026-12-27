@@ -122,6 +122,15 @@ test("trusted inline inspections only qualify for a read-only grant", () => {
         assert.equal(classify(cmd),"review",cmd);
 });
 
+test("only trusted projects can run the bare Node test runner as a sandbox task", () => {
+    const classify = (command, trusted = true) => projectCommand("/project",{command},trusted);
+    assert.equal(classify("node --test"),"sandbox");
+    assert.equal(classify("node --test",false),"review");
+    for (const command of ["node --test ../outside.js", "node --test --require ./loader.cjs",
+        "node --test -e 'true'", "node --test && git push", "node --test > out"])
+        assert.notEqual(classify(command),"sandbox",command);
+});
+
 test("macOS confines a subprocess even when a project script requests more access",
     {skip:process.platform !== "darwin"}, t => {
     const root = realpathSync(mkdtempSync(join(tmpdir(),"mowen test-")));
@@ -155,6 +164,11 @@ test("macOS confines a subprocess even when a project script requests more acces
     const result = spawnSync("/bin/bash", ["-c",launch.command], {cwd:launch.cwd,env:launch.env,encoding:"utf8",timeout:10000});
     assert.equal(result.status,0,result.stderr || result.signal);
     assert.equal(readFileSync(join(project,"artifact"),"utf8"),"ok");
+    writeFileSync(join(project,"scope.test.cjs"),'require("./check.cjs")');
+    const tests = sandboxLaunch(project,temp,agent,"node --test");
+    const run = spawnSync("/bin/bash", ["-c",tests.command], {cwd:tests.cwd,env:tests.env,encoding:"utf8",timeout:10000});
+    assert.equal(run.status,0,run.stderr || run.stdout || run.signal);
+    assert.match(run.stdout,/pass 1\b/);
     assert.equal(readFileSync(join(root,"outside"),"utf8"),"untouched");
 });
 

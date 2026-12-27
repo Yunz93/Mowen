@@ -174,6 +174,9 @@ export function projectCommand(base, {command, cwd}, trustedQueries = false) {
     if (/\b(?:unlink|rmdir|rm|rmtree|remove|delete|chmod|chown|truncate)(?:Sync)?\s*\(/i.test(plain)) return "ask";
     if (trustedQueries && commands?.every(args => inspection(base,args) || inlineQuery(base,args)))
         return "inspect";
+    // Test discovery runs project code. Limit this shortcut to a trusted
+    // project and an unmodified invocation in the project sandbox.
+    if (trustedQueries && command.trim() === "node --test") return "sandbox";
     if (commands?.every(args => inspection(base, args) || (projectTask(args) && args.slice(1).every(arg => localArgument(base,arg))))) return "sandbox";
     return "review";
 }
