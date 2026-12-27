@@ -18,20 +18,36 @@ const mock = `globalThis.fetch = async (url, init) => {
         expires_in:3600, scope:"chatgpt.tokens.use.direct"});
 };`;
 
+// Nine cold SDK starts share this flow. Bound each process separately so a slow
+// Intel runner can finish the sequence without masking a stalled callback.
+const processTimeout = 30_000;
 test("OpenAI browser login persists its installation ID and credential across Pi processes",
-    {skip:!runtime, timeout:30000}, async t => {
+    {skip:!runtime, timeout:120_000}, async t => {
     const dir = mkdtempSync(join(tmpdir(), "mowen login-"));
-    t.after(() => rmSync(dir, {recursive:true, force:true}));
+    const active = new Set();
+    t.after(async () => {
+        await Promise.all([...active].map(async child => {
+            const closed = once(child, "close");
+            child.kill("SIGKILL");
+            await closed;
+        }));
+        rmSync(dir, {recursive:true, force:true});
+    });
     symlinkSync(join(runtime, "node_modules"), join(dir, "node_modules"));
     copyFileSync(new URL("../pi-admin.mjs", import.meta.url), join(dir, "pi-admin.mjs"));
     function start(op, provider = "openai") {
         const child = spawn(join(runtime, "bin/node"), ["--import", "data:text/javascript," + encodeURIComponent(mock),
-            "pi-admin.mjs", op, provider], {cwd:dir, env:{HOME:dir, PI_CODING_AGENT_DIR:dir, CI:"1"}});
-        t.after(() => { if (child.exitCode === null) child.kill(); });
+            "pi-admin.mjs", op, provider], {cwd:dir, timeout:processTimeout, killSignal:"SIGKILL",
+                env:{HOME:dir, PI_CODING_AGENT_DIR:dir, CI:"1"}});
+        active.add(child);
+        child.once("close", () => active.delete(child));
         const lines = createInterface({input:child.stdout})[Symbol.asyncIterator]();
         return {child, exit:once(child, "exit"), async next() {
             const line = await lines.next();
-            assert.equal(line.done, false, "Pi login exited without a result");
+            if (line.done) {
+                const reason = child.killed ? `timed out after ${processTimeout}ms` : "exited without a result";
+                assert.fail(`Pi ${op} (${provider}) ${reason}`);
+            }
             assert.doesNotMatch(line.value, /test-access|test-refresh|test-code/);
             return JSON.parse(line.value);
         }};
