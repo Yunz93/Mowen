@@ -1,0 +1,39 @@
+name: Notify website of a stable Mowen release
+on:
+  release:
+    types: [published, released]
+
+permissions: {}
+concurrency:
+  group: notify-website-${{ github.event.release.id }}
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    if: github.repository == 'Yunz93/Mowen' && !github.event.release.draft && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate release tag
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+      - name: Report scheduled fallback
+        if: vars.WEBSITE_APP_CLIENT_ID == ''
+        run: echo "::warning::Website App not configured. The website will check releases on its own schedule."
+      - name: Get an installation token scoped to website workflow dispatch
+        if: vars.WEBSITE_APP_CLIENT_ID != ''
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.WEBSITE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.WEBSITE_APP_PRIVATE_KEY }}
+          owner: Yunz93
+          repositories: bxyz-blog
+          permission-actions: write
+      - name: Request a fresh check of the latest stable release
+        if: vars.WEBSITE_APP_CLIENT_ID != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: gh workflow run sync-mowen.yml --repo Yunz93/bxyz-blog --ref main
