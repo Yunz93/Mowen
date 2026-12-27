@@ -679,6 +679,7 @@
 "凭据已变化，请重新验证。" = "Credentials changed. Verify the model again.";
 "还没有已验证的模型" = "No verified models yet";
 "选择模型" = "Choose a model";
+"验证其他模型…" = "Verify another model…";
 "兼容接口" = "Compatible API";
 "验证会发送简短请求，可能计费。" = "Verification sends a short request and may incur a charge.";
 "登录后选择模型并验证。" = "Sign in, then select and verify a model.";

@@ -25,6 +25,18 @@ struct VerifiedModels {
         let id: String
         let name: String
         let services: [Service]
+
+        func selection(for current: Service) -> Service? {
+            services.first { $0 == current }
+        }
+
+        func modelTitle(_ model: Service) -> String {
+            guard services.contains(where: { $0.oauth != model.oauth || $0.account != model.account }) else {
+                return model.displayName
+            }
+            let method = model.oauth ? "OAuth" : (model.catalog == nil ? tr("兼容接口") : tr("API 密钥"))
+            return model.displayName + " · " + method
+        }
     }
 
     private let file: URL

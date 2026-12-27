@@ -11,17 +11,17 @@ struct ModelConfiguration: View {
     @State private var groups: [VerifiedModels.Group] = []
     @State private var provider = ""
     @State private var loaded = false
-    @State private var changed = false
+    @State private var notice: String?
 
     private var chat: Conversation { store.library.current }
-    private var rowHeight: CGFloat { compact ? 30 : 38 }
     private var group: VerifiedModels.Group? { groups.first { $0.id == provider } }
     private var access: VerifiedModels { VerifiedModels(store.installer) }
 
     private func reload() {
         groups = access.groups(current: chat.service)
         if group == nil { provider = groups.first?.id ?? "" }
-        changed = !groups.contains { $0.services.contains(chat.service) } && !groups.isEmpty
+        notice = !groups.isEmpty && !groups.contains { $0.services.contains(chat.service) }
+            ? "当前模型尚未验证或授权已失效。请选择可用模型或重新连接。" : nil
         loaded = true
     }
 
@@ -33,25 +33,15 @@ struct ModelConfiguration: View {
             }
             Group {
                 if let group {
+                    let current = group.selection(for: chat.service)
                     HStack {
                         Text(tr("已连接服务商")).font(.inkTitle(13))
                         Spacer(minLength: 8)
                         InkChoice(title: tr("服务商"), selection: $provider, options: groups.map(\.id),
                                   compact: compact) { id in groups.first { $0.id == id }?.name ?? id }
                     }
-                    PanelGroup {
-                        ScrollView {
-                            LazyVStack(spacing: 0) {
-                                ForEach(group.services, id: \.self) { model in
-                                    modelRow(model)
-                                }
-                            }
-                        }
-                        .id(provider)
-                        .frame(height: rowHeight * CGFloat(min(group.services.count, compact ? 3 : 4)))
-                        .padding(.vertical, 4)
-                    }
-                    if group.services.contains(chat.service) {
+                    modelMenu(group, current: current)
+                    if current != nil {
                         if chat.service.levels.count > 1 { thinkingControl }
                         if store.fastAvailable { fastControl }
                     }
@@ -59,10 +49,10 @@ struct ModelConfiguration: View {
                     Label(tr("还没有已验证的模型"), systemImage: "link.badge.plus")
                         .foregroundStyle(palette.muted).frame(maxWidth: .infinity, minHeight: 56)
                 }
-                if changed { Text(tr("当前模型尚未验证或授权已失效。请选择可用模型或重新连接。")).font(.callout).foregroundStyle(palette.muted) }
+                if let notice { Text(tr(notice)).font(.callout).foregroundStyle(palette.muted) }
                 InkRule()
                 Button {
-                    more(group?.services.first(where: { $0 == chat.service }) ?? group?.services.first)
+                    more(group?.selection(for: chat.service) ?? group?.services.first)
                 } label: {
                     HStack {
                         Label(tr("连接或验证新模型"), systemImage: "plus")
@@ -78,28 +68,43 @@ struct ModelConfiguration: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in reload() }
     }
 
-    private func modelRow(_ model: Service) -> some View {
-        let selected = model == chat.service
-        return Button {
-            guard access.allows(model) else { changed = true; reload(); return }
-            changed = false
-            if !selected { configure(model) }
+    private func modelMenu(_ group: VerifiedModels.Group, current: Service?) -> some View {
+        let title = current.map(group.modelTitle) ?? tr("选择模型")
+        return Menu {
+            ForEach(group.services, id: \.self) { model in
+                Button {
+                    guard provider == group.id, !store.running(chat.id) else { return }
+                    guard access.allows(model) else {
+                        reload()
+                        notice = "凭据已变化，请重新验证。"
+                        return
+                    }
+                    notice = nil
+                    if model != chat.service { configure(model) }
+                } label: {
+                    if model == current {
+                        Label(group.modelTitle(model), systemImage: "checkmark")
+                    } else {
+                        Text(verbatim: group.modelTitle(model))
+                    }
+                }
+                .help(model.model + " · " + model.endpoint)
+            }
+            Divider()
+            Button(tr("验证其他模型…")) { more(current ?? group.services.first) }
         } label: {
             HStack(spacing: 8) {
-                Text(model.displayName).fontWeight(selected ? .semibold : .regular)
-                    .truncationMode(.middle)
+                Text(verbatim: title)
+                    .foregroundStyle(current == nil ? palette.muted : palette.ink)
                 Spacer(minLength: 0)
-                if group?.services.contains(where: { $0.oauth != model.oauth || $0.account != model.account }) == true {
-                    Text(model.oauth ? "OAuth" : (model.catalog == nil ? tr("兼容接口") : tr("API 密钥")))
-                        .font(.system(size: 11)).foregroundStyle(palette.muted).fixedSize()
-                }
-                ChoiceMark().opacity(selected ? 1 : 0)
+                ChoiceChevron()
             }
-            .lineLimit(1).padding(.horizontal, 8).frame(height: rowHeight).contentShape(Rectangle())
-            .navigationHighlight(selected: selected)
+            .frame(maxWidth: .infinity, minHeight: compact ? 30 : 36)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).help(model.model + " · " + model.endpoint)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .menuStyle(.button).menuIndicator(.hidden)
+        .buttonStyle(ChoiceButtonStyle(compact: compact))
+        .accessibilityLabel(tr("选择模型")).accessibilityValue(title)
     }
 
     private var thinkingControl: some View {

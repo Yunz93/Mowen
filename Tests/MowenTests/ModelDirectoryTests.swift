@@ -200,6 +200,9 @@ extension ModelDirectoryTests {
         try access.record(key, name: "OpenAI", verifiedWith: XCTUnwrap(access.fingerprint(key)))
         try login(in: folder, account: "first-account", refresh: "rotated")
         XCTAssertEqual(access.groups(current: oauth).map(\.services), [[oauth, key]])
+        let group = try XCTUnwrap(access.groups(current: oauth).first)
+        XCTAssertNotEqual(group.modelTitle(oauth), group.modelTitle(key))
+        XCTAssertEqual(group.selection(for: key), key)
         let text = try String(contentsOf: folder.appendingPathComponent("verified-models.json"), encoding: .utf8)
         for secret in ["first-account", "temporary-test-key", "sample-access", "sample-refresh"] {
             XCTAssertFalse(text.contains(secret))
@@ -214,6 +217,34 @@ extension ModelDirectoryTests {
         try access.record(oauth, name: "OpenAI", verifiedWith: XCTUnwrap(access.fingerprint(oauth)))
         try Data("{}".utf8).write(to: folder.appendingPathComponent("Agent/auth.json"))
         XCTAssertFalse(access.allows(oauth))
+    }
+
+    @MainActor
+    func testModelSelectionIsScopedToTheBrowsedProvider() throws {
+        let folder = try temporaryFolder()
+        let store = ChatStore(directory: folder)
+        defer { store.shutdown() }
+        let luna = model("gpt-5.6-luna", oauth: false)
+        let sol = model("gpt-5.6-sol", oauth: false)
+        let other = Service(endpoint: "https://other.invalid/v1/chat/completions", model: luna.model)
+        let access = VerifiedModels(store.installer, readKey: { _ in "temporary-test-key" })
+        for item in [luna, sol, other] {
+            try access.record(item, name: item.providerID, verifiedWith: XCTUnwrap(access.fingerprint(item)))
+        }
+        XCTAssertTrue(store.configure(luna))
+        let groups = access.groups(current: luna)
+        let openAI = try XCTUnwrap(groups.first { $0.id == luna.providerID })
+        let second = try XCTUnwrap(groups.first { $0.id == other.providerID })
+        XCTAssertEqual(openAI.services, [luna, sol])
+        XCTAssertEqual(second.services, [other])
+        XCTAssertNil(second.selection(for: store.library.current.service))
+        XCTAssertEqual(openAI.selection(for: store.library.current.service), luna)
+        XCTAssertEqual(openAI.modelTitle(luna), luna.displayName)
+        XCTAssertTrue(store.configure(sol))
+        XCTAssertEqual(openAI.selection(for: store.library.current.service), sol)
+        XCTAssertTrue(store.configure(other))
+        XCTAssertNil(openAI.selection(for: store.library.current.service))
+        XCTAssertEqual(second.selection(for: store.library.current.service), other)
     }
 
     @MainActor

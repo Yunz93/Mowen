@@ -57,7 +57,7 @@ The interface switches immediately and remembers your choice. Pi uses the select
 | --- | --- |
 | Conversations | Search history and branch from a reply. While Pi works, queue a follow-up with ⌘↩ or steer the current turn with ⌥⌘↩. You can also steer with a queued text message on the right. Attach images, text, PDFs and Word documents. |
 | Markdown | Both windows render your messages and Pi’s replies, including lists, quotes, tables and code. Copy a code block on its own or copy the original Markdown for the entire message. |
-| Model controls | Choose a provider, then a model verified with the current credentials. Adjust the thinking level and Fast mode where supported. Fast may cost more. |
+| Model controls | In **Model settings**, choose a provider and click the model name to switch immediately. The menu shows only models verified with that provider’s current credentials. Adjust the thinking level and Fast mode where supported. Fast may cost more. |
 | Prompt templates | Create a template for one project or all chats under **Resources → Prompts**. Type `/` to find it by name, or use **+ → Prompt templates** in either window. Project templates include build, test and start prompts. Inserting a template only updates the draft. |
 | Drafts and files | Open several files in tabs. Unsent messages and unsaved edits are saved locally. When you quit, keep the drafts, save all edits or cancel. |
 | Project sidebar | Preview Markdown, code, tables and documents. Edit UTF-8 files and save with **⌘S**. Reference files with `@`, review staged and unstaged changes side by side, and send line comments back to Pi. Run zsh sessions or preview a local server. |
