@@ -65,6 +65,14 @@ Mowen does not automatically migrate conversations or credentials from the earli
 2. **Open a project.** Choose **New project** and select a local folder. Leave folder trust off while you explore. Use the **+** beside the project to start another conversation in the same folder.
 3. **Try a read-only task.** Select **Read only** in the tool menu and ask Pi to find the test entry point and explain how to run one test. Press **⌘ Return** to send. Use **⇧⌘I** to inspect the files it mentions.
 
+### In the source build
+
+The first-run guide offers local Pi import, a recommended provider and API key setup. You can skip setup or go back before verification.
+
+Open **Tasks and usage** with **⇧⌘J** or from the menu in Mini. Filter by project or chat, jump to a waiting approval, or stop an active task. Usage groups new primary model responses by provider and model. Estimates cover known prices only. Imported history, independent AI reviews and deleted chats are excluded.
+
+Under **Pi engine and extensions**, choose **Disabled**, **Selected projects** or **All chats** for each plugin and MCP server. Existing entries retain their previous state. New or updated executable extensions start disabled. Scope changes apply on the next turn and control loading only. Tool approvals still apply.
+
 ## Workspace reference
 
 <details>
@@ -153,6 +161,8 @@ cd Mowen
 bash scripts/build-macos.sh
 open dist/Mowen.app
 ```
+
+For local performance checks, build the backend and run `MOWEN_SOAK_SECONDS=300 bash scripts/benchmark.sh`. The benchmark uses isolated simulated streams and SQLite, then measures history grouping and usage aggregation in Swift. It requires no model credentials.
 
 ## Contributing
 

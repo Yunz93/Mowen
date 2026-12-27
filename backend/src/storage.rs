@@ -105,16 +105,20 @@ pub fn save(
     tx.execute_batch("CREATE TABLE IF NOT EXISTS state(id INTEGER PRIMARY KEY,header TEXT NOT NULL,selected TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS messages(chat TEXT,pos INTEGER,msg TEXT,body BLOB,PRIMARY KEY(chat,pos));
         CREATE TABLE IF NOT EXISTS images(chat TEXT,msg TEXT,pos INTEGER,bytes BLOB,PRIMARY KEY(chat,msg,pos));").map_err(|_|WRITE)?;
-    let mut headers = Vec::with_capacity(library.chats.len());
-    for chat in &mut library.chats {
-        let messages = std::mem::take(&mut chat.messages);
-        headers.push(json!(chat));
-        chat.messages = messages;
+    // Serialize the small header directly, without building and cloning a JSON tree.
+    let bodies: Vec<_> = library
+        .chats
+        .iter_mut()
+        .map(|c| std::mem::take(&mut c.messages))
+        .collect();
+    let header = serde_json::to_string(&library);
+    for (chat, body) in library.chats.iter_mut().zip(bodies) {
+        chat.messages = body;
     }
-    let header = json!({"chats":headers,"services":library.services,"projects":library.projects,"selected":library.selected});
+    let header = header.map_err(|_| WRITE)?;
     tx.execute(
         "INSERT OR REPLACE INTO state VALUES(1,?,?)",
-        params![header.to_string(), library.selected.to_string()],
+        params![header, library.selected.to_string()],
     )
     .map_err(|_| WRITE)?;
     if changed.is_none() {

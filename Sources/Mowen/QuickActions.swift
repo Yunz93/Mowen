@@ -48,7 +48,7 @@ enum QuickAction: Identifiable {
         }
         let lookup = Task.detached(priority: .userInitiated) {
             let root = try runtime.workspace(for: chat)
-            let skills = chat.mode == .chat ? [] : (try runtime.agentSkills(home: home)).map(Self.skill).filter {
+            let skills = chat.mode == .chat ? [] : (try runtime.agentSkills(home: home, project: chat.project)).map(Self.skill).filter {
                 query.isEmpty || $0.id.localizedCaseInsensitiveContains(query)
             }
             return skills + WorkspaceFiles.paths(at: root, query: query, limit: 40).map { Self.file($0, root) }

@@ -38,6 +38,7 @@ pub enum Event {
     Step(crate::model::Step),
     Steered(Uuid),
     Stats(Usage),
+    Meter(crate::meter::Sample),
     End(Result<()>),
 }
 
@@ -52,6 +53,7 @@ enum Frame {
     Step(crate::model::Step),
     Steered { id: Uuid },
     Stats { usage: Usage },
+    Meter(crate::meter::Sample),
     End,
     Error { code: String },
 }
@@ -131,6 +133,7 @@ struct Worker {
     input: tokio::process::ChildStdin,
     output: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
     idle_since: tokio::time::Instant,
+    scope: WorkerScope,
 }
 
 #[derive(Default, Clone)]
@@ -144,8 +147,47 @@ pub fn select_runtime(path: PathBuf) -> bool {
     path.is_absolute() && RUNTIME.get_or_init(|| path.clone()) == &path
 }
 
+// A changed extension grant must also retire the previous process (including Node's
+// module cache). Application-owned manifests are replaced atomically on every edit.
+#[derive(PartialEq)]
+struct WorkerScope {
+    project: Value,
+    executable: bool,
+    manifests: [Option<(u64, u64, i64, i64)>; 2],
+}
+
+impl WorkerScope {
+    fn read(root: &std::path::Path, request: &Value) -> Result<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let executable = request["probe"] != true
+            && request["mode"] != "chat"
+            && request["mode"] != "read"
+            && request["policy"] != "disabled";
+        let mut manifests = [None; 2];
+        if executable {
+            for (i, name) in ["resources.json", "Agent/mcp.json"].iter().enumerate() {
+                match std::fs::metadata(root.join(name)) {
+                    Ok(m) => manifests[i] = Some((m.dev(), m.ino(), m.mtime(), m.mtime_nsec())),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                    Err(_) => return Err("无法读取扩展清单，已保留原文件。"),
+                }
+            }
+        }
+        Ok(Self {
+            project: request["projectID"].clone(),
+            executable,
+            manifests,
+        })
+    }
+}
+
 impl Worker {
-    fn launch(root: &std::path::Path, chat: Uuid, workspace: Option<&str>) -> Result<Self> {
+    fn launch(
+        root: &std::path::Path,
+        chat: Uuid,
+        workspace: Option<&str>,
+        scope: WorkerScope,
+    ) -> Result<Self> {
         #[cfg(test)]
         let runtime = root.join("Pi");
         #[cfg(not(test))]
@@ -195,6 +237,7 @@ impl Worker {
             input,
             output,
             idle_since: tokio::time::Instant::now(),
+            scope,
         })
     }
 
@@ -233,6 +276,7 @@ impl Worker {
                 line = output.next_line() => line.map_err(|_| INVALID)?.ok_or(INVALID)?,
             };
             let event = match serde_json::from_str::<Frame>(&line).map_err(|_| INVALID)? {
+                Frame::Meter(sample) => Event::Meter(sample),
                 Frame::Heartbeat => continue,
                 Frame::Delta { text } => Event::Delta(text),
                 Frame::Tool { name } => Event::Tool(name),
@@ -280,15 +324,16 @@ impl Slot {
     ) -> Result<()> {
         let mut slot = self.0.lock().await;
         // Take ownership until a complete response. A cancelled stream cannot leak into another turn.
+        let scope = WorkerScope::read(&root, &request)?;
         let mut worker = match slot.take() {
-            Some(mut w) if w.child.id().is_some() => {
+            Some(mut w) if w.scope == scope && w.child.id().is_some() => {
                 if w.child.try_wait().ok() == Some(None) {
                     w
                 } else {
-                    Worker::launch(&root, chat, request["workspace"].as_str())?
+                    Worker::launch(&root, chat, request["workspace"].as_str(), scope)?
                 }
             }
-            _ => Worker::launch(&root, chat, request["workspace"].as_str())?,
+            _ => Worker::launch(&root, chat, request["workspace"].as_str(), scope)?,
         };
         worker.exchange(request, tx, controls).await?;
         if !chat.is_nil() {

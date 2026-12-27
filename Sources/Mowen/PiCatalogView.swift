@@ -13,6 +13,8 @@ struct PiCatalogView: View {
     let source: Service
     let showPi: () -> Void
     let finish: (Bool) -> Void
+    @State private var choosingPath = true
+    @State private var recommendedID = ""
     @State private var localDetected = false
     @State private var importingPi = false
     @State private var imported = PiSyncState()
@@ -82,15 +84,30 @@ struct PiCatalogView: View {
                     IconControl(symbol: "xmark", title: tr("关闭")) { finish(false) }.keyboardShortcut(.cancelAction)
                 }
             }
-            if welcome && localDetected {
-                Button { directory.reset(); importingPi = true } label: {
-                    Label(tr("发现本地 Pi，选择要导入的内容…"), systemImage: "arrow.down.doc")
-                }.buttonStyle(.link).disabled(task != nil || login != nil)
-            } else if welcome {
-                Text(tr("连接模型 → 选择项目文件夹 → 开始任务")).font(.callout).foregroundStyle(palette.muted)
+            if welcome && !choosingPath && login == nil {
+                HStack {
+                    Button(tr("返回")) {
+                        invalidate()
+                        provider = recommendedID
+                        choosingPath = true
+                    }.buttonStyle(.link).disabled(task != nil)
+                    Spacer()
+                    Text(directory.phase == .ready ? tr("2/2  选择并验证模型") : tr("1/2  授权服务商"))
+                        .font(.callout).foregroundStyle(palette.muted)
+                }
             }
             Group {
                 if login != nil { loginForm }
+                else if welcome, choosingPath, let selected {
+                    ConnectionStart(recommended: selected, localDetected: localDetected, compact: compact,
+                                    start: { beginConnection(selected) }, other: {
+                        choosingPath = false
+                        let item = providers.first { $0.id == "openai" && $0.methods.contains(.apiKey) }
+                            ?? providers.first { $0.methods.contains(.apiKey) }
+                        provider = item?.id ?? "custom-https"
+                        choose(item == nil ? .compatible : .apiKey)
+                    }, importPi: { importingPi = true })
+                }
                 else if let selected { connection(selected) }
                 else if catalogFailed {
                     VStack {
@@ -261,6 +278,16 @@ struct PiCatalogView: View {
         saved = false
     }
 
+    private func beginConnection(_ item: ConnectionProvider) {
+        choosingPath = false
+        if imported.preferredID != item.id, item.methods.contains(.oauth),
+           item.vendor?.signed == true || !access.allows(source) {
+            choose(.oauth)
+        } else {
+            select(item.id)
+        }
+    }
+
     private func select(_ id: String) {
         guard let item = providers.first(where: { $0.id == id }) else { return }
         provider = id
@@ -316,13 +343,15 @@ struct PiCatalogView: View {
             }
             imported = (try? PiSyncState.read(store.installer)) ?? PiSyncState()
             providers = ConnectionProvider.list(catalog, saved: saved + Array(imported.endpoints.values))
-            if revision > 0, selected?.methods.contains(.oauth) == true {
+            if revision > 0, (!welcome || !choosingPath), selected?.methods.contains(.oauth) == true {
                 choose(.oauth)
             } else {
-                let suggest = welcome || !access.allows(current)
-                let suggested = suggest ? imported.preferredID : nil
-                let preferred = providers.first { $0.id == suggested } ?? providers.first { $0.id == current.providerID }
-                select(preferred?.id ?? providers.first(where: { $0.vendor?.signed == true })?.id ?? "custom-https")
+                let onboarding = welcome || !access.allows(current)
+                let id = ConnectionProvider.suggested(providers, current: current.providerID,
+                                                      imported: imported.preferredID, onboarding: onboarding)
+                recommendedID = id
+                provider = id
+                if !welcome || !choosingPath { select(id) }
             }
         } catch { if !Task.isCancelled { catalogFailed = true } }
     }

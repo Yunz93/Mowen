@@ -55,6 +55,7 @@ struct Response: Decodable {
     let approvals: [String: ToolRequest]?
     let tools: [String: String]?
     let usage: [String: SessionUsage]?
+    let meters: [String: [ModelUsage]]?
     let verified: Bool?
     let library: Library?
     let order: [UUID]?

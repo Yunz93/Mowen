@@ -241,6 +241,8 @@ pub struct Chat {
     pub mode: ToolMode,
     pub parent: Option<Uuid>,
     pub usage: Option<Usage>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub meter: Vec<crate::meter::Total>,
     #[serde(default)]
     pub policy: ApprovalPolicy,
     #[serde(default)]
@@ -270,6 +272,7 @@ impl Chat {
             mode: ToolMode::Standard,
             parent: None,
             usage: None,
+            meter: Vec::new(),
             thinking: service.thinking_levels()[0].clone(),
             policy: ApprovalPolicy::Request,
             fast: false,

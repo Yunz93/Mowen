@@ -3,7 +3,7 @@ import SwiftUI
 import ChatCore
 
 enum Panel: String, Identifiable {
-    case search, appearance, whatsNew, updates, configuration, models, welcome, projectSetup, checkpoints, branches, turnHistory, pi, mcp, compactContext, delegate, fullScreenNotice
+    case activity, search, appearance, whatsNew, updates, configuration, models, welcome, projectSetup, checkpoints, branches, turnHistory, pi, mcp, compactContext, delegate, fullScreenNotice
     var id: String { rawValue }
 }
 
@@ -43,6 +43,7 @@ struct MowenApp: App {
             CommandGroup(replacing: .newItem) {
                 Button(tr("新对话")) { store.newConversation() }.keyboardShortcut("n")
                     .disabled(store.locked || panel != nil)
+                Button(tr("任务与用量")) { panel = .activity }.keyboardShortcut("j", modifiers: [.command, .shift])
                 Button(tr("搜索对话…")) { panel = .search }.keyboardShortcut("k")
                     .disabled(store.locked || panel != nil)
             }
@@ -65,43 +66,6 @@ struct Draft: Codable, Equatable, Sendable {
     var text = ""
     var images: [Data] = []
     var files: [Attachment] = []
-}
-
-enum ChatLayout {
-    static let column: CGFloat = 720
-    static let gutter: CGFloat = 24
-    static let panelWidth: CGFloat = 480
-    static let compactWidth: CGFloat = 326
-}
-
-enum MiniLayout {
-    static let inset: CGFloat = 18
-    static let inputInset: CGFloat = 12
-    static let menuWidth: CGFloat = 22
-}
-
-struct MiniWindowHeader<Tools: View>: View {
-    let title: String
-    @ViewBuilder let tools: () -> Tools
-    @Environment(\.inkPalette) private var palette
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Text(verbatim: title)
-                .font(.system(size: 13, weight: .medium))
-                .lineLimit(1).truncationMode(.middle)
-                .frame(minWidth: 0, maxWidth: .infinity)
-                .clipped()
-                .allowsHitTesting(false)
-                .help(title)
-            tools().fixedSize().glassToolbar().foregroundStyle(palette.muted).tint(palette.muted)
-        }
-        .padding(.leading, 86) // Leave the macOS window controls clear.
-        .padding(.trailing, 10)
-        .frame(height: 42)
-        .background(WindowDragArea())
-        .overlay(alignment: .bottom) { InkRule() }
-    }
 }
 
 @MainActor
@@ -391,7 +355,7 @@ struct ChatWindow: View {
         HStack(spacing: 0) {
             if !mini && !folded {
                 HistorySidebar(store: store, groups: groups, fold: toggleSidebar,
-                               search: { panel = .search }, settings: { panel = .appearance },
+                               search: { panel = .search }, activity: { panel = .activity }, settings: { panel = .appearance },
                                rename: rename, delete: { deleting = $0 })
                     .transition(.move(edge: .leading).combined(with: .opacity))
             }
@@ -543,6 +507,8 @@ struct ChatWindow: View {
                 ProjectCheckpoints(project: project, runtime: store.installer, compact: mini, chat: chat,
                                    busy: store.library.chats.contains { $0.project == project.id && store.running($0.id) })
             }
+        case .activity:
+            ActivityCenter(store: store, compact: mini, close: { panel = nil })
         case .search:
             HistorySearch(chats: ordered, compact: mini, select: store.select)
         case .appearance:
@@ -626,6 +592,7 @@ struct ChatWindow: View {
                     Button(palette.dark ? tr("切换为浅色") : tr("切换为深色")) { theme = palette.dark ? .light : .dark }
                     Divider()
                 }
+                Button(tr("任务与用量")) { panel = .activity }
                 if let usage = chat.usage {
                     Text(tr("累计 %@ tokens · 工具 %@ 次", String(usage.tokens), String(usage.calls)))
                     if let context = usage.context { Text(tr("上下文 %@ / %@", String(context), String(usage.window))) }

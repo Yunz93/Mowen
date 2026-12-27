@@ -29,12 +29,18 @@ struct PiSetup: View {
     @State private var results: [PackageInfo] = []
     @State private var importing = false
     @State private var pending: Action?
+    private struct Server: Identifiable {
+        let id: String
+        let scope: ExtensionScope
+        let original: String
+    }
+    @State private var server: Server?
     @State private var enabling: PiResource?
     private enum Action {
         case mcp, git(String), local(URL), npm(PackageInfo), update(PiResource), remove(PiResource)
         var button: String {
             switch self {
-            case .mcp: return tr("保存并启用")
+            case .mcp: return tr("保存配置")
             case .update: return tr("更新")
             case .remove: return tr("移除")
             default: return tr("安装")
@@ -122,13 +128,20 @@ struct PiSetup: View {
             }
         }
         .inkSheet(item: $enabling) { item in
-            ActionDialog(title: tr("启用资源"), symbol: "puzzlepiece.extension", confirm: tr("启用"),
-                         compact: compact, action: {
+            ExtensionScopeEditor(name: item.name, scope: item.scope, projects: store.library.projects, compact: compact) { scope in
                 enabling = nil
-                perform { try installer.toggle(item); return tr("已启用") }
-            }) {
-                DialogDetail(item.name)
-                Text(tr("请确认你信任此资源。插件可执行本机代码，技能可影响模型行为。"))
+                perform { try installer.setScope(scope, for: item); return tr("已保存加载范围。") }
+            }
+        }
+        .inkSheet(item: $server) { item in
+            ExtensionScopeEditor(name: item.id, scope: item.scope, projects: store.library.projects, compact: compact) { scope in
+                server = nil
+                perform {
+                    try installer.setMCPScope(scope, for: item.id, expected: item.original)
+                    mcp = try installer.mcpText()
+                    originalMCP = mcp
+                    return tr("已保存加载范围。")
+                }
             }
         }
         .inkSheet(isPresented: $updates, onDismiss: {
@@ -151,7 +164,7 @@ struct PiSetup: View {
                 }) {
                     if let name = action.subject { DialogDetail(name) }
                     if case .mcp = action {
-                        Text(tr("MCP 服务可在下次使用默认或完整工具时启动本机命令或连接网络。请核对来源。"))
+                        Text(tr("新增或更改的服务默认停用。保存后可逐个设置加载范围。"))
                     } else if action.isRemoval {
                         Text(tr("从墨问移除，保留原始文件。"))
                     } else {
@@ -203,19 +216,30 @@ struct PiSetup: View {
     }
 
     @ViewBuilder private var mcpEditor: some View {
+        if let originalMCP, let config = try? MCPPermissions(originalMCP) {
+            ForEach(config.names, id: \.self) { name in
+                let scope = config.scope(for: name)
+                HStack {
+                    Label(name, systemImage: "server.rack").lineLimit(1)
+                    Spacer()
+                    Button(scope.label) { server = Server(id: name, scope: scope, original: originalMCP) }
+                        .disabled(modified)
+                }
+            }
+        }
         Text(tr("使用 Pi 的 mcpServers 配置。支持本机命令和 HTTPS 服务，工具直接提供给模型。"))
             .font(.callout)
         if originalMCP == nil { Text(tr("无法读取 MCP 服务。")).foregroundStyle(.red) }
         LiteralTextEditor(text: $mcp).padding(8).disabled(originalMCP == nil)
             .inkSurface()
             .frame(height: compact ? 95 : 160)
-        Text(tr("配置明文保存在本机，请勿粘贴密钥。保存后从下一轮生效。"))
+        Text(tr("配置以明文保存在本机，请勿粘贴密钥。新服务保存后需单独启用。"))
             .font(.caption).foregroundStyle(.secondary)
-        Button(tr("保存并启用配置")) { pending = .mcp }.buttonStyle(.borderedProminent).disabled(!modified)
+        Button(tr("保存配置")) { pending = .mcp }.buttonStyle(.borderedProminent).disabled(!modified)
     }
 
     @ViewBuilder private var installed: some View {
-        Text(tr("这里管理墨问安装的 Pi 资源包。本机 Agent Skills 可在资源栏或输入框用 @ 引用。")).font(.callout).foregroundStyle(.secondary)
+        Text(tr("新装或更新的插件默认停用。点击插件旁的状态设置加载范围。")).font(.callout).foregroundStyle(.secondary)
         if !resources.isEmpty {
             PanelGroup {
                 ForEach(resources) { item in
@@ -225,13 +249,13 @@ struct PiSetup: View {
                             Text(tr(item.kind) + " · " + tr(item.version)).font(.caption).foregroundStyle(palette.muted)
                         }
                         Spacer()
-                        Toggle(tr("启用 ") + item.name, isOn: Binding(get: { item.enabled }, set: { _ in
-                            if !item.enabled && item.hasPlugin && item.piSource != nil {
-                                enabling = item
-                            } else {
+                        if item.hasPlugin {
+                            Button(item.scope.label) { enabling = item }
+                        } else {
+                            Toggle(tr("启用 ") + item.name, isOn: Binding(get: { item.enabled }, set: { _ in
                                 perform { try installer.toggle(item); return item.enabled ? tr("已停用") : tr("已启用") }
-                            }
-                        })).labelsHidden().toggleStyle(.switch).controlSize(.small).tint(palette.accent)
+                            })).labelsHidden().toggleStyle(.switch).controlSize(.small).tint(palette.accent)
+                        }
                         Menu {
                             if item.piSource != nil {
                                 Button(tr("从本地 Pi 同步")) { localPi = true }.disabled(modified)

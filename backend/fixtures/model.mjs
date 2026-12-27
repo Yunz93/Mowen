@@ -33,6 +33,7 @@ globalThis.fetch = async (url, init) => {
     const stream = new ReadableStream({start(controller) {
         function send(delta, finish_reason=null) {
             const chunk = {id:"sample", object:"chat.completion.chunk", model:data.model, choices:[{index:0,delta,finish_reason}]};
+            if (finish_reason) chunk.usage = {prompt_tokens:7, completion_tokens:3, total_tokens:10};
             controller.enqueue(new TextEncoder().encode("data: " + JSON.stringify(chunk) + "\n\n"));
         }
         send({role:"assistant"});

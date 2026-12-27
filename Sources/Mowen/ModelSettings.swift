@@ -102,6 +102,17 @@ struct ConnectionProvider: Identifiable {
         return methods.first ?? .compatible
     }
 
+    static func suggested(_ choices: [Self], current: String, imported: String?, onboarding: Bool) -> String {
+        if onboarding {
+            if let imported, choices.contains(where: { $0.id == imported }) { return imported }
+            if let signed = choices.first(where: { $0.vendor?.signed == true }) { return signed.id }
+            if let login = choices.first(where: { $0.id == "openai-codex" && $0.methods.contains(.oauth) }) {
+                return login.id
+            }
+        }
+        return choices.first(where: { $0.id == current })?.id ?? choices.first?.id ?? "custom-https"
+    }
+
     static func list(_ catalog: PiCatalog, saved: [Service]) -> [ConnectionProvider] {
         var providers = catalog.providers.filter { $0.apiKey || $0.oauth }.map { vendor in
             ConnectionProvider(id: vendor.id, name: vendor.name, vendor: vendor,

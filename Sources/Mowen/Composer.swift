@@ -289,7 +289,7 @@ struct Composer: View {
                     draft.files.append(try WorkspaceFiles.reference(file, root: root))
                 } else if case let .skill(skill) = item {
                     guard chat.mode != .chat else { return }
-                    draft.files.append(try runtime.skillReference(skill))
+                    draft.files.append(try runtime.skillReference(skill, project: chat.project))
                     text += tr("请使用附件中的技能，")
                 }
             case let .prompt(template): text += template.body

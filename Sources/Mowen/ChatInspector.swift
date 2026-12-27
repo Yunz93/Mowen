@@ -240,6 +240,7 @@ struct ChatInspector: View {
         case .terminal: TerminalPanel(tabs: sessions.terminal(chat.id, root: root))
         case .resources:
             InspectorResources(root: root, draft: context.rules, installer: store.installer, prompts: store.prompts,
+                               project: chat.project, projects: store.library.projects,
                                panelPresented: panelPresented, chatOnly: chat.mode == .chat,
                                manage: manage, attach: attach, insert: insert)
         case .browser: EmptyView()

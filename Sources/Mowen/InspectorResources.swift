@@ -36,12 +36,15 @@ struct InspectorResources: View {
     @State private var discard = false
     let installer: PiRuntime
     let prompts: PromptLibrary
+    var project: UUID? = nil
+    var projects: [LocalProject] = []
     let panelPresented: Bool
     let chatOnly: Bool
     let manage: (Bool) -> Void
     let attach: (Attachment) -> Void
     let insert: (String) -> Void
-    @State private var servers: [String] = []
+    @State private var permissions: MCPPermissions?
+    private var servers: [String] { permissions?.names ?? [] }
     @Environment(\.inkPalette) private var palette
     @State private var items: [PiResource] = []
     @State private var status = ""
@@ -82,9 +85,17 @@ struct InspectorResources: View {
                     Button(tr("管理…")) { manage(true) }
                 }
                 if servers.isEmpty { Text(tr("暂无 MCP 服务")).foregroundStyle(palette.muted) }
-                ForEach(servers, id: \.self) { server in Label(server, systemImage: "server.rack") }
+                ScrollView {
+                    ForEach(servers, id: \.self) { server in
+                        HStack {
+                            Label(server, systemImage: "server.rack")
+                            Spacer()
+                            Text(permissions?.scope(for: server).label ?? "").foregroundStyle(palette.muted)
+                        }
+                    }
+                }
             } else if draft.category == "技能" {
-                AgentSkillsList(installer: installer, chatOnly: chatOnly, panelPresented: panelPresented, attach: attach)
+                AgentSkillsList(project: project, installer: installer, chatOnly: chatOnly, panelPresented: panelPresented, attach: attach)
             } else {
                 HStack {
                     Text(tr("Pi 引擎") + " " + installer.activeVersion).font(.inkTitle(13))
@@ -104,16 +115,14 @@ struct InspectorResources: View {
                                         Text([tr(item.kind), tr(item.version)].joined(separator: " · ")).font(.caption).foregroundStyle(palette.muted)
                                     }
                                     Spacer()
-                                    Toggle(item.name, isOn: Binding(get: { item.enabled }, set: { _ in
-                                        if item.enabled { toggle(item) } else { selected = item }
-                                    })).labelsHidden().toggleStyle(.switch).controlSize(.small).tint(palette.accent)
+                                    Button(item.scope.label) { selected = item }
                                 }.padding(.vertical, 12)
                                 if matches.last?.id != item.id { InkRule() }
                             }
                         }
                     }
                 }
-                Text(tr("更改对所有会话生效，从下一次请求开始使用。"))
+                Text(tr("加载范围从下一轮生效。"))
                     .font(.caption).foregroundStyle(palette.muted)
             }
             if !status.isEmpty { Text(status).font(.callout) }
@@ -133,30 +142,24 @@ struct InspectorResources: View {
         .onChange(of: panelPresented, initial: true) { if !panelPresented { reload() } }
         .onChange(of: draft.category) { status = "" }
         .inkSheet(item: $selected) { item in
-            ActionDialog(title: tr("启用资源"), symbol: "puzzlepiece.extension", confirm: tr("启用"), action: {
+            ExtensionScopeEditor(name: item.name, scope: item.scope, projects: projects, compact: false) { scope in
                 selected = nil
-                toggle(item)
-            }) {
-                DialogDetail(item.name)
-                Text(tr("请确认你信任此资源。插件可执行本机代码，技能可影响模型行为。"))
+                do { try installer.setScope(scope, for: item); reload() }
+                catch { status = error.localizedDescription }
             }
         }
     }
 
     private func reload() {
         items = []
-        servers = []
-        do { items = try installer.resources(); servers = try installer.mcpNames() }
+        permissions = nil
+        do { items = try installer.resources(); permissions = try MCPPermissions(installer.mcpText()) }
         catch { status = tr("无法读取资源清单。") }
-    }
-
-    private func toggle(_ item: PiResource) {
-        do { try installer.toggle(item); reload() }
-        catch { status = error.localizedDescription }
     }
 }
 
 private struct AgentSkillsList: View {
+    let project: UUID?
     let installer: PiRuntime
     let chatOnly: Bool
     let panelPresented: Bool
@@ -202,13 +205,14 @@ private struct AgentSkillsList: View {
         Text(chatOnly ? tr("纯聊天不加载技能、插件或 MCP。") : tr("引用只会将 SKILL.md 添加到草稿。发送前可移除。"))
             .font(.caption).foregroundStyle(palette.muted)
             .onChange(of: panelPresented) { if !panelPresented { refresh = UUID() } }
+            .onChange(of: project) { skills = []; refresh = UUID() }
             .task(id: refresh) { await load() }
     }
 
     private func load() async {
         error = nil
         loading = true
-        let lookup = Task.detached(priority: .userInitiated) { try installer.agentSkills() }
+        let lookup = Task.detached(priority: .userInitiated) { [project] in try installer.agentSkills(project: project) }
         do {
             let result = try await withTaskCancellationHandler { try await lookup.value } onCancel: { lookup.cancel() }
             guard !Task.isCancelled else { return }
@@ -231,7 +235,7 @@ private struct AgentSkillsList: View {
                 }
                 IconControl(symbol: "plus", title: tr("添加到输入框"), size: 24) {
                     do {
-                        attach(try installer.skillReference(skill))
+                        attach(try installer.skillReference(skill, project: project))
                         error = nil
                     } catch { self.error = error.localizedDescription }
                 }.disabled(chatOnly)

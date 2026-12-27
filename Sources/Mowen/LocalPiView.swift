@@ -31,7 +31,7 @@ struct LocalPiView: View {
         var notes: [String] = []
         if kinds.contains(.credential) { notes.append(tr("密钥存入钥匙串，OAuth 复制到墨问。两端刷新授权后可能需要重新登录。")) }
         if kinds.contains(.plugin) { notes.append(tr("导入或更新的插件默认停用。启用后可执行本机代码并读取凭据。")) }
-        if kinds.contains(.mcp) { notes.append(tr("MCP 配置保存在本机，下一轮可能执行命令或联网。仅同步可信服务。")) }
+        if kinds.contains(.mcp) { notes.append(tr("新增或更改的服务默认停用。保存后可逐个设置加载范围。")) }
         return notes.joined(separator: "\n")
     }
 

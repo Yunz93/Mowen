@@ -41,6 +41,14 @@ cargo test --release --locked --manifest-path backend/Cargo.toml -- --ignored
 
 For UI changes, check both appearances, the mini window, keyboard navigation and draft retention. Use a disposable project to exercise Git restore and commit actions. Keep private project files, model credentials and session exports out of test fixtures and screenshots.
 
+### Local endurance and latency
+
+After building the backend, run `MOWEN_SOAK_SECONDS=300 bash scripts/benchmark.sh`. The default duration is 60 seconds. The tests use a temporary database and synthetic data without network requests.
+
+- Rust runs six concurrent streams in a 1,500-chat library. It checks every response after reopening SQLite, rejects late output after cancellation, and checks usage after a model switch and fork.
+- Swift groups 1,500 chats and summarizes their model usage over 30 samples in the test configuration.
+- Compare `p50_us` and `p95_us` on the same Mac with the same duration, power settings and build profile. The Rust tick includes polling and JSON serialization. Saving, finishing and reopening are timed separately. These metrics do not measure frame rate or provider latency.
+
 ## Universal builds
 
 Install both Rust targets, then build the app for Apple silicon and Intel.

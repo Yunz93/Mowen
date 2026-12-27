@@ -98,11 +98,3 @@ package extension WorkspaceFiles {
         return try Attachment(name: name, text: text)
     }
 }
-
-package extension PiRuntime {
-    func mcpNames() throws -> [String] {
-        let raw = try JSONSerialization.jsonObject(with: Data(mcpText().utf8)) as? [String: Any]
-        guard let servers = raw?["mcpServers"] as? [String: Any] else { throw SetupError("无法读取 MCP 服务。") }
-        return servers.keys.sorted()
-    }
-}

@@ -25,6 +25,7 @@ struct HistorySidebar: View {
     let groups: [HistorySection]
     let fold: () -> Void
     let search: () -> Void
+    let activity: () -> Void
     let settings: () -> Void
     let rename: (Conversation) -> Void
     let delete: (Conversation) -> Void
@@ -81,6 +82,7 @@ struct HistorySidebar: View {
                 }
             }
             InkRule().padding(.vertical, 4)
+            link(tr("任务与用量"), symbol: "chart.bar", hint: "⇧⌘J", action: activity)
             link(tr("设置"), symbol: "gearshape", hint: "⌘,", action: settings)
         }
         .font(.system(size: 13))

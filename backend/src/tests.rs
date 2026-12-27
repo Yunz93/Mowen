@@ -571,6 +571,17 @@ fn real_pi_reuse_restore_fork_and_modes() {
     assert!(first["messages"].to_string().contains("LIVE_1"));
     let second = turn(&mut backend, "second-turn");
     assert!(second["messages"].to_string().contains("LIVE_2"));
+    let total = &backend.library.chat(id).unwrap().meter[0];
+    assert_eq!(
+        (
+            total.tokens,
+            total.input,
+            total.output,
+            total.requests,
+            total.unpriced
+        ),
+        (20, 14, 6, 2, 2)
+    );
     assert_eq!(
         fs::read_to_string(cwd.join("workers.log"))
             .unwrap()
@@ -690,6 +701,47 @@ fn real_pi_reuse_restore_fork_and_modes() {
     let zh = turn(&mut backend, "继续");
     assert!(zh["messages"][0].to_string().contains("默认用中文"));
     assert!(zh["messages"].to_string().contains("keep-this-message"));
+    // Legacy extensions remain enabled. A change must also retire any cached worker.
+    let project = Uuid::new_v4();
+    let grants = |allowed: Uuid| {
+        fs::write(
+            root.join("resources.json"),
+            json!([{"id":resource,"enabled":true,
+            "relativePath":"index.js","projectIDs":[allowed.to_string().to_uppercase()]}])
+            .to_string(),
+        )
+        .unwrap();
+        let mut config = mcp.clone();
+        config["mowenProjects"] = json!({"demo":[allowed]});
+        fs::write(root.join("Agent/mcp.json"), config.to_string()).unwrap();
+    };
+    grants(project);
+    let outside = turn(&mut backend, "without-project");
+    assert!(!outside["messages"][0].to_string().contains("LIVE_"));
+    assert!(!outside["tools"].to_string().contains("echo"));
+    let directory = root
+        .join("Sessions")
+        .join(fork_id.to_string())
+        .canonicalize()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    backend.library.projects.push(model::Project {
+        id: project,
+        directory: directory.clone(),
+        identity: None,
+    });
+    let chat = backend.library.chat(fork_id).unwrap();
+    chat.workspace = Some(directory);
+    chat.project = Some(project);
+    let inside = turn(&mut backend, "with-project");
+    assert!(inside["messages"][0].to_string().contains("LIVE_1"));
+    assert!(inside["tools"].to_string().contains("echo"));
+    grants(Uuid::new_v4());
+    let revoked = turn(&mut backend, "revoked");
+    assert!(!revoked["messages"][0].to_string().contains("LIVE_"));
+    assert!(!revoked["tools"].to_string().contains("echo"));
     let sessions = root.join("Agent/sessions").join(id.to_string());
     assert!(fs::read_dir(&sessions).unwrap().count() > 0);
     backend.execute(Command::Delete { id }).unwrap();
@@ -1715,7 +1767,7 @@ fn real_pi_worktree_turn_fork_and_checkpoint_scope() {
     for _ in 0..900 {
         std::thread::sleep(Duration::from_millis(20));
         app.poll().unwrap();
-        assert!(!app.runs.get(&id).is_some_and(|r| r.pending.is_some()));
+        assert!(app.runs.get(&id).is_none_or(|r| r.pending.is_none()));
         if app.runs.is_empty() {
             break;
         }
@@ -1844,3 +1896,6 @@ fn real_pi_continues_imported_turns() {
     assert_eq!(chat.messages.len(), 4);
     assert!(!chat.messages.last().unwrap().interrupted);
 }
+
+#[path = "endurance.rs"]
+mod endurance;

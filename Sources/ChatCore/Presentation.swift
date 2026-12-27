@@ -11,19 +11,21 @@ package struct HistorySection: Identifiable {
     package static func group(_ chats: [Conversation], now: Date = Date(),
                               calendar: Calendar = .current) -> [HistorySection] {
         let today = calendar.startOfDay(for: now)
-        let groups = Dictionary(grouping: chats) { chat -> Period in
+        // Calendar boundaries account for short and long days without calendar work per chat.
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: today) ?? today
+        let week = calendar.date(byAdding: .day, value: -6, to: today) ?? yesterday
+        let groups = Dictionary(grouping: chats.indices) { i -> Period in
+            let chat = chats[i]
             if chat.pinned { return .pinned }
-            let day = calendar.startOfDay(for: chat.updated)
-            switch calendar.dateComponents([.day], from: day, to: today).day ?? 0 {
-            case ...0: return .today
-            case 1: return .yesterday
-            case 2...6: return .week
-            default: return .earlier
-            }
+            if chat.updated >= today { return .today }
+            if chat.updated >= yesterday { return .yesterday }
+            if chat.updated >= week { return .week }
+            return .earlier
         }
         return Period.allCases.compactMap { period in
             guard let items = groups[period] else { return nil }
-            return HistorySection(id: period, chats: items.sorted { $0.updated > $1.updated })
+            let indices = items.sorted { chats[$0].updated > chats[$1].updated }
+            return HistorySection(id: period, chats: indices.map { chats[$0] })
         }
     }
 }

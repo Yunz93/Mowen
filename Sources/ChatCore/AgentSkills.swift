@@ -74,7 +74,7 @@ package struct AgentSkill: Identifiable, Sendable {
 
 package extension PiRuntime {
     /// Prefer shared installations over provider-specific mirrors, then managed Pi copies.
-    func agentSkills(home: URL = FileManager.default.homeDirectoryForCurrentUser) throws -> [AgentSkill] {
+    func agentSkills(home: URL = FileManager.default.homeDirectoryForCurrentUser, project: UUID? = nil) throws -> [AgentSkill] {
         let paths = [".agents/skills", ".pi/agent/skills", ".codex/skills", ".claude/skills"]
         let roots = paths.map { home.appendingPathComponent($0, isDirectory: true).resolvingSymlinksInPath() }
         var seen = Set<String>()
@@ -103,16 +103,16 @@ package extension PiRuntime {
         }
         let managed = parent.appendingPathComponent("Resources").resolvingSymlinksInPath()
         // A broken package index cannot enable a package or hide local installations.
-        for file in (try? managedSkillFiles()) ?? [] {
+        for file in (try? managedSkillFiles(project)) ?? [] {
             try Task.checkCancellation()
             include(file, root: managed, source: "Pi")
         }
         return skills.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
-    private func managedSkillFiles() throws -> [URL] {
+    private func managedSkillFiles(_ project: UUID?) throws -> [URL] {
         let root = parent.appendingPathComponent("Resources").resolvingSymlinksInPath()
-        return try resources().filter { $0.enabled && $0.hasSkills }.flatMap { item -> [URL] in
+        return try resources().filter { $0.scope.allows(project) && $0.hasSkills }.flatMap { item -> [URL] in
             let base = root.appendingPathComponent(item.id.uuidString).resolvingSymlinksInPath()
             guard base.deletingLastPathComponent().path == root.path else { return [] }
             let path = item.relativePath ?? (item.npm ? "node_modules/" + item.name : "")
@@ -124,14 +124,14 @@ package extension PiRuntime {
         }
     }
 
-    func skillReference(_ skill: AgentSkill) throws -> Attachment {
+    func skillReference(_ skill: AgentSkill, project: UUID? = nil) throws -> Attachment {
         if let entry = skill.localDirectory {
             guard entry.resolvingSymlinksInPath().path == skill.file.deletingLastPathComponent().path,
                   skill.root.resolvingSymlinksInPath().path == skill.root.path else {
                 throw SetupError("技能已停用或更新。")
             }
         } else {
-            guard try managedSkillFiles().contains(skill.file) else { throw SetupError("技能已停用或更新。") }
+            guard try managedSkillFiles(project).contains(skill.file) else { throw SetupError("技能已停用或更新。") }
         }
         let bytes = try WorkspaceFiles.data(skill.file, root: skill.root, limit: 128 * 1024)
         guard AgentSkill.header(bytes)["name"] == skill.name else { throw SetupError("技能已停用或更新。") }

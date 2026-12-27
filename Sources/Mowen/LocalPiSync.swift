@@ -177,7 +177,14 @@ final class LocalPiSync {
             server["exposure"] = "direct"
             var config = try LocalPi.object(Data(runtime.mcpText().utf8))
             guard var servers = config["mcpServers"] as? [String: LocalPi.Object] else { throw invalid }
-            guard try shouldWrite(try servers[item.key].map(encoded), encoded(server)) else { return false }
+            // A local grant is not part of the imported command or its sync fingerprint.
+            server.removeValue(forKey: "enabled")
+            server.removeValue(forKey: "disabled")
+            var previous = servers[item.key]
+            previous?.removeValue(forKey: "enabled")
+            previous?.removeValue(forKey: "disabled")
+            guard try shouldWrite(try previous.map(encoded), encoded(server)) else { return false }
+            server["enabled"] = false
             servers[item.key] = server
             config["mcpServers"] = servers
             try runtime.saveMCP(String(decoding: encoded(config), as: UTF8.self))

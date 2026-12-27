@@ -160,6 +160,13 @@ final class LocalPiTests: XCTestCase {
         XCTAssertEqual(store.prompts.personal.first?.body, "Summarize")
         XCTAssertTrue(try store.installer.mcpText().contains("direct"))
         let server = try XCTUnwrap(index.items.first { $0.kind == .mcp })
+        let original = try store.installer.mcpText()
+        XCTAssertFalse(try MCPPermissions(original).scope(for: "sample").enabled)
+        let limited = ExtensionScope(enabled: true, projects: [UUID()])
+        try store.installer.setMCPScope(limited, for: "sample", expected: original)
+        let changed = try await sync.apply(server, catalog: nil)
+        XCTAssertFalse(changed)
+        XCTAssertEqual(try MCPPermissions(store.installer.mcpText()).scope(for: "sample"), limited)
         try store.installer.saveMCP(#"{"mcpServers":{"sample":{"command":"local"}}}"#)
         do { _ = try await sync.apply(server, catalog: nil); XCTFail("lost local server") } catch {}
         XCTAssertTrue(try store.installer.mcpText().contains("local"))

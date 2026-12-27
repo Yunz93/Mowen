@@ -251,6 +251,9 @@ package final class ChatStore {
                     UUID(uuidString: key).map { ($0, value) }
                 })
             }
+            for (id, totals) in byChat(response.meters) {
+                if let i = library.chats.firstIndex(where: { $0.id == id }) { library.chats[i].meter = totals }
+            }
             for (id, usage) in byChat(response.usage) {
                 if let i = library.chats.firstIndex(where: { $0.id == id }), library.chats[i].usage != usage {
                     library.chats[i].usage = usage

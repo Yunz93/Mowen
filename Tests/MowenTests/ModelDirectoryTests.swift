@@ -75,6 +75,11 @@ final class ModelDirectoryTests: XCTestCase {
         let signed = PiCatalog.Vendor(id: "anthropic", name: "Anthropic", oauth: true, apiKey: true, signed: true)
         let catalog = PiCatalog(providers: [login, both, key, signed])
         let choices = ConnectionProvider.list(catalog, saved: Service.presets + Service.presets)
+        XCTAssertEqual(ConnectionProvider.suggested(choices, current: key.id, imported: login.id, onboarding: true), login.id)
+        XCTAssertEqual(ConnectionProvider.suggested(choices, current: key.id, imported: nil, onboarding: true), signed.id)
+        XCTAssertEqual(ConnectionProvider.suggested(choices, current: key.id, imported: login.id, onboarding: false), key.id)
+        XCTAssertEqual(ConnectionProvider.suggested(choices.filter { $0.id != signed.id }, current: key.id,
+                                                    imported: "missing", onboarding: true), login.id)
         XCTAssertEqual(choices.filter { $0.id == "openai" }.count, 1)
         XCTAssertEqual(choices.first { $0.id == "openai" }?.methods, [.oauth, .apiKey, .compatible])
         XCTAssertEqual(choices.first { $0.id == login.id }?.methods, [.oauth])

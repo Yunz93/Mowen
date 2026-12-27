@@ -152,6 +152,7 @@ package struct Conversation: Identifiable, Codable, Equatable {
     package var fast = false
     package var mode: ToolMode = .standard
     package var usage: SessionUsage?
+    package var meter: [ModelUsage]?
     package var parent: UUID?
     package var supervisor: UUID?
     package var queued: [Message]?

@@ -32,11 +32,18 @@ function modelError(text) {
     fail(status?.[1] ?? "model");
 }
 
-function resources() {
+function projectAllowed(projects, id) {
+    if (projects === undefined) return true;
+    return typeof id === "string" && Array.isArray(projects) &&
+        projects.some(value => typeof value === "string" && value.toLowerCase() === id.toLowerCase());
+}
+
+function resources(projectID) {
     let list;
     try { list = JSON.parse(readFileSync(join(root, "resources.json"), "utf8")); }
     catch (error) { if (error.code === "ENOENT") return []; fail("resources"); }
-    return list.filter(item => item.enabled).map(item => {
+    return list.filter(item => item.enabled === true && item.kind !== "技能" &&
+        projectAllowed(item.projectIDs, projectID)).map(item => {
         if (!/^[a-f0-9-]{36}$/i.test(item.id)) fail("resources");
         const base = join(root, "Resources", item.id);
         if (item.relativePath) {
@@ -348,7 +355,21 @@ async function start(request, signature, paths) {
             () => localCandidate(cwd, {toolName:"ls",input:{}}, review.identity)));
     }
     const factories = [];
-    if (!disabled && mode !== "read" && config("mcp.json")) factories.push(createMcpExtension());
+    if (!disabled && mode !== "read") {
+        const raw = config("mcp.json");
+        if (raw) {
+            const {loadMcpConfig} = await import(pathToFileURL(join(runtime,
+                "node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/config.js")));
+            const loaded = loadMcpConfig({agentDir, cwd, projectTrusted:false});
+            // Apply the grant to the exact file the SDK validated. Never start a denied transport.
+            if (config("mcp.json") !== raw) fail("resources");
+            const scopes = JSON.parse(raw).mowenProjects;
+            if (scopes !== undefined && (!scopes || typeof scopes !== "object" || Array.isArray(scopes))) fail("resources");
+            loaded.servers = loaded.servers.filter(({name,config}) => config.enabled !== false &&
+                projectAllowed(scopes && Object.hasOwn(scopes,name) ? scopes[name] : undefined, request.projectID));
+            factories.push(createMcpExtension({loadConfig:() => loaded}));
+        }
+    }
     factories.push(pi => guard(pi,disabled ? "disabled" : policy,mode,review));
     const resourceLoader = new DefaultResourceLoader({
         cwd, agentDir, settingsManager, noContextFiles:true, noThemes:true, noPromptTemplates:true,
@@ -387,8 +408,8 @@ async function run(request) {
         return;
     }
     const {endpoint,model,catalog,thinking,mode,policy,completed,key,compact} = request;
-    const paths = mode === "chat" ? [] : resources();
-    const signature = JSON.stringify([endpoint,model,catalog,mode,policy,request.language,request.fast,request.project,request.trustedFolder,paths,config("mcp.json"),catalog?.oauth ? config("auth.json") : null]);
+    const paths = mode === "chat" || mode === "read" || policy === "disabled" ? [] : resources(request.projectID);
+    const signature = JSON.stringify([endpoint,model,catalog,mode,policy,request.language,request.fast,request.projectID,request.trustedFolder,paths,config("mcp.json"),catalog?.oauth ? config("auth.json") : null]);
     if (!live || live.signature !== signature || live.last !== completed.at(-1) || live.key !== key) {
         if (live) { live.session.dispose(); await live.modelRuntime.dispose(); }
         live = await start(request, signature, paths);
@@ -435,8 +456,20 @@ async function run(request) {
                 text += event.assistantMessageEvent.delta;
                 send({type:"delta",text:event.assistantMessageEvent.delta});
             }
-            if (event.type === "message_end" && event.message.role === "assistant" && event.message.stopReason === "error")
-                failure = event.message.errorMessage || "model";
+            if (event.type === "message_end" && event.message.role === "assistant") {
+                const {usage,stopReason,errorMessage} = event.message;
+                if (stopReason === "error") failure = errorMessage || "model";
+                // Only new provider responses, never the replayed branch or session totals.
+                const count = n => Number.isSafeInteger(n) && n > 0 ? n : 0;
+                if (usage) {
+                    const input = count(usage.input), output = count(usage.output);
+                    const cache = count(usage.cacheRead) + count(usage.cacheWrite);
+                    const tokens = count(usage.totalTokens) || input + output + cache;
+                    const price = usage.cost?.total;
+                    if (tokens) send({type:"meter",tokens,input,output,cache,
+                        cost:catalog && Number.isFinite(price) && price > 0 ? price : null});
+                }
+            }
             if (event.type === "tool_execution_start") {
                 started.set(event.toolCallId, {name:event.toolName, at:Date.now(), last:0});
                 send({type:"tool", name:event.toolName});

@@ -121,6 +121,14 @@ package struct PiRuntime {
     }
 
     package func saveMCP(_ text: String) throws {
+        try writeMCP(text, authorization: nil)
+    }
+
+    func writeMCP(_ text: String, authorization: (String, ExtensionScope)?) throws {
+        let previous = try mcpText()
+        // A repaired file has no trustworthy grants. Reauthorize each service explicitly.
+        let existing = try (try? MCPPermissions(previous)) ?? MCPPermissions(#"{"mcpServers":{}}"#)
+        var restrictions = existing.restrictions
         guard var config = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
               var servers = config["mcpServers"] as? [String: [String: Any]] else {
             throw SetupError("请检查 JSON 格式，使用英文直引号，并提供 mcpServers 对象。")
@@ -137,8 +145,24 @@ package struct PiRuntime {
             }
             // Mowen exposes direct tools only, keeping calls in the approval pipeline.
             server["exposure"] = "direct"
+            if let (target, scope) = authorization, target == name {
+                restrictions[name] = scope.projects
+                server["enabled"] = scope.enabled
+            } else {
+                // JSON edits must never implicitly authorize a new or replaced command.
+                var definition = server
+                definition.removeValue(forKey: "enabled")
+                var old = existing.servers[name]
+                old?.removeValue(forKey: "enabled")
+                if old?["exposure"] == nil { old?["exposure"] = "direct" }
+                let same = try old.map { try MCPPermissions.canonical($0) } == MCPPermissions.canonical(definition)
+                if !same || existing.servers[name]?["enabled"] as? Bool == false { server["enabled"] = false }
+                if !same { restrictions[name] = nil }
+            }
             servers[name] = server
         }
+        restrictions = restrictions.filter { servers[$0.key] != nil }
+        config["mowenProjects"] = restrictions.isEmpty ? nil : restrictions.mapValues { $0.map(\.uuidString).sorted() }
         config["mcpServers"] = servers
         try FileManager.default.createDirectory(at: agent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted,.sortedKeys,.withoutEscapingSlashes])

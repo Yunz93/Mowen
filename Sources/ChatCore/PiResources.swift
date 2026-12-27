@@ -58,6 +58,9 @@ package struct PiResource: Codable, Identifiable {
     package let npm: Bool
     package let source: String
     package var enabled: Bool
+    package var projectIDs: Set<UUID>?
+
+    package var scope: ExtensionScope { ExtensionScope(enabled: enabled, projects: projectIDs) }
     package var relativePath: String?
     package var git: Bool?
     package var piSource: String?
@@ -93,6 +96,7 @@ extension PiRuntime {
         if let index = list.firstIndex(where: { $0.piSource == item.piSource }) {
             guard list[index].piDigest != item.piDigest else { return false }
             // Keep a local opt-out. Updated plugin code still requires fresh approval.
+            snapshot.projectIDs = list[index].projectIDs
             if !list[index].enabled { snapshot.enabled = false }
             list.remove(at: index)
         }
@@ -104,6 +108,16 @@ extension PiRuntime {
         guard !collision else { throw SetupError("已有同名资源，已保留。") }
         try save(list + [snapshot])
         return true
+    }
+
+    package func setScope(_ scope: ExtensionScope, for item: PiResource) throws {
+        var list = try resources()
+        guard let i = list.firstIndex(where: { $0.id == item.id }), list[i].scope == item.scope else {
+            throw SetupError("资源已变动，请刷新。")
+        }
+        list[i].enabled = scope.enabled
+        list[i].projectIDs = scope.projects
+        try save(list)
     }
 
     package func toggle(_ item: PiResource, remove: Bool = false) throws {
@@ -121,7 +135,7 @@ extension PiRuntime {
         try fm.createDirectory(at: base, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         var committed = false
         defer { if !committed { try? fm.removeItem(at: base) } }
-        let item: PiResource
+        var item: PiResource
         if let local {
             let skill = local.lastPathComponent == "SKILL.md"
             guard skill || ["js","ts"].contains(local.pathExtension) else {
@@ -168,12 +182,15 @@ extension PiRuntime {
                               npm: npm != nil, source: git ?? manifest.name, enabled: old?.enabled ?? true,
                               relativePath: relative, git: git != nil)
         }
+        // User code must be authorized after installation or a change of executable bytes.
+        if item.hasPlugin { item.enabled = false }
         try Task.checkCancellation()
         var list = try resources()
         if let old {
             guard let i = list.firstIndex(where: { $0.id == old.id }), old.name == item.name else {
                 throw SetupError("资源已变动，请重新打开设置。")
             }
+            item.projectIDs = list[i].projectIDs
             list[i] = item
         } else {
             guard !list.contains(where: { $0.name == item.name }) else { throw SetupError("已安装此资源，请使用更新。") }
