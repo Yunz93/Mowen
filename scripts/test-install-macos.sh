@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MPL-2.0
 # Regression checks for the standalone installer. Supply a release DMG for the full copy test.
 set -euo pipefail
 cd "$(dirname "$0")/.."

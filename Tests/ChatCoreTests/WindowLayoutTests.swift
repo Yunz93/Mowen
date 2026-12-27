@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import XCTest
 #if canImport(CoreGraphics)
 import CoreGraphics

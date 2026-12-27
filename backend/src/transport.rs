@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // An active chat leases a private Pi process. Cancelling the lease kills the process group. No credentials in argv, the environment or chat storage.
 use crate::model::{Chat, Result, Usage};
 use serde::{Deserialize, Serialize};

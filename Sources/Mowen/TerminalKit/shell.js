@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // xterm.js 6.0.0 + @xterm/addon-fit 0.11.0. Only the bundled terminal page has this bridge.
 const terminal = new Terminal({
     cursorBlink: true, fontSize: 12, fontFamily: 'Menlo, monospace', lineHeight: 1.18,

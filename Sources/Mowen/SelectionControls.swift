@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import SwiftUI
 
 /// The same shape is used for native menus and controls that open a detail panel.

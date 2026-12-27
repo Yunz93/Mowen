@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import SwiftUI
 
 // JSON and project instructions must keep their literal quotes and double hyphens.

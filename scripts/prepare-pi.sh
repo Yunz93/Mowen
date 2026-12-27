@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MPL-2.0
 # Build-time only. The .app never downloads or upgrades its embedded engine.
 set -euo pipefail
 cd "$(dirname "$0")/.."

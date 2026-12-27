@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MPL-2.0
 # Copy Mowen notices before signing, alongside (never over) vendor licenses.
 set -euo pipefail
 resources="${1:?缺少目标资源目录}"

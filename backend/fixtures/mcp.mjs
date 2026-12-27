@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Local-only MCP fixture. Never opens a network connection.
 import {createInterface} from "node:readline";
 for await (const line of createInterface({input:process.stdin})) {

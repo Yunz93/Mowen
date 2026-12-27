@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import {existsSync, mkdtempSync, realpathSync as physical, rmSync} from "node:fs";
 import {tmpdir, userInfo} from "node:os";
 import {join as pathJoin, dirname} from "node:path";

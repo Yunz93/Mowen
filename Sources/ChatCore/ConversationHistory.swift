@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import Foundation
 
 /// Derive lineage from durable parent and reply IDs, including chats saved before the tree UI.

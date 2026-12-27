@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import Foundation
 
 /// Presentation only. The conversation keeps the original Markdown for copying and model context.

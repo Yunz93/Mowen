@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 #ifdef __APPLE__
 #include <util.h>
 #include <unistd.h>

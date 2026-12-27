@@ -1,6 +1,7 @@
 {
   "name": "qingzhou-pi-vendor",
   "private": true,
+  "license": "MPL-2.0",
   "dependencies": {
     "@earendil-works/pi-coding-agent": "1.11.0"
   }

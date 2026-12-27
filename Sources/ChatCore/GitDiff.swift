@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import Foundation
 
 /// A pair of versions of a single path. The index can differ from both HEAD and disk.

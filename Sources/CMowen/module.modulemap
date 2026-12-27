@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 module CMowen {
     header "mowen.h"
     header "pty.h"

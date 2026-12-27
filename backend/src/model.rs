@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, fs, io::ErrorKind, path::Path, time::SystemTime};

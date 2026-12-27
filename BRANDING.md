@@ -1,6 +1,6 @@
 # Mowen brand policy · 墨问品牌使用声明
 
-The names **Mowen** and **墨问**, the logo and the app icons identify the official project. These include the artwork in `Sources/ChatCore/Brand/` and the app icons generated from it. The [Mozilla Public License 2.0](LICENSE) covers the project code. It does not grant trademark rights. No registration status is implied.
+The names **Mowen** and **墨问**, the logo and the app icons identify the official project. These include the artwork in `Sources/ChatCore/Brand/` and the app icons generated from it. The [Mozilla Public License 2.0](LICENSE) covers Mowen’s code and artwork under copyright. It does not grant trademark rights. No registration status is implied.
 
 ## Uses that need no additional permission
 
@@ -18,7 +18,7 @@ This policy governs use of the brand as an identifier. It does not add condition
 
 ## 中文
 
-**墨问**、**Mowen**、项目标志和应用图标用于识别官方项目，包括 `Sources/ChatCore/Brand/` 中的图形及据此生成的应用图标。项目代码采用 [Mozilla 公共许可证 2.0](LICENSE)，该许可证不授予商标权。本声明不表示相关标识已注册为商标。
+**墨问**、**Mowen**、项目标志和应用图标用于识别官方项目，包括 `Sources/ChatCore/Brand/` 中的图形及据此生成的应用图标。墨问的代码和美术资源在著作权层面采用 [Mozilla 公共许可证 2.0](LICENSE)，该许可证不授予商标权。本声明不表示相关标识已注册为商标。
 
 ### 无需另行授权的使用
 

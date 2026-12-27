@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Embedded by Rust. One reusable SDK session per chat; only stdout carries RPC frames.
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";

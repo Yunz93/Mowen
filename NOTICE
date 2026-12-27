@@ -3,7 +3,7 @@ Copyright (c) 2026 BxYZ and contributors
 SPDX-License-Identifier: MPL-2.0
 
 This notice applies to Mowen's own source code, tests, build scripts,
-configuration and documentation in this revision, except where a file
+configuration, documentation and artwork, except where a file
 or component carries a separate license. It also covers the Mowen
 integration code distributed with the Pi runtime (pi-admin.mjs).
 
@@ -15,8 +15,9 @@ The complete license is in LICENSE. Official builds include SOURCE.txt
 in Contents/Resources with instructions for obtaining their source.
 Project source: https://github.com/Yunz93/Mowen
 
-The Mowen and 墨问 names, logos and app icons are covered by the separate
-brand policy in BRANDING.md. That policy does not limit MPL rights.
+See REUSE.toml in the source tree for files without inline identifiers.
+The separately stated brand policy in BRANDING.md governs use of names,
+logos and icons as marks. It does not limit MPL copyright permissions.
 
 Third-party components retain their own licenses. See PI-LICENSE for Pi,
 LICENSE-xterm and LICENSE-addon-fit for the bundled terminal libraries,

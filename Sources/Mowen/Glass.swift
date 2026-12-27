@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import SwiftUI
 
 /// Sample the desktop once per window. Keep the transcript on a denser layer.

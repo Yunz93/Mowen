@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Loaded in the same ES module as pi-agent.mjs by the native worker.
 import { lstatSync, realpathSync as canonical, statSync as metadata } from "node:fs";
 import { relative, resolve as absolute } from "node:path";

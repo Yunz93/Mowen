@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MPL-2.0
 # Produce the two independent, strictly versioned GitHub Release updates.
 set -euo pipefail
 cd "$(dirname "$0")/.."

@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MPL-2.0
 set -euo pipefail
 image="${1:?请提供 DMG 文件}"
 format=$(hdiutil imageinfo -plist "$image" | plutil -extract Format raw -)

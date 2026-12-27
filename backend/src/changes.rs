@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Compare workspace state around a Pi turn. Never send these snapshots to Pi.
 use serde_json::{json, Value};
 use std::{

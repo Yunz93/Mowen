@@ -103,7 +103,7 @@ See the [development guide](docs/README.md) for the source layout, tests and uni
 
 ## License and branding
 
-Mowen’s own code is available under the [Mozilla Public License 2.0](LICENSE). You may use it commercially and build your own client. If you distribute a modified build, tell recipients how to obtain the source of the MPL-covered files, including your changes, under the same license. Separate files that contain no MPL-covered code may use a different license.
+All first-party code, tests, scripts, configuration, documentation and artwork are covered by the [Mozilla Public License 2.0](LICENSE). You may use it commercially and build your own client. If you distribute a modified build, tell recipients how to obtain the source of the MPL-covered files, including your changes, under the same license. Separate files that contain no MPL-covered code may use a different license.
 
 Versions through [v1.2.1](https://github.com/Yunz93/Mowen/blob/v1.2.1/LICENSE) remain available under MIT. See [NOTICE](NOTICE) for attribution. [Pi](Sources/ChatCore/Pi/PI-LICENSE), [xterm.js](Sources/Mowen/TerminalKit/LICENSE-xterm), its [fit addon](Sources/Mowen/TerminalKit/LICENSE-addon-fit) and other dependencies retain their own licenses.
 

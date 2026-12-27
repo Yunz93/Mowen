@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MPL-2.0
 # Verify source attribution in an isolated checkout and an unversioned tree.
 set -euo pipefail
 cd "$(dirname "$0")/.."

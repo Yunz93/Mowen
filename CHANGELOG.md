@@ -6,7 +6,7 @@
 - Stage or unstage individual files and hunks in the split diff. Commits include only staged changes.
 - Switch models directly from the selected provider’s menu in both windows.
 - Run `node --test` in the project sandbox with automatic approval enabled for a trusted folder.
-- Mowen’s own code now uses the [Mozilla Public License 2.0](LICENSE). Versions through 1.2.1 retain the MIT license. See [NOTICE](NOTICE) and the [brand policy](BRANDING.md).
+- All first-party files now use the [Mozilla Public License 2.0](LICENSE). Versions through 1.2.1 retain the MIT license. See [NOTICE](NOTICE) and the [brand policy](BRANDING.md).
 - App builds and standalone Pi updates include licensing notices and source information.
 
 ## 1.2.1

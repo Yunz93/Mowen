@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 @testable import ChatCore
 import SwiftUI
 import XCTest

@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MPL-2.0
 # Public entry point. Run only a complete copy of the pinned release installer.
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin

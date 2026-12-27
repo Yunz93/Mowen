@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: MPL-2.0
 # Keep notarized releases, pre-signed local builds and test images separate.
 set -euo pipefail
 mode=notarize

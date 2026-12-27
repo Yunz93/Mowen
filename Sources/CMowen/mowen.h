@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 #ifndef MOWEN_H
 #define MOWEN_H
 typedef struct MowenHandle MowenHandle;

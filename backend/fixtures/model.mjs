@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Test-only provider. Pi itself runs unmodified, including its tool loop and extensions.
 import { writeFileSync, appendFileSync } from "node:fs";
 appendFileSync("workers.log",process.pid+"\n");

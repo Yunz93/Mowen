@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // One durable transaction per change. The old JSON is read only during migration.
 use crate::model::{Library, Message, Result, CORRUPT, WRITE};
 use base64::{engine::general_purpose::STANDARD, Engine};

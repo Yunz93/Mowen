@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: MPL-2.0
+version = 1
+
+# Project files without inline headers, including the byte-pinned installer.
+# Package metadata covers Mowen's manifests only. Dependencies keep their licenses.
+[[annotations]]
+path = [
+  ".gitignore",
+  ".github/workflows/*.yml",
+  "*.md",
+  "docs/*.md",
+  "docs/images/*",
+  "Resources/Info.plist",
+  "Resources/安装说明.txt",
+  "Sources/ChatCore/Brand/*.png",
+  "Sources/ChatCore/Pi/package.json",
+  "Sources/ChatCore/Pi/package-lock.json",
+  "backend/Cargo.toml",
+  "backend/Cargo.lock",
+  "scripts/install-macos.sh",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 BxYZ and contributors"
+SPDX-License-Identifier = "MPL-2.0"
