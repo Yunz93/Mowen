@@ -177,6 +177,18 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(try run("show", "HEAD:" + path), first)
         XCTAssertEqual(try String(contentsOf: file), both)
         XCTAssertEqual(try state().changes.count, 2)
+
+        // A line-ending warning on stderr must not corrupt the patch header.
+        _ = try run("config", "core.autocrlf", "true")
+        _ = try run("config", "core.safecrlf", "warn")
+        let lf = both.replacingOccurrences(of: "\r\n", with: "\n")
+        try Data(lf.utf8).write(to: file)
+        let warned = try state()
+        let modified = try XCTUnwrap(warned.changes.first { $0.path == path })
+        let conversion = try XCTUnwrap(git.diff(modified).first?.hunks.values.first)
+        try git.updateIndex(.hunk(modified, conversion), expected: warned)
+        XCTAssertEqual(try run("show", ":" + path), lf)
+        XCTAssertEqual(try String(contentsOf: file), lf)
     }
 
     func testGitInDisposableRepository() throws {

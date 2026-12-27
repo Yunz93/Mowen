@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.3
+
+- Sync a Pi plugin and skill with the same name independently. Disabled skills stay off after updates.
+- Resume Pi chats without importing interrupted replies or unfinished tool calls as complete answers.
+- Stage individual Git hunks even when Git warns about line endings.
+- Preserve edits to project instructions when Unicode normalization changes, and detect external changes before saving.
+- Recognize the version in a local Mowen DMG filename and check it against the official checksum and signature.
+
 ## 1.3.2
 
 - Import model preferences, credentials, skills, prompt templates, plugins, MCP servers and chat history from local Pi. Sync selected items again on demand. Mowen keeps its own Pi engine and leaves your CLI files untouched.

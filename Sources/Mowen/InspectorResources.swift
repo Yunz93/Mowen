@@ -8,7 +8,7 @@ final class RulesDraft {
     var editing = ""
     private(set) var original: String?
     private(set) var loaded = false
-    var modified: Bool { loaded && editing != (original ?? "") }
+    var modified: Bool { loaded && !editing.utf8.elementsEqual((original ?? "").utf8) }
 
     func recover(_ value: RecoveryState.Rules) {
         original = value.original

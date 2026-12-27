@@ -150,6 +150,25 @@ final class InteractionTests: XCTestCase {
     }
 
     @MainActor
+    func testRulesDraftPreservesUnicodeSpellingAndDetectsExternalNormalization() throws {
+        let root = try folder(), draft = RulesDraft()
+        let file = root.appendingPathComponent("AGENTS.md")
+        let original = "SKU: caf\u{e9}", decomposed = "SKU: cafe\u{301}"
+        try Data(original.utf8).write(to: file)
+        try draft.reload(at: root)
+        draft.editing = decomposed
+        XCTAssertTrue(draft.modified)
+        try draft.reload(at: root)
+        XCTAssertEqual(Data(draft.editing.utf8), Data(decomposed.utf8))
+        try draft.save(at: root)
+        XCTAssertEqual(try Data(contentsOf: file), Data(decomposed.utf8))
+        draft.editing += "!"
+        try Data(original.utf8).write(to: file)
+        XCTAssertThrowsError(try draft.save(at: root))
+        XCTAssertEqual(try Data(contentsOf: file), Data(original.utf8))
+    }
+
+    @MainActor
     func testBrowserLateFinishDoesNotReplaceTypingAndEscapeReverts() {
         let browser = BrowserSession()
         browser.edit("localhost:9000/正在输入")

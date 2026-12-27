@@ -6,7 +6,7 @@ export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 umask 077
 
 main() {
-    expected=dc388bb051b3964aed6d1e89a9e1b29d56fa54c9f86f0e97b4b41f02e1016b18
+    expected=542a502429d0347932efb90bae48d9992c9c6441e9b5bcfea760b6851f4f9c00
     script=$(mktemp "${TMPDIR:-/tmp}/mowen-install.XXXXXXXX")
     trap 'rm -f -- "$script"' EXIT
     for source in "https://mowen.yunz93.dev/install.sh" \

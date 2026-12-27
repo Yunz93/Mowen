@@ -193,6 +193,109 @@ final class LocalPiTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.installer.mcpFile.path))
     }
 
+    @MainActor
+    func testPackageAndNamesakeSkillCanSyncIndependentlyInEitherOrder() async throws {
+        let pkg = "npm/node_modules/stock/"
+        try write(#"{"packages":["npm:stock"]}"#, "settings.json")
+        try write(#"{"name":"stock","pi":{"extensions":["./index.ts"],"skills":["./skills"]}}"#, pkg + "package.json")
+        try write("export default () => {}", pkg + "index.ts")
+        let document = "---\nname: stock\ndescription: Stock check\n---\nInspect stock"
+        try write(document, pkg + "skills/stock/SKILL.md")
+        let items = try source.scan().items
+        XCTAssertEqual(items.count, 2)
+        for (index, order) in [items, Array(items.reversed())].enumerated() {
+            let app = destination.appendingPathComponent(String(index))
+            try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+            let store = ChatStore(directory: app, runtime: folder)
+            defer { store.shutdown() }
+            let sync = LocalPiSync(source, store: store)
+            for row in order {
+                let first = try await sync.apply(row, catalog: nil)
+                XCTAssertTrue(first)
+            }
+            let plugin = try XCTUnwrap(store.installer.resources().first(where: \.hasPlugin))
+            XCTAssertFalse(plugin.enabled)
+            XCTAssertEqual(try store.installer.agentSkills(home: app).map(\.name), ["stock"])
+            try store.installer.toggle(plugin)
+            for row in order {
+                let repeated = try await sync.apply(row, catalog: nil)
+                XCTAssertFalse(repeated)
+            }
+            XCTAssertTrue(try store.installer.resources().first(where: \.hasPlugin)?.enabled == true)
+            let other = LocalPi(root: folder.appendingPathComponent("other"))
+            try FileManager.default.createDirectory(at: other.root.appendingPathComponent("skills/stock"), withIntermediateDirectories: true)
+            try Data(document.utf8).write(to: other.root.appendingPathComponent("skills/stock/SKILL.md"))
+            let duplicate = try XCTUnwrap(other.scan().items.first)
+            do {
+                _ = try await LocalPiSync(other, store: store).apply(duplicate, catalog: nil)
+                XCTFail("Same-kind conflict overwritten")
+            } catch is SetupError {}
+            XCTAssertEqual(try store.installer.resources().count, 2)
+        }
+    }
+
+    @MainActor
+    func testSkillUpdatePreservesDisabledStateAndSourceDeletionLeavesCopy() async throws {
+        let path = "skills/stock/SKILL.md"
+        let v1 = "---\nname: stock\ndescription: Stock check\n---\nFirst"
+        try write(v1, path)
+        let store = ChatStore(directory: destination, runtime: folder)
+        defer { store.shutdown() }
+        let sync = LocalPiSync(source, store: store)
+        let item = try XCTUnwrap(source.scan().items.first)
+        _ = try await sync.apply(item, catalog: nil)
+        let skill = try XCTUnwrap(store.installer.agentSkills(home: destination).first)
+        let resource = try XCTUnwrap(store.installer.resources().first)
+        try store.installer.toggle(resource)
+        try write(v1 + "\nSecond", path)
+        _ = try await sync.apply(item, catalog: nil)
+        let updated = try XCTUnwrap(store.installer.resources().first)
+        XCTAssertFalse(updated.enabled)
+        XCTAssertTrue(try store.installer.agentSkills(home: destination).isEmpty)
+        XCTAssertThrowsError(try store.installer.skillReference(skill))
+        try FileManager.default.removeItem(at: source.root.appendingPathComponent(path))
+        XCTAssertTrue(try source.scan().items.isEmpty)
+        try store.installer.toggle(updated)
+        let copy = try XCTUnwrap(store.installer.agentSkills(home: destination).first)
+        XCTAssertTrue(try store.installer.skillReference(copy).text.hasSuffix("Second"))
+    }
+
+    func testIncompleteHistoryDoesNotBecomeAnAnswerOrLeakIntoTheNextTurn() throws {
+        let path = "sessions/stock.jsonl"
+        let header = #"{"type":"session","id":"stock"}"#
+        let question = #"{"type":"message","message":{"role":"user","content":"unfinished"}}"#
+        let completed = """
+        {"type":"message","message":{"role":"user","content":"new question"}}
+        {"type":"message","message":{"role":"assistant","stopReason":"stop","content":"final"}}
+        """
+        for reason in ["error", "aborted", "pending", "deferred", "toolUse", "length"] {
+            let interrupted = """
+            \(header)
+            \(question)
+            {"type":"message","message":{"role":"assistant","stopReason":"toolUse","content":"working"}}
+            {"type":"message","message":{"role":"assistant","stopReason":"\(reason)","content":"partial"}}
+            """
+            try write(interrupted, path)
+            XCTAssertThrowsError(try source.history(path), reason)
+            try write(interrupted + "\n" + completed, path)
+            XCTAssertEqual(try source.history(path).turns, [["new question", "final"]], reason)
+        }
+        try write(header + "\n" + question + "\n" +
+                  #"{"type":"message","message":{"role":"assistant","stopReason":"error","content":[]}}"# +
+                  "\n" + completed, path)
+        XCTAssertEqual(try source.history(path).turns, [["new question", "final"]])
+        let retried = """
+        \(header)
+        \(question)
+        {"type":"message","message":{"role":"assistant","stopReason":"error","content":"failed attempt"}}
+        {"type":"message","message":{"role":"assistant","stopReason":"toolUse","content":"checking"}}
+        {"type":"message","message":{"role":"toolResult","content":"private"}}
+        {"type":"message","message":{"role":"assistant","stopReason":"stop","content":"done"}}
+        """
+        try write(retried, path)
+        XCTAssertEqual(try source.history(path).turns, [["unfinished", "checking\n\ndone"]])
+    }
+
     func testRejectCyclesAndEscapingLinks() throws {
         try write("{}","settings.json")
         try FileManager.default.createSymbolicLink(at: source.root.appendingPathComponent("auth.json"),

@@ -72,8 +72,7 @@ package struct WorkspaceGit: Sendable {
         env["GIT_CEILING_DIRECTORIES"] = root.deletingLastPathComponent().path
         process.environment = env
         let pipe = Pipe()
-        // A patch may exceed the pipe buffer. Supply a private anonymous file
-        // so a large stderr response cannot deadlock against the input writer.
+        // A patch may exceed the pipe buffer. Use a private anonymous input file.
         var stream: FileHandle?
         defer { try? stream?.close() }
         if let input {
@@ -88,7 +87,9 @@ package struct WorkspaceGit: Sendable {
         }
         process.standardInput = stream ?? FileHandle.nullDevice
         process.standardOutput = pipe
-        process.standardError = pipe
+        // Diagnostics such as CRLF warnings must never enter a porcelain record or patch.
+        // Failures are reported below from the exit status, without leaking repository data.
+        process.standardError = FileHandle.nullDevice
         try process.run()
         var output = Data()
         while let chunk = try pipe.fileHandleForReading.read(upToCount: 65536), !chunk.isEmpty {

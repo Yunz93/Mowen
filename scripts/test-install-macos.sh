@@ -102,13 +102,26 @@ resolve_case() (
             *) exit 11 ;;
         esac
     }
-    resolve_release ""
+    resolve_release "${1:-}"
     test "$version" = 2.0.3
     test "$url" = "$releases/download/v2.0.3/Mowen-2.0.3-universal.dmg"
 )
 checksum_name=Mowen-2.0.3-universal.dmg
 resolve_case
 RELEASE_TAG=2.0.3 resolve_case
+resolve_case "$home/带 空格的路径/Mowen-2.0.3-universal.dmg"
+RELEASE_TAG=v2.0.3 resolve_case "$home/Mowen-1.0.2-universal.dmg"
+(
+    source "$home/functions.sh"
+    curl() { exit 11; }
+    resolve_release "$home/Mowen-1.0.2-universal.dmg"
+    test "$version" = 1.0.2
+)
+for tag in '' '1.2.3-rc.1' '01.2.3'; do
+    image="$home/Mowen-$tag-universal.dmg"
+    printf invalid > "$image"
+    reject "Only stable" --dmg "$image"
+done
 if checksum_name=unrelated.dmg resolve_case > "$home/error" 2>&1; then exit 1; fi
 grep -q "Invalid release checksum" "$home/error"
 RELEASE_TAG=v2.0.3-beta reject "Only stable" --dmg "$home/bad image.dmg"

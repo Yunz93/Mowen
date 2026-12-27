@@ -5,7 +5,7 @@ export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 umask 077
 
 releases=https://github.com/Yunz93/Mowen/releases
-# Offline default for an explicitly supplied disk image.
+# Offline fallback for legacy images without a version in their filename.
 version=1.0.2
 sha256=8d17a09a6fb33557dbc5e0834a2704ae3c3c9cd85d3c443e5b730e16a4afad71
 signer='anchor apple generic and certificate leaf[subject.OU] = "NJJXASUWWK" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
@@ -19,7 +19,13 @@ message() {
 fail() { message "$@" >&2; exit 1; }
 
 resolve_release() {
-    local tag=${RELEASE_TAG:-} latest digest name
+    local tag=${RELEASE_TAG:-} latest digest name disk=${1##*/}
+    # Use the name only to select the release. Always verify the actual bytes below.
+    if [[ -z "$tag" && "$disk" == Mowen-*-universal.dmg ]]; then
+        tag=${disk#Mowen-}
+        tag=${tag%-universal.dmg}
+        [[ -n "$tag" ]] || fail "仅支持正式版本号。" "Only stable release versions are supported."
+    fi
     if [[ -z "$tag" && -z "$1" ]]; then
         message "正在查询最新正式版…" "Checking the latest release…"
         latest=$(curl -qfsSIL --proto '=https' --proto-redir '=https' --retry 2 --max-time 30 \

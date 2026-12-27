@@ -89,12 +89,20 @@ extension PiRuntime {
 
     package func registerSnapshot(_ item: PiResource) throws -> Bool {
         var list = try resources()
+        var snapshot = item
         if let index = list.firstIndex(where: { $0.piSource == item.piSource }) {
             guard list[index].piDigest != item.piDigest else { return false }
+            // Keep a local opt-out. Updated plugin code still requires fresh approval.
+            if !list[index].enabled { snapshot.enabled = false }
             list.remove(at: index)
         }
-        guard !list.contains(where: { $0.name == item.name }) else { throw SetupError("已有同名资源，已保留。") }
-        try save(list + [item])
+        // One Pi package can export a plugin and an independently selected namesake skill.
+        let collision = list.contains { existing in
+            existing.name == item.name && ((existing.hasPlugin && item.hasPlugin) ||
+                                           (existing.hasSkills && item.hasSkills))
+        }
+        guard !collision else { throw SetupError("已有同名资源，已保留。") }
+        try save(list + [snapshot])
         return true
     }
 

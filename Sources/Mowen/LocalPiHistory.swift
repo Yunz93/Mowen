@@ -21,6 +21,7 @@ extension LocalPi {
             let parent: String?
             let role: String?
             let text: String
+            let stopReason: String?
         }
         var entries: [String: Entry] = [:]
         var leaf: String?
@@ -42,7 +43,8 @@ extension LocalPi {
                 }.joined(separator: "\n")
             }
             if type == "session_info", let title = row["name"] as? String { name = title }
-            entries[id] = Entry(parent: parent, role: role, text: text.trimmingCharacters(in: .whitespacesAndNewlines))
+            entries[id] = Entry(parent: parent, role: role, text: text.trimmingCharacters(in: .whitespacesAndNewlines),
+                                stopReason: message?["stopReason"] as? String)
             leaf = id
         }
         var branch: [Entry] = []
@@ -53,19 +55,37 @@ extension LocalPi {
         }
         var turns: [[String]] = []
         var questions: [String] = [], answers: [String] = []
+        var answered = false
+        var interrupted = false
         func flush() {
-            if !questions.isEmpty && !answers.isEmpty {
+            if answered && !questions.isEmpty && !answers.isEmpty {
                 turns.append([questions.joined(separator: "\n\n"), answers.joined(separator: "\n\n")])
-                questions = []
-                answers = []
             }
+            questions = []
+            answers = []
+            answered = false
+            interrupted = false
         }
         for entry in branch.reversed() {
             if entry.role == "user" {
-                flush()
+                if answered || interrupted { flush() }
                 if !entry.text.isEmpty { questions.append(entry.text) }
-            } else if entry.role == "assistant", !questions.isEmpty, !entry.text.isEmpty {
-                answers.append(entry.text)
+            } else if entry.role == "assistant", !questions.isEmpty {
+                // A retry may finish the same question without a second user entry.
+                // Legacy sessions omit stopReason. Tool progress alone is not a reply.
+                switch entry.stopReason {
+                case nil, "stop":
+                    if !entry.text.isEmpty {
+                        answers.append(entry.text)
+                        answered = true
+                    }
+                case "toolUse":
+                    if !entry.text.isEmpty { answers.append(entry.text) }
+                    interrupted = true
+                default:
+                    if !answered { answers.removeAll() }
+                    interrupted = true
+                }
             }
         }
         flush()

@@ -69,7 +69,9 @@ package enum WorkspaceFiles {
     package static func saveRules(_ text: String, at root: URL, original: String?) throws {
         guard text.utf8.count <= 65536 else { throw SetupError("约定文件不能超过 64 KB。") }
         let file = root.appendingPathComponent("AGENTS.md")
-        guard file.resolvingSymlinksInPath().path == file.path, try rules(at: root) == original else {
+        // A normalization-only edit is still a disk change. Keep missing and empty files distinct.
+        guard file.resolvingSymlinksInPath().path == file.path,
+              try rules(at: root).map({ Data($0.utf8) }) == original.map({ Data($0.utf8) }) else {
             throw SetupError("文件已变动，请重新载入后再编辑。")
         }
         try Data(text.utf8).write(to: file, options: original == nil ? .withoutOverwriting : .atomic)

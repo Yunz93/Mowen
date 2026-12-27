@@ -876,10 +876,10 @@
 "请等待所有对话任务结束后再重启。" = "Wait for all conversations to finish before restarting.";
 "未能自动重启。请重试，或退出后重新打开墨问。" = "Couldn’t restart automatically. Try again or quit and reopen Mowen.";
 
-"在「Pi 引擎与扩展」中选择模型偏好、授权、技能、模板、插件、MCP 和历史会话。墨问继续使用独立引擎。" = "Choose model preferences, credentials, skills, templates, plugins, MCP servers and chats in Pi & extensions. Mowen keeps its own engine.";
-"更新后重启" = "Restart after updates";
-"修复了点击重启无响应的问题。取消退出后可以再次重启，无需重新下载。" = "The Restart button works again. If you cancel quitting, you can retry without another download.";
-"更顺畅的对话" = "Smoother chats";
-"快速回复不再滚出视野，上滑可暂停跟随。Mini 标题会给按钮留出空间。" = "Fast replies stay in view. Scroll up to pause automatic scrolling. Mini titles leave room for the toolbar.";
-"输入与粘贴" = "Composing and pasting";
-"用 Ctrl+V 或 ⌘V 粘贴文字、图片和文件。思考强度紧跟模型名称。" = "Paste text, images and files with Ctrl+V or ⌘V. The thinking level sits next to the model name.";
+"同名技能和插件可以分别导入。更新技能时，已停用的技能会保持停用。" = "Sync plugins and skills with the same name separately. Disabled skills stay off after updates.";
+"从 Pi 继续对话" = "Resume Pi chats";
+"导入历史时，已中断的回复和未完成的工具调用不再算作完整回答。" = "Interrupted replies and unfinished tool calls no longer appear as complete answers in imported chats.";
+"Git 分块暂存" = "Stage Git hunks";
+"即使 Git 提示换行符将被转换，也能查看和暂存单个改动片段。" = "View and stage individual hunks even when Git warns about line endings.";
+"保护项目约定" = "Protect project instructions";
+"即使文字看起来一样，也能识别字符编码的变化，避免覆盖外部修改。" = "Mowen detects changes in Unicode normalization before saving, even when the text looks identical.";

@@ -30,13 +30,13 @@ struct WhatsNew: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: compact ? 14 : 18) {
                     feature("arrow.down.doc", tr("从本地 Pi 同步"),
-                            tr("在「Pi 引擎与扩展」中选择模型偏好、授权、技能、模板、插件、MCP 和历史会话。墨问继续使用独立引擎。"))
-                    feature("arrow.clockwise", tr("更新后重启"),
-                            tr("修复了点击重启无响应的问题。取消退出后可以再次重启，无需重新下载。"))
-                    feature("text.bubble", tr("更顺畅的对话"),
-                            tr("快速回复不再滚出视野，上滑可暂停跟随。Mini 标题会给按钮留出空间。"))
-                    feature("doc.on.clipboard", tr("输入与粘贴"),
-                            tr("用 Ctrl+V 或 ⌘V 粘贴文字、图片和文件。思考强度紧跟模型名称。"))
+                            tr("同名技能和插件可以分别导入。更新技能时，已停用的技能会保持停用。"))
+                    feature("text.bubble", tr("从 Pi 继续对话"),
+                            tr("导入历史时，已中断的回复和未完成的工具调用不再算作完整回答。"))
+                    feature("plus.rectangle.on.folder", tr("Git 分块暂存"),
+                            tr("即使 Git 提示换行符将被转换，也能查看和暂存单个改动片段。"))
+                    feature("doc.text", tr("保护项目约定"),
+                            tr("即使文字看起来一样，也能识别字符编码的变化，避免覆盖外部修改。"))
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 6)
             }.scrollBounceBehavior(.basedOnSize)
             HStack {
