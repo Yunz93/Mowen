@@ -15,18 +15,26 @@ struct MowenApp: App {
         directory: URL.applicationSupportDirectory.appending(path: "MowenChat")
     )
     @State private var panel: Panel?
+    @State private var miniRequested = false
+    @Environment(\.openWindow) private var openWindow
     @AppStorage("inkTheme") private var theme = Theme.system
 
     var body: some Scene {
         let language = LanguageSettings.shared.resolved
         Window(tr("墨问"), id: "chat") {
-            ChatWindow(store: store, panel: $panel)
+            ChatWindow(store: store, panel: $panel, miniRequest: $miniRequested)
                 .environment(\.locale, Locale(identifier: language.rawValue))
                 .onChange(of: language, initial: true) { store.setReplyLanguage(language) }
                 .preferredColorScheme(theme.scheme)
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                     store.shutdown()
                 }
+        }
+        .onChange(of: language, initial: true) {
+            quitGuard.miniStatus.install { [openWindow, request = $miniRequested] in
+                request.wrappedValue = true
+                openWindow(id: "chat")
+            }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1140, height: 800)
@@ -76,6 +84,7 @@ enum MiniLayout {
 struct ChatWindow: View {
     let store: ChatStore
     @Binding var panel: Panel?
+    var miniRequest: Binding<Bool> = .constant(false)
     var releaseNotice: ReleaseNotice? = .installed
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -254,6 +263,12 @@ struct ChatWindow: View {
         .inkOutline(mini ? WindowCorners.mini : 0)
         .ignoresSafeArea(.container, edges: .top)
         .background(WindowAnchor(desktop: desktop).frame(width: 0, height: 0))
+        // A click can precede window attachment when reopening a closed scene.
+        .onChange(of: miniRequest.wrappedValue ? desktop.window : nil, initial: true) { _, window in
+            guard let window else { return }
+            miniRequest.wrappedValue = false
+            showMini(window)
+        }
         .onChange(of: palette.brand, initial: true) { _, brand in
             if let icon = brand.icon { NSApplication.shared.applicationIconImage = icon }
         }
@@ -822,6 +837,19 @@ struct ChatWindow: View {
 
     private func toggleSidebar() {
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { folded.toggle() }
+    }
+
+    private func showMini(_ window: NSWindow) {
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        guard panel == nil, renaming == nil, deleting == nil, !importing,
+              window.attachedSheet == nil else { return }
+        if windowChange != nil {
+            // Layout already describes the destination. Repeated clicks must not toggle it.
+            reverseAfterResize = !mini
+        } else if !mini {
+            toggleMode()
+        }
     }
 
     private func toggleMode() {

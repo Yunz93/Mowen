@@ -28,6 +28,7 @@ extension View {
 
 /// Keep a weak reference to this scene's window, even when a sheet has key focus.
 @MainActor
+@Observable
 final class DesktopWindow {
     weak var window: NSWindow?
     weak var drawerComposer: NSTextField?

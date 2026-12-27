@@ -41,8 +41,13 @@ struct RecoveryState: Codable, Equatable, Sendable {
 
 @MainActor
 final class QuitGuard: NSObject, NSApplicationDelegate {
+    let miniStatus = MiniStatusItem()
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
     static var relaunch: Process?
     func applicationWillTerminate(_ notification: Notification) {
+        miniStatus.remove()
         try? Self.relaunch?.run()
     }
     static var check: (() -> NSApplication.TerminateReply)?

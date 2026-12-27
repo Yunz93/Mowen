@@ -20,7 +20,7 @@
 | **[Parallel tasks](https://mowen.yunz93.dev/?lang=en#parallel)** | Ask Pi to edit files, run commands and test changes. Give separate chats their own Git worktrees, or launch a read-only subtask to investigate a question. |
 | **[Skills and tools](https://mowen.yunz93.dev/?lang=en#extensions)** | Type `@` to attach a local Agent Skill or `/` to reuse a prompt. Add Pi extensions and connect local or remote MCP servers. |
 | **[Approvals](https://mowen.yunz93.dev/?lang=en#approval)** | Decide which folders to trust. With **Approve for me**, the model reviews eligible actions. Deletion, outside access and external transfers still need your approval. |
-| **[Native Mac windows](https://mowen.yunz93.dev/?lang=en#native)** | Pin Mini beside your editor with **⇧⌘M**. Your draft, selection and streaming reply follow you between windows. |
+| **[Native Mac windows](https://mowen.yunz93.dev/?lang=en#native)** | Click Mowen in the Mac menu bar to open Mini, or press **⇧⌘M** to switch windows. Your draft, selection and streaming reply follow you between windows. |
 
 ### While a task is running
 
@@ -32,7 +32,7 @@ You ask Pi to fix a sign-in issue. Halfway through, you remember that the public
 
 Turn on checkpoints **before** a task if you want to compare saved versions by turn. Review and confirm each file before restoring it.
 
-## Install v1.3.0 on macOS 14 or later
+## Install v1.3.1 on macOS 14 or later
 
 The app and disk image are signed with Developer ID but **have not been notarized by Apple**. If macOS reports malware or damage, or automatically moves Mowen to the Trash, stop and [check the warning](https://support.apple.com/en-us/102445).
 
@@ -66,7 +66,7 @@ Mowen does not automatically migrate conversations or credentials from the earli
 | Drafts and files | Open several files in tabs. Unsent messages and unsaved edits are saved locally. When you quit, keep the drafts, save all edits or cancel. |
 | Project sidebar | Preview Markdown, code, tables and documents. Edit UTF-8 files and save with **⌘S**. Reference files with `@`, review staged and unstaged changes side by side, and send line comments back to Pi. Run zsh sessions or preview a local server. |
 | Resources | Find installed Agent Skills and add one to a draft with `@`. Manage Pi plugins separately, browse MCP servers, and review project instructions. |
-| Mini window | Press **⇧⌘M** to keep a compact window above other apps. Switch back without losing your draft or interrupting the response. |
+| Mini window | While Mowen is running, click its menu bar icon to bring back Mini even after closing, hiding or minimizing the window. Press **⇧⌘M** to return to the full window. |
 
 Use **⌘N** for a new conversation, **⌘K** to search and **⌘,** for settings.
 

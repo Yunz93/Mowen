@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1
+
+- Click the Mowen icon in the Mac menu bar to open the current chat in Mini, even after closing, hiding or minimizing the window.
+- Clicking again brings Mini to the front without switching layouts. Press **⇧⌘M** to return to the full window.
+
 ## 1.3.0
 
 - Start project chats in separate Git worktrees, navigate conversation branches and compare checkpointed files by turn.

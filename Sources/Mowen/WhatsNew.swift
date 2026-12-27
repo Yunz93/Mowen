@@ -29,12 +29,10 @@ struct WhatsNew: View {
             DialogHeading(title: tr("墨问 %@ 新特性", notice.version.value), symbol: "sparkles", compact: compact)
             ScrollView {
                 VStack(alignment: .leading, spacing: compact ? 14 : 18) {
-                    feature("arrow.triangle.branch", tr("独立工作树与对话分支"),
-                            tr("为并行任务创建独立工作树，或从某轮回复分出新对话，继续使用原目录。"))
-                    feature("checkmark.rectangle", tr("逐块选择提交内容"),
-                            tr("在 Git 分屏里按文件或片段暂存。提交只包含已暂存的改动。开启检查点后，还能按轮对比文件。"))
-                    feature("switch.2", tr("直接切换模型"),
-                            tr("在主窗口或 Mini 中点模型名称，切换到同一服务商下已验证的其他模型。"))
+                    feature("menubar.rectangle", tr("从菜单栏打开 Mini"),
+                            tr("单击 Mac 菜单栏里的墨问图标，直接打开当前对话。关闭、隐藏或最小化窗口后也能唤回。"))
+                    feature("bubble.left.and.bubble.right", tr("继续当前对话"),
+                            tr("再次点击图标可将 Mini 带到前台。按 ⇧⌘M 回到标准窗口，草稿和正在生成的回复都会保留。"))
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 6)
             }.scrollBounceBehavior(.basedOnSize)
             HStack {
@@ -45,7 +43,7 @@ struct WhatsNew: View {
         }
         .foregroundStyle(palette.ink)
         .padding(InkLayout.panelInset(compact))
-        .frame(width: compact ? ChatLayout.compactWidth : ChatLayout.panelWidth, height: compact ? 350 : 368)
+        .frame(width: compact ? ChatLayout.compactWidth : ChatLayout.panelWidth, height: compact ? 330 : 310)
         .onAppear { notice.markPresented() }
     }
 

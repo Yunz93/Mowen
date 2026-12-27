@@ -8,6 +8,7 @@
 "强调色" = "Accent color";
 "液态玻璃" = "Liquid Glass";
 "系统已开启「降低透明度」，当前使用实色。" = "Reduce Transparency is on. Using solid backgrounds.";
+"打开墨问 Mini 窗口" = "Open Mowen Mini";
 "迷你窗口置顶" = "Keep mini window on top";
 "Pi 引擎与扩展" = "Pi & extensions";
 "已信任的文件操作除外，其余先询问。" = "Ask before each action except trusted file operations.";
@@ -785,12 +786,10 @@
 "模板库已超过 4 MB。" = "Templates exceed the 4 MB limit.";
 "版本新特性" = "What’s New";
 "墨问 %@ 新特性" = "What’s New in Mowen %@";
-"独立工作树与对话分支" = "Worktrees and conversation branches";
-"为并行任务创建独立工作树，或从某轮回复分出新对话，继续使用原目录。" = "Start a chat in a separate Git worktree, or branch from a reply to explore another approach in the same folder.";
-"逐块选择提交内容" = "Stage individual changes";
-"在 Git 分屏里按文件或片段暂存。提交只包含已暂存的改动。开启检查点后，还能按轮对比文件。" = "Stage files or hunks in the split diff. Only staged changes go into a commit. Enable checkpoints to compare files by turn.";
-"直接切换模型" = "Switch models directly";
-"在主窗口或 Mini 中点模型名称，切换到同一服务商下已验证的其他模型。" = "Click the model name in either window to switch between verified models from the selected provider.";
+"从菜单栏打开 Mini" = "Open Mini from the menu bar";
+"单击 Mac 菜单栏里的墨问图标，直接打开当前对话。关闭、隐藏或最小化窗口后也能唤回。" = "Click the Mowen icon in the Mac menu bar to open your current chat, even after closing, hiding or minimizing the window.";
+"继续当前对话" = "Stay in the same chat";
+"再次点击图标可将 Mini 带到前台。按 ⇧⌘M 回到标准窗口，草稿和正在生成的回复都会保留。" = "Click again to bring Mini to the front. Press ⇧⌘M to return to the full window with your draft and streaming reply intact.";
 "暂存文件" = "Stage file";
 "取消暂存文件" = "Unstage file";
 "暂存片段" = "Stage hunk";
