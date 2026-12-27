@@ -2,7 +2,7 @@
 
 **[Pi](https://github.com/earendil-works/pi) 的原生 macOS 客户端。** 在同一个窗口里和 Pi 讨论项目、检查代码差异、运行测试，随时预览本地页面。
 
-[English](README.md) · [使用指南](docs/USAGE.zh-CN.md) · [开发指南](docs/README.md) · [更新记录](CHANGELOG.md) · [MIT 许可证](LICENSE)
+[English](README.md) · [使用指南](docs/USAGE.zh-CN.md) · [开发指南](docs/README.md) · [更新记录](CHANGELOG.md) · [MPL-2.0 许可证](LICENSE) · [品牌使用声明](BRANDING.md#中文)
 
 [![SwiftUI 和 Rust 持续集成](https://github.com/Yunz93/Mowen/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Yunz93/Mowen/actions/workflows/ci.yml)
 ![macOS 14 及以上](https://img.shields.io/badge/macOS-14%2B-252525)
@@ -95,4 +95,10 @@ API 密钥保存在 macOS 钥匙串。Pi 在应用专用的 Agent 目录管理 O
 
 源码结构、测试方法和双架构构建见[开发指南](docs/README.md)。反馈问题时，请附上 macOS 版本、芯片架构、复现步骤和脱敏后的示例。
 
-墨问采用 [MIT 许可证](LICENSE)。[Pi](Sources/ChatCore/Pi/PI-LICENSE)、[xterm.js](Sources/Mowen/TerminalKit/LICENSE-xterm) 及其[尺寸适配插件](Sources/Mowen/TerminalKit/LICENSE-addon-fit) 保留各自的许可证。
+## 许可证与品牌
+
+墨问的自研代码采用 [Mozilla 公共许可证 2.0](LICENSE)，允许商用和二次开发。对外分发修改版时，请告知接收者如何获取受 MPL 约束的文件源码，包括你对这些文件的修改，并按 MPL-2.0 提供这些源码。不包含 MPL 代码的独立文件可以采用其他许可证。
+
+[v1.2.1](https://github.com/Yunz93/Mowen/blob/v1.2.1/LICENSE) 及更早版本仍适用 MIT 许可证。原始声明见 [NOTICE](NOTICE)。[Pi](Sources/ChatCore/Pi/PI-LICENSE)、[xterm.js](Sources/Mowen/TerminalKit/LICENSE-xterm)、[尺寸适配插件](Sources/Mowen/TerminalKit/LICENSE-addon-fit)及其他依赖保留各自的许可证。
+
+**墨问**、**Mowen**、项目标志和应用图标用于识别官方版本。公开分发修改版时，请使用独立品牌。欢迎注明「基于墨问开发」并链接到原项目。详见[品牌使用声明](BRANDING.md#中文)。

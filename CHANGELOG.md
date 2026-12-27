@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Mowen’s own code now uses the [Mozilla Public License 2.0](LICENSE). Versions through 1.2.1 retain the MIT license. See [NOTICE](NOTICE) and the [brand policy](BRANDING.md).
+- App builds and standalone Pi updates include licensing notices and source information.
+
 ## 1.2.1
 
 - Track Mowen and Pi downloads by size and percentage when the server supplies a total. Follow verification, extraction and installation as they happen.

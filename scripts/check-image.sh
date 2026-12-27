@@ -24,7 +24,8 @@ for cpu in arm64 x86_64; do
     lipo "$app/Contents/MacOS/Mowen" -verify_arch "$cpu"
     lipo "$app/Contents/Resources/Pi/bin/node" -verify_arch "$cpu"
 done
-for file in Mowen.icns TerminalKit/{index.html,shell.js,xterm.js,xterm.css,addon-fit.js,LICENSE-xterm,LICENSE-addon-fit} Brand/IconClayLight.png Brand/MarkClayDark.png Pi/package.json Pi/package-lock.json Pi/PI-LICENSE Pi/pi-admin.mjs Pi/bin/node Pi/node_modules/@earendil-works/pi-coding-agent/dist/index.js; do
+for file in LICENSE NOTICE BRANDING.md SOURCE.txt Pi/LICENSE \
+    Mowen.icns TerminalKit/{index.html,shell.js,xterm.js,xterm.css,addon-fit.js,LICENSE-xterm,LICENSE-addon-fit} Brand/IconClayLight.png Brand/MarkClayDark.png Pi/package.json Pi/package-lock.json Pi/PI-LICENSE Pi/pi-admin.mjs Pi/bin/node Pi/node_modules/@earendil-works/pi-coding-agent/dist/index.js; do
     test -s "$app/Contents/Resources/$file"
 done
 test "$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")" = 14.0

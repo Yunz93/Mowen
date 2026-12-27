@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Companion to the embedded runtime. Model keys, OAuth tokens and package logs never go to stdout.
 import {ModelRuntime, DefaultPackageManager, SettingsManager} from "@earendil-works/pi-coding-agent";
 import {getSupportedThinkingLevels} from "@earendil-works/pi-ai";

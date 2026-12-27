@@ -2,7 +2,7 @@
 
 **A native macOS client for [Pi](https://github.com/earendil-works/pi).** Work on a local project, review a diff, run tests and preview the result alongside your conversation.
 
-[简体中文](README.zh-CN.md) · [Development](docs/README.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
+[简体中文](README.zh-CN.md) · [Development](docs/README.md) · [Changelog](CHANGELOG.md) · [MPL-2.0](LICENSE) · [Brand policy](BRANDING.md)
 
 [![SwiftUI and Rust CI](https://github.com/Yunz93/Mowen/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Yunz93/Mowen/actions/workflows/ci.yml)
 ![macOS 14 and later](https://img.shields.io/badge/macOS-14%2B-252525)
@@ -95,4 +95,10 @@ Chat history is stored in `chats.sqlite` and drafts in `drafts.plist`. The first
 
 See the [development guide](docs/README.md) for the source layout, tests and universal builds. For a bug report, include your macOS version, chip, steps to reproduce and a redacted example.
 
-Mowen is distributed under the [MIT license](LICENSE). [Pi](Sources/ChatCore/Pi/PI-LICENSE), [xterm.js](Sources/Mowen/TerminalKit/LICENSE-xterm) and its [fit addon](Sources/Mowen/TerminalKit/LICENSE-addon-fit) retain their own licenses.
+## License and branding
+
+Mowen’s own code is available under the [Mozilla Public License 2.0](LICENSE). You may use it commercially and build your own client. If you distribute a modified build, tell recipients how to obtain the source of the MPL-covered files, including your changes, under the same license. Separate files that contain no MPL-covered code may use a different license.
+
+Versions through [v1.2.1](https://github.com/Yunz93/Mowen/blob/v1.2.1/LICENSE) remain available under MIT. See [NOTICE](NOTICE) for attribution. [Pi](Sources/ChatCore/Pi/PI-LICENSE), [xterm.js](Sources/Mowen/TerminalKit/LICENSE-xterm), its [fit addon](Sources/Mowen/TerminalKit/LICENSE-addon-fit) and other dependencies retain their own licenses.
+
+**Mowen**, **墨问**, the logo and app icons identify official builds. Use distinct branding for modified distributions. You can credit Mowen and link to the original project. See the [brand policy](BRANDING.md) for examples.

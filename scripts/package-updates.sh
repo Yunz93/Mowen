@@ -45,6 +45,7 @@ engine=$(plutil -extract version raw "$pi/node_modules/@earendil-works/pi-coding
 bundle="$stage/MowenPi.bundle"
 mkdir -p "$bundle/Contents/Resources"
 ditto "$pi" "$bundle/Contents/Resources/Pi"
+bash scripts/bundle-notices.sh "$bundle/Contents/Resources"
 cat > "$bundle/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>

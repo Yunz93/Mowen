@@ -89,3 +89,9 @@ bash scripts/package-macos.sh
 独立发布 Pi 时，先在隔离环境准备锁定依赖的完整通用运行时，验证当前 Swift 管理端及 Rust 工作进程的兼容性。使用现有 Developer ID 环境变量 `MOWEN_SIGN_IDENTITY` 执行 `bash scripts/package-updates.sh --engine /path/to/Pi`。先上传新的 Pi ZIP，再替换最新正式版对应的 JSON。协议不兼容时需升级 API 编号，旧版客户端不能复用该包。应用内置版本保留为回退。
 
 本地可执行 `bash scripts/package-updates.sh --test dist/Mowen.app` 检查打包。测试文件只写入 `.build/test-updates`，不能上传为正式更新。
+
+## 许可证和对应源码
+
+运行 `bash scripts/test-bundle-notices.sh` 检查授权文件和源码链接。发布前从已推送的干净提交构建，确认公开仓库可访问该提交。应用和独立引擎包的 `Contents/Resources/` 应包含 `LICENSE`、`NOTICE`、`BRANDING.md` 和 `SOURCE.txt`。检查源码链接能打开，并与构建提交对应。若包含未提交改动或没有 Git 元数据，脚本会标记为本地构建。分发者须另行提供实际对应的源码和获取方式。衍生版本请改用自己的源码地址和品牌。
+
+独立打包 Pi 时，使用该提交中的 `backend/pi-admin.mjs`。保留 `Pi/LICENSE`、`Pi/PI-LICENSE`、终端组件及其他依赖的许可证。不得用墨问的授权文件覆盖第三方声明。
