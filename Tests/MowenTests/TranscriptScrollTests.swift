@@ -57,7 +57,10 @@ final class TranscriptScrollTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.contentView = host
-        defer { window.contentView = nil }
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.orderFront(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
 
         func findScroll(in view: NSView) -> NSScrollView? {
             if let scroll = view as? NSScrollView { return scroll }
@@ -65,12 +68,21 @@ final class TranscriptScrollTests: XCTestCase {
         }
         func settle(until ready: () -> Bool = { true }, line: UInt = #line) async throws {
             let deadline = ContinuousClock.now + .seconds(3)
+            var last: NSRect?
             repeat {
                 try await Task.sleep(for: .milliseconds(30))
                 host.layoutSubtreeIfNeeded()
-                if ready() { return }
+                // Wait for the layout and its scroll notification, not a single stale frame.
+                let visible = findScroll(in: host)?.documentVisibleRect
+                if ready(), let visible {
+                    if visible == last { return }
+                    last = visible
+                } else {
+                    last = nil
+                }
             } while ContinuousClock.now < deadline
-            XCTFail("Scroll position did not settle", line: line)
+            let view = findScroll(in: host)
+            XCTFail("Scroll did not settle. Frame \(String(describing: view?.frame)), visible \(String(describing: view?.documentVisibleRect)), document \(String(describing: view?.documentView?.frame)), following \(state.following)", line: line)
         }
         try await settle()
         let scroll = try XCTUnwrap(findScroll(in: host))
@@ -84,10 +96,11 @@ final class TranscriptScrollTests: XCTestCase {
             try await settle { pinned }
             state.width = 424
             state.append(String(repeating: section, count: 6))
-            try await settle()
+            // Always-visible scrollbars consume content width inside the scroll view.
+            try await settle { pinned && scroll.frame.width == (compact ? 326 : 424) }
             state.width = 786
             state.append(String(repeating: section, count: 4))
-            try await settle { pinned && scroll.contentSize.width == (compact ? 326 : 786) }
+            try await settle { pinned && scroll.frame.width == (compact ? 326 : 786) }
             let previous = document.frame.height
             state.append(String(repeating: section, count: 12))
             // No more input events. The asynchronous Markdown pass must itself keep the tail visible.
@@ -96,11 +109,12 @@ final class TranscriptScrollTests: XCTestCase {
             try await settle { pinned }
         }
 
+        let beforeTurn = document.frame.height
         state.startTurn()
         state.append(section)
-        try await settle { pinned }
+        try await settle { document.frame.height > beforeTurn && pinned }
         document.scroll(NSPoint(x: 0, y: scroll.documentVisibleRect.minY - 320))
-        try await settle { !state.following }
+        try await settle { !state.following && gap >= 319 }
         let reading = scroll.documentVisibleRect.minY
         let previous = document.frame.height
         state.append(String(repeating: section, count: 4))
