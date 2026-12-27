@@ -37,6 +37,8 @@ final class FileDraft {
         let snapshot = original, edit = text
         do {
             original = try await Task.detached(priority: .userInitiated) { try snapshot.saving(edit) }.value
+            // Saving can normalize pasted CRLFs. Keep any edits made during I/O.
+            if text.utf8.elementsEqual(edit.utf8), modified { text = original.text }
         } catch { issue = error.localizedDescription }
     }
 }

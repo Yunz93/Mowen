@@ -116,6 +116,32 @@ package final class ChatStore {
         }
     }
     package func projectChat(_ id: UUID) { dispatch(Command(op: "projectchat", id: id)) }
+    package private(set) var creatingWorktree: UUID?
+
+    @discardableResult
+    package func createWorktree(_ project: LocalProject) async -> Bool {
+        guard !locked, creatingWorktree == nil, library.projects.contains(project) else { return false }
+        creatingWorktree = project.id
+        defer { creatingWorktree = nil }
+        let id = UUID()
+        let checkout = installer.parent.resolvingSymlinksInPath()
+            .appendingPathComponent("Worktrees/\(project.id.uuidString.lowercased())/\(id.uuidString.lowercased())", isDirectory: true)
+        let git = WorkspaceGit(root: URL(fileURLWithPath: project.directory, isDirectory: true))
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                try git.createWorktree(at: checkout, id: id)
+            }.value
+            guard dispatch(Command(op: "worktree", id: project.id, request: id)), storageError == nil else {
+                commandError = tr("工作树已保留，未能保存对话。路径为 %@", checkout.path)
+                return false
+            }
+            return true
+        } catch {
+            commandError = error.localizedDescription
+            return false
+        }
+    }
+
     package func createInProject() {
         if let project = library.current.project { projectChat(project) }
         else { dispatch(Command(op: "project")) }

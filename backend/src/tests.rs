@@ -1513,6 +1513,11 @@ fn checkpoint_requires_continuous_opt_in_and_ignores_sensitive_paths() {
             data["changes"][0]["original"].as_str(),
             (before && after).then_some(original.as_str())
         );
+        let changed = reply.to_string();
+        assert_eq!(
+            data["changes"][0]["result"].as_str(),
+            (before && after).then_some(changed.as_str())
+        );
         assert!(!raw.contains("sensitive"));
     }
 }
@@ -1627,4 +1632,129 @@ fn real_pi_stop_reaps_silent_project_build() {
         !folder.join("late").exists(),
         "detached command continued after Stop"
     );
+}
+
+#[test]
+#[ignore = "requires bundled Pi"]
+fn real_pi_worktree_turn_fork_and_checkpoint_scope() {
+    use std::{fs, process::Command as Git, time::Duration};
+    let (dir, mut app) = setup();
+    attach_test_runtime(dir.path());
+    let root = dir.path().canonicalize().unwrap();
+    let repo = root.join("main");
+    fs::create_dir(&repo).unwrap();
+    let git = |args: &[&str]| {
+        assert!(Git::new("/usr/bin/git")
+            .current_dir(&repo)
+            .args([
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "user.name=Mowen",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "commit.gpgSign=false"
+            ])
+            .args(args)
+            .status()
+            .unwrap()
+            .success());
+    };
+    git(&["init", "-q"]);
+    fs::write(repo.join("sample.txt"), "base").unwrap();
+    git(&["add", "--", "sample.txt"]);
+    git(&["commit", "-qm", "initial"]);
+    app.execute(Command::Configure {
+        service: Service {
+            catalog: None,
+            endpoint: "https://mowen.invalid/v1/chat/completions".into(),
+            model: "test".into(),
+        },
+    })
+    .unwrap();
+    app.execute(Command::AddProject {
+        directory: repo.clone(),
+        trusted: true,
+    })
+    .unwrap();
+    let project = app.library.projects[0].id;
+    let tree = Uuid::new_v4();
+    let checkout = root
+        .join("Worktrees")
+        .join(project.to_string())
+        .join(tree.to_string());
+    let bind = || Command::Worktree {
+        id: project,
+        request: tree,
+    };
+    assert!(app.execute(bind()).is_err());
+    git(&[
+        "worktree",
+        "add",
+        "-qb",
+        "mowen/test",
+        checkout.to_str().unwrap(),
+        "HEAD",
+    ]);
+    app.execute(bind()).unwrap();
+    assert!(app.execute(bind()).is_err());
+    let id = app.library.selected;
+    let changes = root.join("Changes").join(project.to_string());
+    fs::create_dir_all(&changes).unwrap();
+    let identity = model::Project::fingerprint(checkout.to_str().unwrap()).unwrap();
+    fs::write(changes.join(format!("enabled-{tree}")), identity).unwrap();
+    app.execute(Command::Send {
+        text: "request-write".into(),
+        files: vec![],
+        images: vec![],
+        key: "test".into(),
+    })
+    .unwrap();
+    for _ in 0..900 {
+        std::thread::sleep(Duration::from_millis(20));
+        app.poll().unwrap();
+        assert!(!app.runs.get(&id).is_some_and(|r| r.pending.is_some()));
+        if app.runs.is_empty() {
+            break;
+        }
+    }
+    assert!(
+        app.runs.is_empty() && app.failures.is_empty(),
+        "{:?}",
+        app.failures
+    );
+    assert_eq!(fs::read_to_string(repo.join("sample.txt")).unwrap(), "base");
+    assert_eq!(
+        fs::read_to_string(checkout.join("sample.txt")).unwrap(),
+        "allowed"
+    );
+    let reply = app.library.chat(id).unwrap().messages.last().unwrap().id;
+    let report: Value =
+        serde_json::from_slice(&fs::read(changes.join(format!("{reply}.json"))).unwrap()).unwrap();
+    let item = report["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["path"] == "sample.txt")
+        .unwrap();
+    assert_eq!(item["original"], "base");
+    assert_eq!(item["result"], "allowed");
+    app.execute(Command::Fork { id: reply }).unwrap();
+    let fork = app.library.chat(app.library.selected).unwrap();
+    assert_eq!(fork.parent, Some(id));
+    assert_eq!(fork.worktree.as_ref().unwrap().id, tree);
+    assert_eq!(fork.workspace.as_deref(), checkout.to_str());
+    app.execute(Command::Delete { id }).unwrap();
+    assert!(changes.join(format!("{reply}.json")).exists());
+    fs::rename(&checkout, root.join("saved")).unwrap();
+    fs::create_dir(&checkout).unwrap();
+    assert!(app
+        .execute(Command::Send {
+            text: "request-write".into(),
+            files: vec![],
+            images: vec![],
+            key: "test".into()
+        })
+        .is_err());
 }

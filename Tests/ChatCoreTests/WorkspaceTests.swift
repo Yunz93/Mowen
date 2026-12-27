@@ -72,6 +72,112 @@ final class WorkspaceTests: XCTestCase {
         }
     }
 
+    func testBrowserPreservesNestedURLsAndLocalRoutes() throws {
+        for path in ["localhost:8080/auth?next=https://example.org/path", "localhost?debug=1",
+                     "LOCALHOST:8080/#/settings", "127.0.0.1#section", "[::1]:9000/test"] {
+            let url = try XCTUnwrap(WorkspaceFiles.browserURL(path), path)
+            XCTAssertEqual(url.absoluteString, "http://" + path)
+        }
+        XCTAssertEqual(WorkspaceFiles.browserURL("example.org/?to=http://localhost:3000")?.scheme, "https")
+        XCTAssertEqual(WorkspaceFiles.browserURL("localhost.example.org")?.scheme, "https")
+        XCTAssertNil(WorkspaceFiles.browserURL("ftp://localhost/a"))
+        XCTAssertNil(WorkspaceFiles.browserURL("localhost:90000"))
+    }
+
+    func testBatchRestoreRejectsReplacementFoldersAndNestedRepositoriesBeforeChangingFiles() throws {
+        let root = try scratch()
+        let git = WorkspaceGit(root: root)
+        try git.apply(.initialize, expected: nil)
+        let staged = root.appendingPathComponent("draft")
+        try Data("original".utf8).write(to: staged)
+        let add = Process()
+        add.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        add.arguments = ["-C", root.path, "add", "--", "draft"]
+        try add.run()
+        add.waitUntilExit()
+        XCTAssertEqual(add.terminationStatus, 0)
+        let other = root.appendingPathComponent("ordinary.txt")
+        try FileManager.default.moveItem(at: staged, to: other)
+        try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: false)
+        let notes = staged.appendingPathComponent("notes")
+        try Data("private".utf8).write(to: notes)
+        try Data("draft/notes\n".utf8).write(to: root.appendingPathComponent(".gitignore"))
+        let nested = root.appendingPathComponent("nested")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: false)
+        // Create the inner repository explicitly, independent of the app's init guard.
+        let initialize = Process()
+        initialize.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        initialize.arguments = ["-C", nested.path, "init", "-q"]
+        try initialize.run()
+        initialize.waitUntilExit()
+        XCTAssertEqual(initialize.terminationStatus, 0)
+        let summary = try XCTUnwrap(git.summary())
+        let ordinary = try XCTUnwrap(summary.changes.first { $0.path == "ordinary.txt" })
+        for path in ["draft", "nested/"] {
+            let directory = try XCTUnwrap(summary.changes.first { $0.path == path })
+            XCTAssertThrowsError(try git.apply(.restore([ordinary, directory]), expected: summary))
+            XCTAssertEqual(try git.summary(), summary)
+            XCTAssertEqual(try Data(contentsOf: other), Data("original".utf8))
+            XCTAssertEqual(try Data(contentsOf: notes), Data("private".utf8))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: nested.appendingPathComponent(".git").path))
+        }
+    }
+
+    func testPartialStageAndUnstagePreserveUnrelatedWork() throws {
+        let root = try scratch()
+        let git = WorkspaceGit(root: root)
+        try git.apply(.initialize, expected: nil)
+        func run(_ args: String...) throws -> String {
+            let p = Process(), pipe = Pipe()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            p.arguments = ["-C", root.path, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false"] + args
+            p.standardOutput = pipe
+            try p.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            XCTAssertEqual(p.terminationStatus, 0)
+            return String(decoding: data, as: UTF8.self)
+        }
+        for (key, value) in [("user.name","Test"), ("user.email","test@example.invalid"), ("commit.gpgSign","false"), ("core.hooksPath","/dev/null"), ("core.autocrlf","false")] {
+            _ = try run("config", key, value)
+        }
+        let path = "示例 [1].txt", file = root.appendingPathComponent(path)
+        let base = (1...30).map { "line \($0)" }.joined(separator: "\r\n")
+        try Data(base.utf8).write(to: file)
+        func state() throws -> GitSummary { try XCTUnwrap(git.summary()) }
+        func stage(_ enabled: Bool) throws {
+            let snapshot = try state()
+            try git.updateIndex(.file(XCTUnwrap(snapshot.changes.first { $0.path == path }), stage: enabled), expected: snapshot)
+        }
+        try stage(true)
+        try stage(false)
+        XCTAssertTrue(try state().changes[0].untracked)
+        try stage(true)
+        try git.apply(.commit("Base", push: false), expected: state())
+        let first = base.replacingOccurrences(of: "line 2\r", with: "first\r")
+        let both = first.replacingOccurrences(of: "line 30", with: "last")
+        try Data(both.utf8).write(to: file)
+        try Data("unrelated".utf8).write(to: root.appendingPathComponent("other"))
+        let before = try state()
+        let entry = try XCTUnwrap(before.changes.first { $0.path == path })
+        let diff = try XCTUnwrap(git.diff(entry).first)
+        XCTAssertEqual(diff.hunks.count, 2)
+        let hunk = try XCTUnwrap(diff.hunks.min(by: { $0.key < $1.key })?.value)
+        try git.updateIndex(.hunk(entry, hunk), expected: before)
+        XCTAssertEqual(try run("show", ":" + path), first)
+        XCTAssertThrowsError(try git.updateIndex(.hunk(entry, hunk), expected: before))
+        let partial = try state()
+        let updated = try XCTUnwrap(partial.changes.first { $0.path == path })
+        let staged = try XCTUnwrap(git.diff(updated).first?.hunks.values.first)
+        try git.updateIndex(.hunk(updated, staged), expected: partial)
+        XCTAssertEqual(try run("show", ":" + path), base)
+        try git.updateIndex(.hunk(entry, hunk), expected: state())
+        try git.apply(.commit("Partial", push: false), expected: state())
+        XCTAssertEqual(try run("show", "HEAD:" + path), first)
+        XCTAssertEqual(try String(contentsOf: file), both)
+        XCTAssertEqual(try state().changes.count, 2)
+    }
+
     func testGitInDisposableRepository() throws {
         let root = try scratch()
         let git = WorkspaceGit(root: root)
@@ -103,7 +209,9 @@ final class WorkspaceTests: XCTestCase {
         let newFile = try XCTUnwrap(git.diff(added).first)
         XCTAssertEqual(newFile.source, .untracked)
         XCTAssertEqual(newFile.rows.last, .change(nil, .init(number: 1, text: "day one")))
-        try git.apply(.commit("Initial fixture", push: false), expected: status)
+        XCTAssertThrowsError(try git.apply(.commit("Unstaged", push: false), expected: status))
+        try git.updateIndex(.file(added, stage: true), expected: status)
+        try git.apply(.commit("Initial fixture", push: false), expected: git.summary())
         let clean = try XCTUnwrap(git.summary())
         XCTAssertTrue(clean.changes.isEmpty)
         XCTAssertEqual(clean.remote, remote.path)

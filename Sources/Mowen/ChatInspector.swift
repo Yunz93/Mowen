@@ -159,8 +159,8 @@ struct ChatInspector: View {
             if tab != .browser {
                 HStack(spacing: 6) {
                     if let project = store.library.currentProject {
-                        Label(project.name, systemImage: project.trusted ? "checkmark.shield" : "folder")
-                            .lineLimit(1).truncationMode(.middle).help(project.directory)
+                        Label(chat.worktree?.initialBranch ?? project.name, systemImage: chat.worktree != nil ? "arrow.triangle.branch" : project.trusted ? "checkmark.shield" : "folder")
+                            .lineLimit(1).truncationMode(.middle).help(chat.workspace ?? project.directory)
                         if project.trusted { Text(tr("已信任")).foregroundStyle(palette.accent) }
                     } else {
                         Button { chooseFolder() } label: {

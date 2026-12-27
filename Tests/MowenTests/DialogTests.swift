@@ -9,13 +9,13 @@ final class DialogTests: XCTestCase {
     func testCommitSummarySeparatesDestinationAndLiteralMessage() {
         let subject = "Release *beta*\n保留换行"
         for push in [false, true] {
-            let changes = [GitChange(path: "A.md", status: "??")]
+            let changes = [GitChange(path: "A.md", status: "MM"), GitChange(path: "B", status: "??")]
             let prompt = GitPrompt(.commit(subject, push: push), changes: changes)
-            XCTAssertEqual(prompt.detail, subject)
+            XCTAssertEqual(prompt.detail, subject + "\nA.md")
             XCTAssertEqual(prompt.push, push)
             XCTAssertEqual(prompt.confirm, push ? tr("提交并推送") : tr("提交"))
-            XCTAssertTrue(prompt.message.contains(english ? "1" : "1 项"))
-            XCTAssertTrue(prompt.message.contains(english ? "untracked files" : "未跟踪文件"))
+            XCTAssertTrue(prompt.message.contains(english ? "1" : "1 个"))
+            XCTAssertTrue(prompt.message.contains(english ? "staged" : "已暂存"))
             XCTAssertEqual(prompt.message.contains(english ? "push" : "推送"), push)
             XCTAssertFalse(prompt.destructive)
         }

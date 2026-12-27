@@ -9,6 +9,7 @@ import Glibc
 // cannot distinguish consecutive edits while a confirmation sheet is open.
 fileprivate struct WorktreeStamp: Equatable, Sendable {
     let inode: UInt64
+    let isDirectory: Bool
     let size: Int64
     let changed: Int
     let nanos: Int
@@ -20,6 +21,7 @@ fileprivate struct WorktreeStamp: Equatable, Sendable {
             throw SetupError("无法确认文件是否已变动，请检查访问权限。")
         }
         inode = UInt64(info.st_ino)
+        isDirectory = (info.st_mode & S_IFMT) == S_IFDIR
         size = Int64(info.st_size)
         #if canImport(Darwin)
         let time = info.st_ctimespec
@@ -36,6 +38,9 @@ package struct GitChange: Identifiable, Equatable, Sendable {
     package let path: String
     package let status: String
     package var untracked: Bool { status == "??" }
+    package var conflicted: Bool { ["DD", "AU", "UD", "UA", "DU", "AA", "UU"].contains(status) }
+    package var staged: Bool { !conflicted && !untracked && status.first != " " }
+    package var unstaged: Bool { !conflicted && status.last != " " }
     package var recreated: Bool { status == "D?" }
 }
 
@@ -54,7 +59,7 @@ package struct WorkspaceGit: Sendable {
     package init(root: URL) { self.root = root }
 
     // Run off the UI thread. Literal pathspecs keep punctuation in file names ordinary.
-    private func run(_ args: [String], accepting: [Int32] = [0]) throws -> String {
+    private func run(_ args: [String], accepting: [Int32] = [0], input: Data? = nil) throws -> String {
         let process = Process()
         process.currentDirectoryURL = root
         process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
@@ -66,7 +71,21 @@ package struct WorkspaceGit: Sendable {
         env["GIT_CEILING_DIRECTORIES"] = root.deletingLastPathComponent().path
         process.environment = env
         let pipe = Pipe()
-        process.standardInput = FileHandle.nullDevice
+        // A patch may exceed the pipe buffer. Supply a private anonymous file
+        // so a large stderr response cannot deadlock against the input writer.
+        var stream: FileHandle?
+        defer { try? stream?.close() }
+        if let input {
+            guard let temp = tmpfile() else { throw CocoaError(.fileWriteUnknown) }
+            defer { fclose(temp) }
+            let fd = dup(fileno(temp))
+            guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            stream = handle
+            try handle.write(contentsOf: input)
+            try handle.seek(toOffset: 0)
+        }
+        process.standardInput = stream ?? FileHandle.nullDevice
         process.standardOutput = pipe
         process.standardError = pipe
         try process.run()
@@ -137,7 +156,7 @@ package struct WorkspaceGit: Sendable {
 
     package func diff(_ change: GitChange) throws -> [GitDiff] {
         let args = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
-                    "--output-indicator-new=+", "--output-indicator-old=-", "--output-indicator-context= "]
+                    "--src-prefix=a/", "--dst-prefix=b/", "--unified=3", "--output-indicator-new=+", "--output-indicator-old=-", "--output-indicator-context= "]
         var diffs: [GitDiff] = []
         if !change.untracked {
             let staged = try run(args + ["--cached", "--", change.path])
@@ -153,8 +172,79 @@ package struct WorkspaceGit: Sendable {
         return diffs
     }
 
+    // Only compare immutable report data. Never substitute the current contents of a file.
+    static func compareSnapshots(before: String, after: String) throws -> GitDiff {
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: folder) }
+        try Data(before.utf8).write(to: folder.appendingPathComponent("before"))
+        try Data(after.utf8).write(to: folder.appendingPathComponent("after"))
+        let patch = try WorkspaceGit(root: folder).run(["diff", "--no-index", "--no-ext-diff", "--no-textconv",
+            "--no-color", "--", "before", "after"], accepting: [0, 1])
+        return GitDiff(source: .working, patch: patch)
+    }
+
+    func createWorktree(at destination: URL, id: UUID) throws {
+        let fm = FileManager.default
+        let invalid = SetupError("请从已有提交的 Git 主仓库根目录创建工作树。")
+        let registry = root.appendingPathComponent(".git")
+        guard (try? TurnReport.folderID(registry)) != nil,
+              let head = try? run(["rev-parse", "--verify", "HEAD"]).trimmingCharacters(in: .newlines),
+              !head.isEmpty else { throw invalid }
+        let parent = destination.deletingLastPathComponent()
+        guard !destination.path.hasPrefix(root.path + "/"),
+              !fm.fileExists(atPath: destination.path) else { throw invalid }
+        try fm.createDirectory(at: parent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        guard destination.resolvingSymlinksInPath().path == destination.path else { throw invalid }
+        let branch = "mowen/" + id.uuidString.prefix(12).lowercased()
+        // Pin the exact commit before checkout. Creating a conversation should not run project hooks.
+        _ = try run(["-c", "core.hooksPath=/dev/null", "-c", "worktree.useRelativePaths=false", "worktree", "add", "--quiet", "-b", branch, "--", destination.path, head])
+    }
+
+    package enum IndexEdit: Sendable {
+        case file(GitChange, stage: Bool)
+        case hunk(GitChange, GitDiff.Hunk)
+    }
+
+    package func updateIndex(_ edit: IndexEdit, expected: GitSummary) throws {
+        let stale = SetupError("仓库状态已变化，请刷新后重试。")
+        guard try summary() == expected else { throw stale }
+        let entry: GitChange
+        switch edit {
+        case .file(let file, _), .hunk(let file, _): entry = file
+        }
+        guard expected.changes.contains(entry), !entry.conflicted, !entry.path.hasSuffix("/"),
+              try WorktreeStamp(root.appendingPathComponent(entry.path))?.isDirectory != true else {
+            throw SetupError("请在终端处理冲突、目录或子模块。")
+        }
+        switch edit {
+        case .file(_, let stage):
+            guard stage ? entry.unstaged : entry.staged else { throw stale }
+            let args = stage ? ["add", "-A"] : ["reset", "-q"]
+            _ = try run(args + ["--", entry.path])
+        case .hunk(_, let hunk):
+            // Only accept a byte-identical hunk freshly emitted by Git for this path.
+            guard let current = try diff(entry).first(where: { $0.source == hunk.source }),
+                  current.hunks.values.contains(hunk) else { throw stale }
+            var args = ["apply", "--cached", "--whitespace=nowarn"]
+            if hunk.source == .staged { args.append("--reverse") }
+            _ = try run(args, input: hunk.patch)
+        }
+    }
+
     package enum Action: Sendable {
         case initialize, restore([GitChange]), commit(String, push: Bool), push
+    }
+
+    private func restoreTarget(_ entry: GitChange) throws -> WorktreeStamp? {
+        // Git may report an entire nested repository as one untracked path,
+        // or a staged file as deleted when a directory replaced it.
+        let stamp = try WorktreeStamp(root.appendingPathComponent(entry.path))
+        guard !entry.path.hasSuffix("/"), stamp?.isDirectory != true else {
+            throw SetupError("撤销列表包含文件夹或嵌套仓库。请在终端检查该路径，或单独撤销其他文件。")
+        }
+        return stamp
     }
 
     package func apply(_ action: Action, expected: GitSummary?) throws {
@@ -169,7 +259,8 @@ package struct WorkspaceGit: Sendable {
                       !entry.path.hasPrefix("/"), !entry.path.split(separator: "/").contains("..") else {
                     throw SetupError("文件状态已改变。")
                 }
-                if entry.status.hasPrefix("D"), try WorktreeStamp(root.appendingPathComponent(entry.path)) != nil {
+                let stamp = try restoreTarget(entry)
+                if entry.status.hasPrefix("D"), stamp != nil {
                     throw SetupError("已暂存删除的路径上有新内容，请先在终端处理该路径。未撤销任何改动。")
                 }
             }
@@ -178,7 +269,7 @@ package struct WorkspaceGit: Sendable {
                     if !entry.untracked { _ = try run(["rm", "--cached", "-f", "--", entry.path]) }
                     let file = root.appendingPathComponent(entry.path)
                     #if os(macOS)
-                    if FileManager.default.fileExists(atPath: file.path) {
+                    if try restoreTarget(entry) != nil {
                         try FileManager.default.trashItem(at: file, resultingItemURL: nil)
                     }
                     #else
@@ -192,7 +283,10 @@ package struct WorkspaceGit: Sendable {
             guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw SetupError("请填写提交说明。")
             }
-            _ = try run(["add", "-A", "--", "."])
+            guard let expected, expected.changes.contains(where: \.staged),
+                  !expected.changes.contains(where: \.conflicted) else {
+                throw SetupError("请先解决冲突并暂存要提交的改动。")
+            }
             _ = try run(["commit", "-m", message])
             if push {
                 do { _ = try run(["push", "-u", "origin", "HEAD"]) }

@@ -135,6 +135,10 @@ struct HistorySidebar: View {
             Button { store.select(chat.id) } label: {
                 HStack(spacing: 10) {
                     if chat.pinned { Image(systemName: "pin.fill").font(.caption).foregroundStyle(palette.muted) }
+                    if let tree = chat.worktree {
+                        Image(systemName: "arrow.triangle.branch").foregroundStyle(palette.accent)
+                            .help(chat.workspace ?? tree.initialBranch)
+                    }
                     Text(chat.title).lineLimit(1).fontWeight(selected ? .semibold : .regular)
                     Spacer(minLength: 0)
                     if store.approvals[chat.id] != nil {

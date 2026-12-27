@@ -63,6 +63,10 @@ enum Command {
         directory: PathBuf,
         trusted: bool,
     },
+    Worktree {
+        id: Uuid,
+        request: Uuid,
+    },
     ProjectChat {
         id: Uuid,
     },
@@ -317,6 +321,19 @@ impl Backend {
         if key.trim().is_empty() || !key.bytes().all(|b| b.is_ascii_graphic()) {
             return Err("请检查 API 密钥。");
         }
+        let chat = self.library.chat(id)?;
+        let tree_identity = if let Some(tree) = &chat.worktree {
+            let path = chat
+                .workspace
+                .as_deref()
+                .ok_or("工作目录已失效，请重新选择。")?;
+            if model::Project::fingerprint(path)? != tree.identity {
+                return Err("工作树已被替换，请检查目录。");
+            }
+            Some(tree.identity.clone())
+        } else {
+            None
+        };
         let mut trusted_folder = None;
         if let Some(project_id) = self.library.chat(id)?.project {
             let project = self
@@ -329,7 +346,7 @@ impl Backend {
                 if model::Project::fingerprint(&project.directory)?.as_str() != identity {
                     return Err("文件夹已被替换。请撤销原信任，核对目录后再操作。");
                 }
-                trusted_folder = Some(identity.clone());
+                trusted_folder = Some(tree_identity.unwrap_or_else(|| identity.clone()));
             }
         }
         let chat = self.library.chat(id)?;
@@ -713,6 +730,7 @@ impl Backend {
                 if chat.project.is_some() {
                     return Err("项目对话的工作目录由项目管理。");
                 }
+                chat.worktree = None;
                 chat.workspace = workspace;
                 self.full_access.remove(&current);
                 self.slots.remove(&current);
@@ -745,16 +763,27 @@ impl Backend {
                 } else {
                     "分支 · "
                 };
-                fork.name = prefix.to_owned() + &source.name;
-                if source.name.is_empty() {
-                    fork.name += &source.messages[0].text.chars().take(18).collect::<String>();
-                }
+                // Repeated forks should remain distinguishable in the tree and sidebar.
+                let prompt = source.messages[index - 1].text.trim();
+                let title = if prompt.is_empty() {
+                    source.name.trim_start_matches(prefix)
+                } else {
+                    prompt.lines().next().unwrap_or_default()
+                };
+                fork.name = format!(
+                    "{prefix}{} · {}",
+                    (index + 1) / 2,
+                    title.chars().take(24).collect::<String>()
+                )
+                .trim_end_matches(" · ")
+                .to_owned();
                 fork.messages = source.messages[..=index].to_vec();
                 fork.fast = source.fast;
                 fork.thinking = source.thinking.clone();
                 fork.policy = source.policy.clone();
                 fork.mode = source.mode.clone();
                 fork.project = source.project;
+                fork.worktree = source.worktree.clone();
                 fork.workspace = source.workspace.clone();
                 self.library.selected = fork.id;
                 self.library.chats.insert(0, fork);
@@ -901,6 +930,59 @@ impl Backend {
                 added = Some(id);
                 self.project_chat(id)?;
             }
+            Command::Worktree { id, request } => {
+                // Only bind an app-created checkout of this project's repository.
+                // No arbitrary client-supplied paths may inherit folder trust.
+                let invalid = "无法验证工作树与项目的关联。";
+                let project = self
+                    .library
+                    .projects
+                    .iter()
+                    .find(|p| p.id == id)
+                    .ok_or("项目不存在。")?;
+                let base = self
+                    .file
+                    .parent()
+                    .ok_or(invalid)?
+                    .canonicalize()
+                    .map_err(|_| invalid)?;
+                let folder = base
+                    .join("Worktrees")
+                    .join(id.to_string())
+                    .join(request.to_string());
+                let directory = folder.to_str().ok_or(invalid)?.to_owned();
+                let identity = model::Project::fingerprint(&directory)?;
+                let link = folder.join(".git");
+                let git_file = std::fs::read_to_string(&link).map_err(|_| invalid)?;
+                let admin = PathBuf::from(
+                    git_file
+                        .trim_end()
+                        .strip_prefix("gitdir: ")
+                        .ok_or(invalid)?,
+                );
+                let registry = PathBuf::from(&project.directory).join(".git/worktrees");
+                if admin.parent() != Some(registry.as_path())
+                    || admin.canonicalize().ok().as_ref() != Some(&admin)
+                    || std::fs::read_to_string(admin.join("gitdir"))
+                        .map_err(|_| invalid)?
+                        .trim_end()
+                        != link.to_str().ok_or(invalid)?
+                    || self
+                        .library
+                        .chats
+                        .iter()
+                        .any(|c| c.workspace.as_ref() == Some(&directory))
+                {
+                    return Err(invalid);
+                }
+                self.project_chat(id)?;
+                let chat = self.library.chat(self.library.selected)?;
+                chat.workspace = Some(directory);
+                chat.worktree = Some(model::Worktree {
+                    id: request,
+                    identity,
+                });
+            }
             Command::ProjectChat { id } => self.project_chat(id)?,
             Command::TrustProject { id, trusted } => {
                 let project = self
@@ -966,6 +1048,7 @@ impl Backend {
                 let chat = self.library.chat(current)?;
                 let mut next = model::Chat::new(chat.service.clone());
                 next.project = chat.project;
+                next.worktree = chat.worktree.clone();
                 next.workspace = chat.workspace.clone();
                 next.policy = chat.policy.clone();
                 next.mode = chat.mode.clone();
@@ -994,6 +1077,7 @@ impl Backend {
                 );
                 child.supervisor = Some(current);
                 child.project = parent.project;
+                child.worktree = parent.worktree.clone();
                 child.workspace = if let Some(path) = &parent.workspace {
                     Some(path.clone())
                 } else {

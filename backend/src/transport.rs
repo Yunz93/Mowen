@@ -80,7 +80,7 @@ pub fn body(chat: &Chat, compact: bool) -> Value {
             messages.push(json!({"role":m.role,"text":m.text,"images":m.images,"files":m.files}));
         }
     }
-    json!({"workspace":chat.workspace,"project":chat.project.is_some(),"projectID":chat.project,"endpoint":chat.service.endpoint,"model":chat.service.model,
+    json!({"workspace":chat.workspace,"project":chat.project.is_some(),"projectID":chat.project,"worktreeID":chat.worktree.as_ref().map(|t| t.id),"endpoint":chat.service.endpoint,"model":chat.service.model,
            "fast":chat.fast && chat.service.supports_fast(),"thinking":chat.thinking,"policy":chat.policy,"mode":chat.mode,"catalog":chat.service.catalog,
            "compact":compact,"completed":completed,"parent":chat.parent,"reply":chat.messages.last().map(|m|m.id),"messages":messages})
 }
@@ -321,7 +321,7 @@ pub async fn run(
 ) {
     let watch = if request["project"] == true {
         let base = root.clone();
-        let descriptor = json!({"projectID":request["projectID"],"reply":request["reply"],
+        let descriptor = json!({"projectID":request["projectID"],"worktreeID":request["worktreeID"],"reply":request["reply"],
             "workspace":request["workspace"],"mode":request["mode"],"compact":request["compact"],"policy":request["policy"]});
         tokio::task::spawn_blocking(move || crate::changes::Watch::begin(&base, &descriptor))
             .await

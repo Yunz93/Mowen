@@ -74,6 +74,36 @@ fn stamp(meta: &fs::Metadata) -> String {
         meta.ctime_nsec()
     )
 }
+// Recheck both the path and file descriptor after reading. A later edit
+// must never be displayed as the version that completed this turn.
+fn read_text(path: &Path, version: &str, budget: usize) -> Option<String> {
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file()
+        || meta.nlink() != 1
+        || meta.len() > budget.min(524288) as u64
+        || stamp(&meta) != version
+        || path.canonicalize().ok()? != path
+    {
+        return None;
+    }
+    let mut text = String::new();
+    (&file)
+        .take(meta.len() + 1)
+        .read_to_string(&mut text)
+        .ok()?;
+    (text.len() as u64 == meta.len()
+        && !text.contains('\0')
+        && stamp(&file.metadata().ok()?) == version
+        && stamp(&fs::symlink_metadata(path).ok()?) == version
+        && path.canonicalize().ok()? == path)
+        .then_some(text)
+}
+
 impl Scan {
     fn visit(&mut self, root: &Path, dir: &Path, copy: bool, depth: u8) {
         if depth > 24 || dir.canonicalize().ok().as_deref() != Some(dir) {
@@ -119,21 +149,7 @@ impl Scan {
             let version = stamp(&meta);
             let mut original = None;
             if copy && meta.len() <= 524288 && self.used + meta.len() as usize <= 8 * 1024 * 1024 {
-                let read = || -> Option<String> {
-                    let file = fs::OpenOptions::new()
-                        .read(true)
-                        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-                        .open(&path)
-                        .ok()?;
-                    if stamp(&file.metadata().ok()?) != version || path.canonicalize().ok()? != path
-                    {
-                        return None;
-                    }
-                    let mut text = String::new();
-                    file.take(524289).read_to_string(&mut text).ok()?;
-                    (text.len() as u64 == meta.len() && !text.contains('\0')).then_some(text)
-                };
-                original = read();
+                original = read_text(&path, &version, 524288);
                 if let Some(text) = &original {
                     self.used += text.len();
                 }
@@ -183,7 +199,10 @@ impl Watch {
         }
         let identity = identity(&folder)?;
         let target = root.join("Changes").join(project.to_string());
-        let marker = target.join("enabled");
+        let marker = match request["worktreeID"].as_str() {
+            Some(value) => target.join(format!("enabled-{}", Uuid::parse_str(value).ok()?)),
+            None => target.join("enabled"),
+        };
         let consent = consent(&marker, &identity);
         let output = target.join(format!("{reply}.json"));
         let mut before = Scan::default();
@@ -212,6 +231,15 @@ impl Watch {
             .keys()
             .chain(after.entries.keys())
             .collect();
+        // Reserve space for restores first. Before and after share a single 8 MiB cap.
+        let retained: usize = self
+            .before
+            .entries
+            .iter()
+            .filter(|(path, old)| after.entries.get(*path).map(|e| &e.0) != Some(&old.0))
+            .filter_map(|(_, old)| old.1.as_ref().map(String::len))
+            .sum();
+        let mut remaining = (8 * 1024 * 1024usize).saturating_sub(retained);
         let mut changes = vec![];
         for path in paths {
             if self.before.skipped.contains(path) || after.skipped.contains(path) {
@@ -234,10 +262,19 @@ impl Watch {
             } else {
                 None
             };
+            let result = if copy && !partial && (old.is_none() || original.is_some()) {
+                new.and_then(|entry| read_text(&self.folder.join(path), &entry.0, remaining))
+            } else {
+                None
+            };
+            remaining -= result.as_ref().map_or(0, String::len);
             changes.push(json!({"path":path,"kind":kind,"after":new.map(|e|&e.0),
-                "mode":old.map(|e|e.2),"original":original}));
+                "mode":old.map(|e|e.2),"original":original,"result":result}));
         }
         if changes.is_empty() && !partial {
+            return Ok(());
+        }
+        if copy && consent(&self.marker, &self.identity) != self.consent {
             return Ok(());
         }
         let dir = self.output.parent().unwrap();
@@ -288,6 +325,9 @@ pub fn remove_project(root: &Path, project: Uuid) -> std::io::Result<()> {
         let Some(name) = name.to_str() else { continue };
         if item.file_type()?.is_file()
             && (matches!(name, "enabled" | "actions.txt" | "templates.json")
+                || name
+                    .strip_prefix("enabled-")
+                    .is_some_and(|id| Uuid::parse_str(id).is_ok())
                 || name
                     .strip_suffix(".json")
                     .is_some_and(|id| Uuid::parse_str(id).is_ok()))

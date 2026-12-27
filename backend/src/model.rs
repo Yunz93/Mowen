@@ -216,8 +216,16 @@ pub struct Usage {
     pub compactions: u64,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Worktree {
+    pub id: Uuid,
+    pub identity: String,
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct Chat {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<Worktree>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queued: Vec<Message>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -253,6 +261,7 @@ impl Chat {
             queued: vec![],
             supervisor: None,
             workspace: None,
+            worktree: None,
             project: None,
             mode: ToolMode::Standard,
             parent: None,
@@ -329,9 +338,16 @@ impl Library {
         let mut ids = HashSet::new();
         for chat in &library.chats {
             if let Some(project) = chat.project {
-                if projects.get(&project).copied() != chat.workspace.as_ref()
-                    || chat.workspace.is_none()
-                {
+                let directory = projects.get(&project).ok_or(CORRUPT)?;
+                let folder = chat.workspace.as_ref().ok_or(CORRUPT)?;
+                if let Some(tree) = &chat.worktree {
+                    let suffix = Path::new("Worktrees")
+                        .join(project.to_string())
+                        .join(tree.id.to_string());
+                    if !Path::new(folder).is_absolute() || !Path::new(folder).ends_with(suffix) {
+                        return Err(CORRUPT);
+                    }
+                } else if *directory != folder {
                     return Err(CORRUPT);
                 }
             }

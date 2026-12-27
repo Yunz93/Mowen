@@ -21,6 +21,15 @@ package struct GitDiff: Sendable {
         case notice(String)
     }
 
+    package struct Hunk: Equatable, Sendable {
+        let source: Source
+        let patch: Data
+        package var staged: Bool { source == .staged }
+    }
+
+    // Keep Git's exact bytes, including CRLF and missing-final-newline markers.
+    // File creation, deletion, mode changes and submodules are whole-file operations.
+    package private(set) var hunks: [Int: Hunk] = [:]
     package let source: Source
     package private(set) var rows: [Row] = []
     package private(set) var added = 0
@@ -29,6 +38,15 @@ package struct GitDiff: Sendable {
 
     package init(source: Source, patch: String) {
         self.source = source
+        let starts = patch.indices.filter { index in
+            patch[index] == "@" && (index == patch.startIndex || ["\n", "\r\n"].contains(patch[patch.index(before: index)]))
+                && patch[index...].hasPrefix("@@ ")
+        }
+        let header = patch[..<(starts.first ?? patch.endIndex)]
+        let regular = source != .untracked && header.hasPrefix("diff --git ") &&
+            header.contains("\n--- a/") && header.contains("\n+++ b/") &&
+            !header.contains("\nold mode ") && !header.contains(" 160000\n") && !header.contains(" 120000\n")
+        var ordinal = 0
         var old = 0, new = 0
         var inHunk = false
         var deleted: [Line] = []
@@ -48,6 +66,13 @@ package struct GitDiff: Sendable {
         for raw in patch.split(whereSeparator: { $0 == "\n" || $0 == "\r\n" }) {
             if raw.hasPrefix("@@ ") {
                 flush(&rows)
+                if regular, starts.indices.contains(ordinal) {
+                    let end = ordinal + 1 < starts.count ? starts[ordinal + 1] : patch.endIndex
+                    var bytes = Data(header.utf8)
+                    bytes.append(contentsOf: patch[starts[ordinal]..<end].utf8)
+                    hunks[rows.count] = Hunk(source: source, patch: bytes)
+                }
+                ordinal += 1
                 let parts = raw.split(separator: " ", maxSplits: 3)
                 guard parts.count == 4, let left = Self.range(parts[1], prefix: "-"),
                       let right = Self.range(parts[2], prefix: "+") else {

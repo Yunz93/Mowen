@@ -11,6 +11,9 @@ package extension PiRuntime {
                   try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
                 throw SetupError("工作目录已失效，请重新选择。")
             }
+            if let tree = chat.worktree, try TurnReport.folderID(url) != tree.identity {
+                throw SetupError("工作树已被替换，请检查目录。")
+            }
             return url.resolvingSymlinksInPath()
         }
         let dir = parent.appendingPathComponent("Sessions/\(chat.id.uuidString.lowercased())", isDirectory: true)
@@ -74,10 +77,16 @@ package enum WorkspaceFiles {
     package static func browserURL(_ value: String) -> URL? {
         let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !text.hasPrefix("/"), !text.contains("\\") else { return nil }
-        let local = ["localhost", "127.0.0.1", "[::1]"].contains { text == $0 || text.hasPrefix($0 + ":") || text.hasPrefix($0 + "/") }
-        let address = text.contains("://") ? text : (local ? "http://" : "https://") + text
-        guard let url = URL(string: address), ["http", "https"].contains(url.scheme?.lowercased()),
-              url.user == nil, url.password == nil, let host = url.host, !host.isEmpty else { return nil }
-        return url
+        // A redirect URL inside a query is not the scheme of the address.
+        let prefix = text.prefix { !"/?#".contains($0) }
+        let explicit = prefix.hasSuffix(":") && text.dropFirst(prefix.count).hasPrefix("//")
+        guard var parts = URLComponents(string: explicit ? text : "https://" + text),
+              ["http", "https"].contains(parts.scheme?.lowercased()),
+              parts.user == nil, parts.password == nil, let host = parts.host, !host.isEmpty,
+              parts.port.map({ (1...65535).contains($0) }) ?? true else { return nil }
+        if !explicit && ["localhost", "127.0.0.1", "[::1]", "::1"].contains(host.lowercased()) {
+            parts.scheme = "http"
+        }
+        return parts.url
     }
 }

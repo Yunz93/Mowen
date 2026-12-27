@@ -5,6 +5,7 @@ struct GitDiffView: View {
     let git: WorkspaceGit
     let change: GitChange
     @ObservedObject var review: ReviewSession
+    let updateIndex: (GitDiff.Hunk) -> Void
     @Environment(\.inkPalette) private var palette
     @State private var diffs: [GitDiff]?
     @State private var failure: String?
@@ -73,7 +74,10 @@ struct GitDiffView: View {
                     }
                 }
             }
-            SplitDiff(diff: diffs[selected], large: large, path: change.path, review: review)
+            SplitDiff(diff: diffs[selected], large: large, path: change.path, review: review) { hunk in
+                enlarged = false
+                updateIndex(hunk)
+            }
                 .id(selected)
                 .frame(height: large ? nil : min(325, 38 + CGFloat(diffs[selected].rows.count) * 26))
         }
@@ -88,11 +92,13 @@ struct GitDiffView: View {
     }
 }
 
-private struct SplitDiff: View {
+struct SplitDiff: View {
     let diff: GitDiff
     let large: Bool
     let path: String
     @ObservedObject var review: ReviewSession
+    var readOnly = false
+    var updateIndex: ((GitDiff.Hunk) -> Void)? = nil
     @State private var comment: ReviewNote?
     @Environment(\.inkPalette) private var palette
 
@@ -117,6 +123,10 @@ private struct SplitDiff: View {
                             HStack(spacing: 0) {
                                 range(before)
                                 range(after)
+                                if let updateIndex, let hunk = diff.hunks[index] {
+                                    Button(hunk.staged ? tr("取消暂存片段") : tr("暂存片段")) { updateIndex(hunk) }
+                                        .buttonStyle(.link).font(.caption).padding(.trailing, 6)
+                                }
                             }.background(palette.ink.opacity(0.045))
                         case .context(let left, let right): pair(left, right, changed: false)
                         case .change(let left, let right): pair(left, right, changed: true)
@@ -172,11 +182,11 @@ private struct SplitDiff: View {
                     Text(String(line.number)).font(.inkCode(fontSize - 1))
                     .foregroundStyle(tint ?? palette.muted.opacity(0.78))
                     .frame(width: CGFloat(max(2, diff.digits)) * fontSize * 0.63, alignment: .trailing)
-                }.buttonStyle(.plain).help(tr("评论第 %@ 行", String(line.number)))
+                }.buttonStyle(.plain).disabled(readOnly).help(readOnly ? "" : tr("评论第 %@ 行", String(line.number)))
                     .background(review.notes.contains { $0.location == note.location } ? palette.bubble : .clear)
                 palette.highlightedCode(line.text, other: other?.text, tint: tint).font(.inkCode(fontSize))
                     .foregroundStyle(palette.ink).textSelection(.enabled)
-                    .contextMenu { Button(tr("添加行评论…")) { comment = note } }
+                    .contextMenu { if !readOnly { Button(tr("添加行评论…")) { comment = note } } }
                 if line.noNewline {
                     Image(systemName: "return.left").font(.caption2).foregroundStyle(palette.muted)
                         .help(tr("文件末尾没有换行符")).accessibilityLabel(tr("文件末尾没有换行符"))

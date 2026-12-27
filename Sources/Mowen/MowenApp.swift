@@ -2,7 +2,7 @@ import SwiftUI
 import ChatCore
 
 enum Panel: String, Identifiable {
-    case search, appearance, whatsNew, updates, configuration, models, welcome, projectSetup, checkpoints, pi, mcp, compactContext, delegate, fullScreenNotice
+    case search, appearance, whatsNew, updates, configuration, models, welcome, projectSetup, checkpoints, branches, turnHistory, pi, mcp, compactContext, delegate, fullScreenNotice
     var id: String { rawValue }
 }
 
@@ -182,6 +182,11 @@ struct ChatWindow: View {
     }
     private var mini: Bool { layout.isMini }
     private var chat: Conversation { store.library.current }
+    private var workspaceBusy: Bool {
+        !store.workspaceRuns(for: chat).isEmpty ||
+            recovery.edits.contains { $0.original.root.path == chat.workspace } ||
+            recovery.rules.contains { $0.root.path == chat.workspace }
+    }
     private var groups: [HistorySection] { HistorySection.group(store.library.chats) }
     private var ordered: [Conversation] { groups.flatMap(\.chats) }
     private var buttonSize: CGFloat { mini ? 27 : 34 }
@@ -474,10 +479,19 @@ struct ChatWindow: View {
             }
         case .projectSetup:
             ProjectSetup(store: store)
+        case .branches:
+            ConversationBranches(store: store, compact: mini) { panel = nil }
+        case .turnHistory:
+            if let project = store.library.currentProject, let path = chat.workspace {
+                TurnHistory(chat: chat, folder: TurnReport.folder(store.installer, project: project.id),
+                            root: URL(fileURLWithPath: path, isDirectory: true), compact: mini,
+                            running: store.running(chat.id), busy: workspaceBusy, close: { panel = nil })
+                    .id(chat.id)
+            }
         case .checkpoints:
             if let project = store.library.currentProject {
-                ProjectCheckpoints(project: project, runtime: store.installer, compact: mini,
-                               busy: !store.workspaceRuns(for: chat).isEmpty)
+                ProjectCheckpoints(project: project, runtime: store.installer, compact: mini, chat: chat,
+                                   busy: store.library.chats.contains { $0.project == project.id && store.running($0.id) })
             }
         case .search:
             HistorySearch(chats: ordered, compact: mini, select: store.select)
@@ -534,10 +548,10 @@ struct ChatWindow: View {
                     IconControl(symbol: "sidebar.left", title: tr("展开侧栏"), action: toggleSidebar)
                 }
                 if let project = store.library.currentProject {
-                    Label(project.name, systemImage: project.trusted ? "checkmark.shield" : "folder")
+                    Label(project.name, systemImage: chat.worktree != nil ? "arrow.triangle.branch" : project.trusted ? "checkmark.shield" : "folder")
                         .lineLimit(1).truncationMode(.middle).frame(maxWidth: 138, alignment: .leading)
                         .fixedSize(horizontal: true, vertical: false)
-                        .foregroundStyle(palette.muted).help(project.directory)
+                        .foregroundStyle(palette.muted).help(chat.workspace ?? project.directory)
                     Image(systemName: "chevron.right").font(.caption2).foregroundStyle(palette.muted)
                 }
                 Text(verbatim: chat.title)
@@ -585,12 +599,14 @@ struct ChatWindow: View {
                     if let cost = usage.cost { Text(String(format: tr("预估费用 $%.5f"), cost)) }
                     Text(tr("已压缩 %@ 次", String(usage.compactions)))
                 }
+                Button(tr("对话分支…")) { panel = .branches }
                 if chat.hasCompletedReply {
                     Button(tr("压缩上下文…")) { panel = .compactContext }.disabled(store.running(chat.id))
                     Divider()
                 }
                 if mini { Button(tr("新对话"), action: store.newConversation) }
                 if chat.project != nil {
+                    Button(tr("按轮查看变更…")) { panel = .turnHistory }
                     Button(tr("任务检查点…")) { panel = .checkpoints }
                     Button(tr("新建独立对话"), action: store.create)
                 } else if chat.workspace != nil {
@@ -631,9 +647,7 @@ struct ChatWindow: View {
                    following: $following.transcriptFollow(for: chat.id) { store.library.selected },
                    resizeFollowID: resizeFollowID,
                    changes: chat.project.map { TurnReport.folder(store.installer, project: $0) },
-                   workspaceBusy: !store.workspaceRuns(for: chat).isEmpty ||
-                    recovery.edits.contains { $0.original.root.path == chat.workspace } ||
-                    recovery.rules.contains { $0.root.path == chat.workspace })
+                   workspaceBusy: workspaceBusy)
             .id(chat.id)
     }
 

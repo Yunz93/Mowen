@@ -66,9 +66,15 @@ The interface switches immediately and remembers your choice. Pi uses the select
 
 Use **⌘N** for a new conversation, **⌘K** to search and **⌘,** for settings.
 
+### Parallel work and review
+
+- Use **New chat in a worktree…** in the project menu to start from the primary repository’s HEAD. Each checkout gets its own branch and files. Uncommitted changes stay in the original folder. Worktrees inherit project trust and keep their own checkpoint preference. Deleting the chat leaves the checkout and branch intact.
+- Open **… → Conversation branches** to switch between related chats or fork at a completed turn. Forks share the current directory. Switching chats leaves files on disk unchanged.
+- In **Git**, use **+** or **−** to stage or unstage a file. Expand a modified text file to stage individual hunks. A commit includes only the staged changes, including any changes previously staged outside Mowen.
+
 ### Optional checkpoints
 
-Checkpoints are **off by default**. Enable them in **… → Task checkpoints** before starting a task. Mowen saves original UTF-8 text locally, up to 512 KiB per file and 8 MiB per turn. Review each file and confirm its restore separately. Restoring a newly created file moves it to the Trash. Later edits block a restore.
+Checkpoints are **off by default**. Enable them in **… → Task checkpoints** before starting a task. Use **… → Changes by turn** to inspect saved versions. Mowen stores UTF-8 text before and after edits, up to 512 KiB per copy and 8 MiB total per turn, prioritizing originals for restore. Review each file and confirm its restore separately. Restoring a newly created file moves it to the Trash. Later edits block a restore.
 
 The change list compares the project before and after a turn, so it can include manual edits. It skips hidden paths, common dependencies, links and known sensitive filenames. Scans stop at 5,000 entries. Incomplete scans disable restore. Turning checkpoints off stops new copies. Clear previous records in **… → Task checkpoints**. Removing a project also clears its reports, checkpoints and project templates.
 

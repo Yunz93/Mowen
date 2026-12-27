@@ -130,6 +130,12 @@ package struct SessionUsage: Codable, Equatable {
     package let cost: Double?
 }
 
+package struct ChatWorktree: Codable, Equatable, Sendable {
+    package let id: UUID
+    let identity: String
+    package var initialBranch: String { "mowen/" + id.uuidString.prefix(12).lowercased() }
+}
+
 package struct Conversation: Identifiable, Codable, Equatable {
     package let id: UUID
     package var name = ""
@@ -139,6 +145,7 @@ package struct Conversation: Identifiable, Codable, Equatable {
     package var service: Service
     package var thinking: Thinking?
     package var workspace: String?
+    package var worktree: ChatWorktree?
     package var project: UUID?
     package var fast = false
     package var mode: ToolMode = .standard

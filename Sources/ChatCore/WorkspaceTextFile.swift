@@ -91,6 +91,20 @@ package struct TurnReport: Decodable, Sendable {
         package let path: String
         package let kind: String
         package let original: String?
+        package let result: String?
+        package var comparable: Bool {
+            switch kind {
+            case "added": return result != nil
+            case "deleted": return original != nil
+            case "modified": return original != nil && result != nil
+            default: return false
+            }
+        }
+
+        package func comparison() throws -> GitDiff {
+            guard comparable else { throw SetupError("缺少该轮的文本快照。") }
+            return try WorkspaceGit.compareSnapshots(before: original ?? "", after: result ?? "")
+        }
         let after: String?
         let mode: UInt16?
         package var id: String { path }

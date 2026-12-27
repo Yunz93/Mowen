@@ -41,6 +41,19 @@ final class FilePreviewTests: XCTestCase {
     }
 
     @MainActor
+    func testPastedWindowsLineEndingsAreCleanAfterSaving() async throws {
+        let root = try folder(), file = root.appendingPathComponent("notes.txt")
+        try Data("first\r\n".utf8).write(to: file)
+        let draft = FileDraft(try WorkspaceTextFile(file: file, root: root))
+        draft.text = "first\nsecond\r\n"
+        await draft.save()
+        XCTAssertNil(draft.issue)
+        XCTAssertEqual(try Data(contentsOf: file), Data("first\r\nsecond\r\n".utf8))
+        XCTAssertFalse(draft.modified)
+        XCTAssertEqual(draft.text, draft.original.text)
+    }
+
+    @MainActor
     func testDraftSurvivesBackAndRefreshButDoesNotCrossConversation() async throws {
         let root = try folder(), file = root.appendingPathComponent("memo.md")
         try Data("start".utf8).write(to: file)

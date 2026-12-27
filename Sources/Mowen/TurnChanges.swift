@@ -7,6 +7,8 @@ struct TurnChanges: View {
     let reply: UUID
     let compact: Bool
     let busy: Bool
+    var inHistory = false
+    @State private var comparison: TurnReport.Change?
     @State private var report: TurnReport?
     @State private var pending: TurnReport.Change?
     @State private var restored: Set<String> = []
@@ -19,7 +21,11 @@ struct TurnChanges: View {
 
     var body: some View {
         Group {
-            if available {
+            if inHistory {
+                if let report { details(report) }
+                else if let issue { Text(issue).foregroundStyle(.red) }
+                else { ProgressView().controlSize(.small) }
+            } else if available {
                 DisclosureGroup(isExpanded: $expanded) {
                     if let report {
                         details(report)
@@ -46,6 +52,13 @@ struct TurnChanges: View {
         }
         .task(id: reply) {
             let url = file
+            if inHistory {
+                let value = await Task.detached(priority: .utility) { try? TurnReport.read(url) }.value
+                guard !Task.isCancelled else { return }
+                report = value
+                issue = value == nil ? tr("无法读取文件变化记录。") : nil
+                return
+            }
             let found = await Task.detached(priority: .utility) {
                 FileManager.default.fileExists(atPath: url.path)
             }.value
@@ -56,6 +69,7 @@ struct TurnChanges: View {
             available = false
             report = nil
             pending = nil
+            comparison = nil
         }
     }
 
@@ -63,11 +77,17 @@ struct TurnChanges: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(tr("包含同期手动修改。忽略隐藏项、依赖和敏感路径。")).foregroundStyle(.secondary)
             if report.partial { Text(tr("扫描不完整，仅展示部分变化，已禁用恢复。")).foregroundStyle(.orange) }
+            if !report.copies && !report.partial {
+                Text(tr("本轮未开启检查点，仅记录文件列表。")).font(.caption).foregroundStyle(.secondary)
+            }
             ForEach(report.changes.prefix(limit)) { item in
                 HStack {
                     Image(systemName: item.kind == "added" ? "plus" : item.kind == "deleted" ? "minus" : "pencil")
                     Text(verbatim: item.path).truncationMode(.middle).lineLimit(1).help(item.path)
                     Spacer()
+                    if item.comparable {
+                        Button(tr("对比")) { comparison = item }.buttonStyle(.link)
+                    }
                     if restored.contains(item.path) { Text(tr("已恢复")) }
                     else if report.canRestore(item) {
                         Button(tr("恢复…")) { pending = item }.disabled(busy)
@@ -77,11 +97,17 @@ struct TurnChanges: View {
             if report.changes.count > limit {
                 Button(tr("显示更多文件")) { limit += 30 }.buttonStyle(.link)
             }
+            if report.copies && report.changes.contains(where: { !$0.comparable }) {
+                Text(tr("部分文件缺少完整文本快照，无法对比。")).font(.caption).foregroundStyle(.secondary)
+            }
             if busy && report.copies {
                 Text(tr("请先结束运行中的任务并保存文件草稿，再恢复。")).foregroundStyle(.secondary)
             }
             if let issue { Text(issue).foregroundStyle(.red) }
         }.padding(.vertical, 6)
+        .inkSheet(item: $comparison) { item in
+            TurnComparison(item: item, compact: compact) { comparison = nil }
+        }
         .inkSheet(item: $pending) { item in
             ActionDialog(title: tr("恢复这个文件？"), symbol: "clock.arrow.circlepath",
                          confirm: tr("确认恢复"), destructive: true, compact: compact, action: {
@@ -111,6 +137,7 @@ struct ProjectCheckpoints: View {
     let project: LocalProject
     let runtime: PiRuntime
     let compact: Bool
+    let chat: Conversation
     let busy: Bool
     @State private var clearing = false
     @State private var confirmClear = false
@@ -119,19 +146,21 @@ struct ProjectCheckpoints: View {
     @State private var checkpoints = false
     @State private var error: String?
     private var folder: URL { TurnReport.folder(runtime, project: project.id) }
-    private var flag: URL { folder.appendingPathComponent("enabled") }
-    private var root: URL { URL(fileURLWithPath: project.directory, isDirectory: true) }
+    private var flag: URL {
+        folder.appendingPathComponent(chat.worktree.map { "enabled-" + $0.id.uuidString.lowercased() } ?? "enabled")
+    }
+    private var root: URL { URL(fileURLWithPath: chat.workspace ?? project.directory, isDirectory: true) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             PanelHeader(title: tr("任务检查点"), symbol: "clock.arrow.circlepath", compact: compact) {
                 IconControl(symbol: "xmark", title: tr("关闭")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            Text(verbatim: project.name).font(.headline).lineLimit(1)
+            Text(verbatim: chat.worktree?.initialBranch ?? project.name).font(.headline).lineLimit(1).help(root.path)
             Toggle(isOn: Binding(get: { checkpoints }, set: change)) {
-                Text(tr("保存本项目的任务检查点")).frame(maxWidth: .infinity, alignment: .leading)
+                Text(tr("保存当前工作目录的任务检查点")).frame(maxWidth: .infinity, alignment: .leading)
             }.toggleStyle(.switch).controlSize(.small).tint(palette.accent)
-            Text(tr("默认关闭。开启后将变动前的普通文本保存在本机，每个文件最多 512 KB，每轮最多 8 MB。关闭后不再保存新副本。"))
+            Text(tr("默认关闭。开启后保存变动前后的文本，每份最多 512 KB，每轮合计最多 8 MB。优先保留恢复所需的原文。"))
                 .font(.caption).foregroundStyle(palette.muted)
             Button(tr("清除本项目的变化记录和检查点…")) { confirmClear = true }
                 .buttonStyle(.link).disabled(busy || clearing)
@@ -166,7 +195,13 @@ struct ProjectCheckpoints: View {
     private func change(_ enabled: Bool) {
         do {
             try prepare()
-            if enabled { try TurnReport.folderID(root).write(to: flag, atomically: true, encoding: .utf8) }
+            if enabled {
+                let id = try TurnReport.folderID(root)
+                guard chat.worktree == nil || (try? runtime.workspace(for: chat)) != nil else {
+                    throw SetupError("工作树已被替换，请检查目录。")
+                }
+                try id.write(to: flag, atomically: true, encoding: .utf8)
+            }
             else { try FileManager.default.removeItem(at: flag) }
             checkpoints = enabled
         } catch { self.error = error.localizedDescription }

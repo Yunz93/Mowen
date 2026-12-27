@@ -61,9 +61,9 @@ struct ApprovalSettings: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: compact ? 7 : 12) {
                     if let project {
-                        Label(project.name + (project.trusted ? tr(" · 已信任普通文件操作") : tr(" · 未信任文件夹")),
+                        Label((chat.worktree?.initialBranch ?? project.name) + (project.trusted ? tr(" · 已信任普通文件操作") : tr(" · 未信任文件夹")),
                               systemImage: project.trusted ? "checkmark.shield" : "folder")
-                            .lineLimit(1).truncationMode(.middle).help(project.directory)
+                            .lineLimit(1).truncationMode(.middle).help(chat.workspace ?? project.directory)
                             .font(.callout).foregroundStyle(palette.muted)
                     }
                     VStack(spacing: 0) {

@@ -13,6 +13,7 @@ struct Command: Encodable {
     var key: String?
     var files: [Attachment]?
     var thinking: Thinking?
+    // Approval request ID, or the generated checkout ID for op "worktree".
     var request: UUID?
     var reply: UUID?
     var allow: Bool?

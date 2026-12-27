@@ -62,6 +62,16 @@ struct InspectorGit: View {
                                             Spacer()
                                         }.frame(minHeight: 32).contentShape(Rectangle())
                                     }.buttonStyle(.plain).help(change.path)
+                                    if change.unstaged && !change.path.hasSuffix("/") {
+                                        IconControl(symbol: "plus.circle", title: tr("暂存文件"), size: 25) {
+                                            refresh(index: .file(change, stage: true))
+                                        }
+                                    }
+                                    if change.staged {
+                                        IconControl(symbol: "minus.circle", title: tr("取消暂存文件"), size: 25) {
+                                            refresh(index: .file(change, stage: false))
+                                        }
+                                    }
                                     let viewed = review.viewed.contains(change.path)
                                     IconControl(symbol: viewed ? "checkmark.circle.fill" : "circle",
                                                 title: viewed ? tr("标记为未查看") : tr("标记为已查看"), size: 25) {
@@ -71,17 +81,25 @@ struct InspectorGit: View {
                                         pending = .restore([change])
                                     }
                                 }
-                                if review.expanded == change { GitDiffView(git: git, change: change, review: review).id(review.diffVersion) }
+                                if review.expanded == change {
+                                    GitDiffView(git: git, change: change, review: review) { refresh(index: .hunk(change, $0)) }
+                                        .id(review.diffVersion)
+                                }
                                 InkRule()
                             }
                         }
+                        let count = summary.changes.filter(\.staged).count
+                        let conflicts = summary.changes.contains(where: \.conflicted)
+                        Text(conflicts ? tr("请在终端处理冲突、目录或子模块。") :
+                                count == 0 ? tr("点 ＋ 暂存文件，或展开差异选择片段。") : tr("仅提交已暂存的 %@ 个文件", String(count)))
+                            .font(.caption).foregroundStyle(palette.muted)
                         TextField(tr("提交说明"), text: $review.message, axis: .vertical).lineLimit(2...5).inkField()
                         HStack {
                             Button(tr("提交…")) { pending = .commit(review.message, push: false) }.buttonStyle(.borderedProminent)
                             if !summary.remote.isEmpty {
                                 Button(tr("提交并推送…")) { pending = .commit(review.message, push: true) }
                             }
-                        }.disabled(review.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }.disabled(count == 0 || conflicts || review.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 } else if review.loaded && review.error == nil {
                     if let parent {
@@ -118,7 +136,7 @@ struct InspectorGit: View {
         refresh()
     }
 
-    private func refresh(_ action: WorkspaceGit.Action? = nil) {
+    private func refresh(_ action: WorkspaceGit.Action? = nil, index: WorkspaceGit.IndexEdit? = nil) {
         guard !review.busy else { return }
         review.busy = true
         review.error = nil
@@ -126,7 +144,10 @@ struct InspectorGit: View {
             let previous = review.summary
             let result = await Task.detached { [git] in
                 var failure: String?
-                if let action {
+                if let index, let previous {
+                    do { try git.updateIndex(index, expected: previous) }
+                    catch { failure = error.localizedDescription }
+                } else if let action {
                     do { try git.apply(action, expected: previous) }
                     catch { failure = error.localizedDescription }
                 }
@@ -224,10 +245,9 @@ struct GitPrompt {
             symbol = publish ? "arrow.up.circle" : "checkmark.circle"
             confirm = publish ? tr("提交并推送") : tr("提交")
             push = publish
-            let hasNewFiles = changes.contains { $0.untracked || $0.recreated }
-            message = tr("将暂存并提交 %@ 项改动", String(changes.count)) + (hasNewFiles ? tr("，包含未跟踪文件。") : tr("。"))
-                + (publish ? tr("随后推送到上方远端仓库。") : "")
-            detail = text
+            let staged = changes.filter(\.staged)
+            message = tr("仅提交已暂存的 %@ 个文件", String(staged.count)) + (publish ? "\n" + tr("随后推送到上方远端仓库。") : "")
+            detail = ([text] + staged.map { $0.path }).joined(separator: "\n")
         }
     }
 }

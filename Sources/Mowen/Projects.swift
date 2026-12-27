@@ -71,6 +71,7 @@ struct ProjectHeading: View {
     @Environment(\.inkPalette) private var palette
     @State private var confirmTrust = false
     @State private var confirmRemoval = false
+    @State private var confirmWorktree = false
 
     var body: some View {
         HStack(spacing: 2) {
@@ -83,7 +84,10 @@ struct ProjectHeading: View {
                     Spacer(minLength: 0)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).help(project.directory + (project.trusted ? tr(" · 已信任") : tr(" · 未信任")))
+            if store.creatingWorktree == project.id { ProgressView().controlSize(.small) }
             Menu {
+                Button(tr("新建独立工作树对话…")) { confirmWorktree = true }
+                    .disabled(store.creatingWorktree != nil)
                 Button(tr("在访达中打开")) { NSWorkspace.shared.open(URL(fileURLWithPath: project.directory)) }
                 Button(project.trusted ? tr("撤销文件夹信任…") : tr("信任此文件夹…")) { confirmTrust = true }
                 Divider()
@@ -97,6 +101,16 @@ struct ProjectHeading: View {
             }
         }.foregroundStyle(palette.ink).padding(.leading, 8).padding(.trailing, 4)
             .frame(height: 34).navigationHighlight()
+            .inkSheet(isPresented: $confirmWorktree) {
+                ActionDialog(title: tr("新建独立工作树对话"), symbol: "arrow.triangle.branch",
+                             confirm: tr("创建工作树"), action: {
+                    confirmWorktree = false
+                    Task { await store.createWorktree(project) }
+                }) {
+                    Text(verbatim: project.directory).font(.inkCode(12)).textSelection(.enabled)
+                    Text(tr("从 HEAD 新建分支与独立目录，不复制未提交的改动。沿用项目信任，检查点单独开启。删除对话后保留分支和文件。"))
+                }
+            }
             .inkSheet(isPresented: $confirmTrust) {
                 ActionDialog(title: project.trusted ? tr("撤销文件夹信任") : tr("信任此文件夹"),
                              symbol: project.trusted ? "shield.slash" : "checkmark.shield",
