@@ -15,7 +15,7 @@ permissions:
 jobs:
   package:
     if: github.repository == 'Yunz93/Mowen' && github.ref == 'refs/heads/main'
-    runs-on: macos-26
+    runs-on: macos-26-intel
     environment: release
     outputs:
       version: ${{ steps.assets.outputs.version }}
