@@ -21,14 +21,14 @@ struct ApprovalSettings: View {
 
     private func explanation(_ item: ApprovalPolicy) -> String {
         switch item {
-        case .request: return tr("修改外部文件、联网或执行高风险操作前询问。")
-        case .ai: return tr("AI 独立审核，遇到风险或无法判断时询问。")
+        case .request: return tr("公开网页检索每轮询问一次，其他联网操作单独询问。")
+        case .ai: return tr("自动检索公开网页。其他操作由 AI 审核，风险或不确定时询问。")
         case .unrestricted:
             if !canGrant { return tr("当前工具模式不支持完全访问。") }
             if policy == item { return tr("仅此对话有效。点击恢复「%@」。", chat.policy.label) }
             return tr("允许访问外部文件和网络，风险较高。")
         case .always: return tr("已信任的文件操作除外，其余先询问。")
-        case .risk: return tr("自动读取会话文件，在只读沙箱内执行查询。")
+        case .risk: return tr("自动读取会话文件、执行沙箱查询和检索公开网页。")
         case .disabled: return tr("停用工具，包括已信任的文件操作。")
         }
     }
@@ -118,14 +118,14 @@ struct ApprovalSettings: View {
 
     private func row(title: String, symbol: String, detail: String, selected: Bool,
                      warning: Bool = false, more: Bool = false, action: @escaping () -> Void) -> some View {
-        let tint = warning ? Color.orange : palette.accent
+        let tint = warning ? palette.warning : palette.accent
         return Button(action: action) {
             HStack(spacing: compact ? 8 : 12) {
                 Image(systemName: symbol).font(.system(size: 18)).frame(width: 22)
                     .foregroundStyle(selected || warning ? tint : palette.muted)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.inkTitle(compact ? 13 : 14)).foregroundStyle(warning ? tint : palette.ink)
-                    Text(detail).font(.system(size: compact ? 11 : 12)).foregroundStyle(warning ? tint : palette.muted)
+                    Text(detail).font(.system(size: compact ? 11 : 12)).foregroundStyle(warning ? palette.ink : palette.muted)
                         .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)

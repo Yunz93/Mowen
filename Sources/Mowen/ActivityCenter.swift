@@ -101,37 +101,93 @@ struct ActivityCenter: View {
     }
 
     private var report: some View {
-        let rows = ModelUsage.report(chats)
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text(rows.reduce(0) { $0 + $1.tokens }.formatted() + " tokens").font(.inkTitle(16))
-                    Spacer()
-                    Text(estimate(rows)).foregroundStyle(palette.accent)
+        UsageReport(rows: ModelUsage.report(chats))
+    }
+}
+
+struct UsageReport: View {
+    let rows: [ModelUsage]
+    @Environment(\.inkPalette) private var palette
+
+    var body: some View {
+        let amounts = ModelUsage.estimates(rows)
+        VStack(alignment: .leading, spacing: 8) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    total.fixedSize()
+                    Spacer(minLength: 0)
+                    estimates(amounts).fixedSize()
                 }
-                Text(tr("仅统计现存对话中新增的主模型回复。导入历史和独立审核不计入。费用按已知单价估算，以服务商账单为准。"))
-                    .font(.caption).foregroundStyle(palette.muted)
-                ForEach(rows.indices, id: \.self) { i in
-                    let row = rows[i]
-                    InkRule()
-                    HStack {
-                        Text(verbatim: row.model).fontWeight(.medium).lineLimit(1).help(row.model)
-                        Spacer()
-                        Text(estimate([row])).font(.callout)
-                    }
-                    Text(verbatim: row.provider + " · " + tr("%@ 次回复", row.requests.formatted()) + " · " + row.tokens.formatted() + " tokens")
-                    Text(tr("输入 %@ · 输出 %@ · 缓存 %@", row.input.formatted(), row.output.formatted(), row.cache.formatted()))
-                        .foregroundStyle(palette.muted)
-                    if row.unpriced > 0 {
-                        Text(tr("其中 %@ 次缺少价格", row.unpriced.formatted())).foregroundStyle(palette.muted)
-                    }
+                VStack(alignment: .leading, spacing: 4) {
+                    total
+                    estimates(amounts)
                 }
-            }.font(.callout).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .monospacedDigit()
+            InkRule()
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 9) {
+                    ForEach(rows, id: \.key) { row in
+                        UsageLine(row: row)
+                        InkRule()
+                    }
+                    Text(tr("按已知 API 单价估算，订阅也按同款模型折算。实际费用以账单为准。"))
+                    Text(tr("1 MToken = 100 万 Token。仅统计保留对话的新主模型回复，不含导入历史、验证、压缩和独立审核。"))
+                }
+                .font(.caption).foregroundStyle(palette.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
     }
 
-    private func estimate(_ rows: [ModelUsage]) -> String {
-        guard rows.contains(where: { $0.requests > $0.unpriced }) else { return tr("暂无价格") }
-        return "≈ " + rows.reduce(0) { $0 + $1.cost }.formatted(.currency(code: "USD").precision(.fractionLength(2...6)))
+    private var total: some View {
+        Text(ModelUsage.millions(rows.reduce(UInt64(0)) { $0 + $1.tokens }) + " MToken")
+            .font(.inkTitle(18))
+    }
+
+    private func estimates(_ amounts: [String]) -> some View {
+        VStack(alignment: .trailing, spacing: 3) {
+            Text(amounts.isEmpty ? tr("暂无价格") : tr("API 等值估算"))
+                .font(.caption).foregroundStyle(palette.muted)
+            ForEach(amounts, id: \.self) { amount in
+                Text(verbatim: amount).font(.inkTitle(13))
+            }
+        }
+    }
+}
+
+private struct UsageLine: View {
+    let row: ModelUsage
+    @State private var expanded = false
+    @Environment(\.inkPalette) private var palette
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $expanded) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(tr("%@ 次回复", row.requests.formatted()))
+                Text(tr("输入 %@ · 输出 %@ · 缓存 %@", ModelUsage.millions(row.input),
+                        ModelUsage.millions(row.output), ModelUsage.millions(row.cache)))
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(verbatim: row.model).lineLimit(1).truncationMode(.middle).help(row.model)
+                    Spacer(minLength: 0)
+                    if let currency = row.currency, row.requests > row.unpriced {
+                        Text(verbatim: ModelUsage.amount(row.cost, currency: currency)).fixedSize()
+                    }
+                }.font(.callout.weight(.medium)).foregroundStyle(palette.ink)
+                Text(verbatim: (ModelProviders.names[row.provider] ?? row.provider) + " · " +
+                     ModelUsage.millions(row.tokens) + " MToken")
+                if row.currency == nil && row.requests > row.unpriced {
+                    Text(tr("旧版估算（未计入合计）· %@", ModelUsage.amount(row.cost, currency: "USD")))
+                }
+                if row.unpriced > 0 {
+                    Text(tr("其中 %@ 次缺少价格", row.unpriced.formatted()))
+                }
+            }
+            .contentShape(Rectangle()).onTapGesture { expanded.toggle() }
+        }
+        .monospacedDigit()
     }
 }

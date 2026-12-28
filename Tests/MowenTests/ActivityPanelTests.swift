@@ -11,12 +11,20 @@ final class ActivityPanelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = ChatStore(directory: root)
         defer { store.shutdown() }
-        let vendor = PiCatalog.Vendor(id: "example", name: String(repeating: "Example", count: 15),
+        let vendor = PiCatalog.Vendor(id: "openai-codex", name: String(repeating: "Example", count: 15),
                                       oauth: true, apiKey: true, signed: true)
         let recommendation = try XCTUnwrap(ConnectionProvider.list(PiCatalog(providers: [vendor]), saved: []).first)
         for compact in [true, false] {
             let width: CGFloat = compact ? 326 : 480
             let height: CGFloat = compact ? 350 : 480
+            let rows = ["USD", "CNY", nil].map { code in
+                ModelUsage(provider: "moonshotai-cn", model: String(repeating: "long-model-id", count: 8),
+                           input: 900001, output: 100004, cache: 123, tokens: 1000128,
+                           requests: 3, unpriced: 1, cost: 1.23456, currency: code)
+            }
+            let report = NSHostingController(rootView: UsageReport(rows: rows))
+            let proposal = CGSize(width: width - 40, height: height - 110)
+            XCTAssertLessThanOrEqual(report.sizeThatFits(in: proposal).width, proposal.width + 1)
             let center = ActivityCenter(store: store, compact: compact, close: {})
             let size = NSHostingView(rootView: center).fittingSize
             XCTAssertEqual(size.width, width, accuracy: 1)
@@ -32,6 +40,41 @@ final class ActivityPanelTests: XCTestCase {
             let editorSize = NSHostingView(rootView: editor).fittingSize
             XCTAssertLessThanOrEqual(editorSize.width, width + 1)
             XCTAssertLessThanOrEqual(editorSize.height, height + 1)
+        }
+    }
+}
+
+extension ActivityPanelTests {
+    func testWarningAndSelectedTextContrastInBothThemes() {
+        for scheme in [ColorScheme.light, .dark] {
+            var env = EnvironmentValues()
+            env.colorScheme = scheme
+            func luminance(_ color: Color) -> Double {
+                let c = color.resolve(in: env)
+                return 0.2126 * Double(c.linearRed) + 0.7152 * Double(c.linearGreen) + 0.0722 * Double(c.linearBlue)
+            }
+            for glass in [false, true] {
+                let p = Palette(scheme, accent: .clay, glass: glass)
+                for (fg, bg) in [(p.ink, p.selection), (p.warning, p.paper), (p.warning, p.canvas), (p.warning, p.sidebar)] {
+                    let a = luminance(fg), b = luminance(bg)
+                    XCTAssertGreaterThanOrEqual((max(a, b) + 0.05) / (min(a, b) + 0.05), 4.5)
+                    XCTAssertEqual(bg.resolve(in: env).opacity, 1)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testShortRepliesLeaveRoomForTheEntireMenu() {
+        let message = Message(id: UUID(), role: .assistant, text: "OK", images: [], interrupted: false, model: nil)
+        XCTAssertGreaterThanOrEqual(MiniLayout.menuSize, 24)
+        for compact in [true, false] {
+            let row = MessageRow(message: message, palette: Palette(.light, accent: .clay, glass: false),
+                                 streaming: false, compact: compact, failure: nil, retry: nil,
+                                 fork: {}, suggest: { _ in }, fontSize: 12)
+            let size = NSHostingView(rootView: row.frame(width: 290)).fittingSize
+            XCTAssertGreaterThanOrEqual(size.height, MiniLayout.menuSize)
+            XCTAssertEqual(size.width, 290, accuracy: 1)
         }
     }
 }

@@ -13,7 +13,7 @@
 "Pi 引擎与扩展" = "Pi & extensions";
 "已信任的文件操作除外，其余先询问。" = "Ask before each action except trusted file operations.";
 "只读查询在沙箱内执行，其他操作由 AI 或你审核。" = "Runs queries in a read-only sandbox. AI or you review other actions.";
-"自动读取会话文件，在只读沙箱内执行查询。" = "Allows session file reads and runs queries in a read-only sandbox.";
+"自动读取会话文件、执行沙箱查询和检索公开网页。" = "Allow session reads, sandboxed queries and public web research.";
 "停用工具，包括已信任的文件操作。" = "Block all tools, including trusted file operations.";
 "操作审批" = "Tool approvals";
 "工具模式" = "Tool mode";
@@ -240,9 +240,6 @@
 "迷你窗口（⇧⌘M）" = "Mini window (⇧⌘M)";
 "切换为浅色" = "Switch to light mode";
 "切换为深色" = "Switch to dark mode";
-"累计 %@ tokens · 工具 %@ 次" = "%@ tokens · Tool calls: %@";
-"上下文 %@ / %@" = "Context %@ / %@";
-"预估费用 $%.5f" = "Estimated cost $%.5f";
 "已压缩 %@ 次" = "Compactions: %@";
 "压缩上下文…" = "Compact context…";
 "在此项目中新建对话" = "New chat in this project";
@@ -360,7 +357,9 @@
 "将停止项目中正在运行的 AI 任务，后续文件操作按各对话策略审核。" = "Running AI tasks in this project will stop. Each chat's approval policy will apply to future file operations.";
 "此项目的所有对话都可直接读写、编辑和检索普通文件。从下一轮开始生效。" = "All chats in this project can read, write, edit and search ordinary files starting with the next turn.";
 "移除项目" = "Remove project";
-"将撤销信任，清除本项目的检查点、变化记录和项目模板。保留项目文件、对话及工作目录。" = "Revokes trust and clears checkpoints, change history and project templates. Project files, chats and working folders will be kept.";
+"移除并删除对话" = "Remove and Delete Chats";
+"将永久删除此项目的所有对话、附件、未保存的草稿、检查点、变化记录和项目模板，并撤销信任。" = "Permanently deletes all chats, attachments, unsaved drafts, checkpoints, change history and templates in this project and revokes trust.";
+"本地文件、Git 工作树和独立对话会保留。" = "Local files, Git worktrees and independent chats will be kept.";
 "技能 · " = "Skill · ";
 "打开文件" = "Open files";
 "查看改动" = "Review changes";
@@ -401,7 +400,11 @@
 "搜索内容" = "Search files";
 "列出目录" = "List folder";
 "查找文件" = "Find files";
-"执行了 %@ 个步骤 · 共%@" = "Steps: %@ · %@";
+"%@ 个工具步骤 · 共%@" = "Tool steps: %@ · %@";
+"已隐藏可能包含凭据的命令" = "Command hidden because it may contain credentials";
+"未执行" = "Not run";
+"查看命令" = "Show command";
+"正在执行命令" = "Running command";
 "待发送 %@" = "Queued: %@";
 "引导中" = "Steering";
 "移回输入框编辑" = "Move to draft";
@@ -697,8 +700,8 @@
 "每次询问" = "Ask every time";
 "自定义" = "Custom";
 "完全访问" = "Full access";
-"修改外部文件、联网或执行高风险操作前询问。" = "Ask before external edits, network access or risky actions.";
-"AI 独立审核，遇到风险或无法判断时询问。" = "AI asks if an action looks risky or unclear.";
+"公开网页检索每轮询问一次，其他联网操作单独询问。" = "Ask once per turn for public web research. Ask separately for other network use.";
+"自动检索公开网页。其他操作由 AI 审核，风险或不确定时询问。" = "Allow public web research. AI reviews other actions and asks when unsure or at risk.";
 "允许访问外部文件和网络，风险较高。" = "All files and internet access. High risk.";
 "仅此对话有效。点击恢复「%@」。" = "This chat only. Click to restore “%@”.";
 "当前工具模式不支持完全访问。" = "Full access is unavailable in this tool mode.";
@@ -891,7 +894,6 @@
 "API 密钥或其他服务商" = "API key or another provider";
 "仅待处理" = "Pending only";
 "仅指定项目" = "Selected projects";
-"仅统计现存对话中新增的主模型回复。导入历史和独立审核不计入。费用按已知单价估算，以服务商账单为准。" = "Includes new primary model responses in retained chats. Excludes imported history and independent reviews. Estimates use known prices. Check your provider’s bill for actual charges.";
 "从本地 Pi 导入" = "Import from local Pi";
 "任务" = "Tasks";
 "任务与用量" = "Tasks and usage";
@@ -922,3 +924,26 @@
 "选择连接方式" = "Choose how to connect";
 "新装或更新的插件默认停用。点击插件旁的状态设置加载范围。" = "New or updated plugins start disabled. Click a plugin’s status to choose where it can load.";
 "配置以明文保存在本机，请勿粘贴密钥。新服务保存后需单独启用。" = "Settings are saved locally as plain text. Keep keys out of this file. Enable new servers individually after saving.";
+"网页检索" = "Web research";
+"公开网页检索" = "Public web";
+"本轮已允许检索" = "Approved for this turn";
+"允许本轮检索公开网页？" = "Allow public web research this turn?";
+"允许本轮检索" = "Allow this turn";
+"本轮可读取多个公开网站，搜索词会发给 Bing。结果会发给当前模型。" = "This turn can read multiple public sites. Search terms go to Bing. Results go to the current model.";
+
+"此服务商已停用，请切换模型后继续。" = "Switch to a supported model to continue this conversation.";
+"累计 %@ MToken · 工具 %@ 次" = "%@ MToken · %@ tool calls";
+"上下文 %@ / %@ MToken" = "Context %@ / %@ MToken";
+"API 等值估算" = "Est. API equivalent";
+"API 等值估算 · %@" = "Est. API equivalent · %@";
+"旧版估算（未计入合计）· %@" = "Legacy estimate (excluded) · %@";
+"按已知 API 单价估算，订阅也按同款模型折算。实际费用以账单为准。" = "Estimates use published API rates, including for subscriptions. See your provider’s bill for actual charges.";
+"1 MToken = 100 万 Token。仅统计保留对话的新主模型回复，不含导入历史、验证、压缩和独立审核。" = "1 MToken = 1 million tokens. Only new main-model replies in saved chats count. Imports, verification, compaction and separate reviews are excluded.";
+"按项目查看任务和用量。用量以 MToken 显示，API 等值费用按币种分别估算。" = "View tasks and usage by project. Usage is shown in MToken, with API-equivalent estimates by currency.";
+"命令明细与网页检索" = "Commands and web lookups";
+"展开工具步骤查看命令、审批方式和耗时。请求批准时，公开网页检索每轮只问一次。" = "Expand tool steps to see commands, approvals and timing. Ask for approval prompts only once per turn for public web lookups.";
+"按项目启用扩展" = "Enable extensions by project";
+"可为每个插件和 MCP 服务指定项目。新导入的可执行扩展默认停用。" = "Choose projects for each plugin and MCP server. Newly imported executable extensions start disabled.";
+"模型连接范围" = "Supported providers";
+"支持 OpenAI、Gemini、Claude、Kimi、DeepSeek、GLM 和 MiniMax。其他服务商的旧对话可换模型继续。" = "Use OpenAI, Gemini, Claude, Kimi, DeepSeek, GLM or MiniMax. Switch models to continue older chats from other providers.";
+"确认移除项目后，会同时删除关联对话和草稿。保留本地文件和 Git 工作树。" = "Removing a project permanently deletes its chats and drafts after confirmation. Local files and Git worktrees are kept.";

@@ -109,7 +109,10 @@ final class WindowCornerTests: XCTestCase {
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main).visibleFrame
         let frame = CGRect(x: screen.minX, y: screen.minY, width: 760, height: 560)
-        let window = NSWindow(contentRect: frame, styleMask: [.borderless, .resizable], backing: .buffered, defer: false)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled, .fullSizeContentView, .resizable],
+                              backing: .buffered, defer: false)
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
         window.alphaValue = 0
         window.ignoresMouseEvents = true
         window.orderFront(nil)
@@ -117,6 +120,8 @@ final class WindowCornerTests: XCTestCase {
         let desktop = DesktopWindow()
         desktop.window = window
         let original = window.frame
+        let backing = window.backgroundColor
+        let opaque = window.isOpaque
         var layout = WindowLayout()
         for reduceMotion in [false, true] {
             for mini in [true, false] {
@@ -129,6 +134,9 @@ final class WindowCornerTests: XCTestCase {
                 XCTAssertEqual(window.frame, target)
                 XCTAssertEqual(window.contentMinSize, layout.minimum)
                 XCTAssertEqual(window.level, mini ? .floating : .normal)
+                XCTAssertEqual(window.backgroundColor, backing)
+                XCTAssertEqual(window.isOpaque, opaque)
+                XCTAssertTrue(window.titlebarAppearsTransparent)
             }
             XCTAssertEqual(window.frame, original)
         }
@@ -136,7 +144,7 @@ final class WindowCornerTests: XCTestCase {
 
     @MainActor
     func testOutlinesClearAllFourCornersWithoutCuttingEdges() throws {
-        for radius in [WindowCorners.sheet, WindowCorners.mini, WindowCorners.popover] {
+        for radius in [WindowCorners.sheet, WindowCorners.popover] {
             let view = Color.white.frame(width: 350, height: 390).inkOutline(radius)
             let image = try XCTUnwrap(ImageRenderer(content: view).cgImage)
             let pixels = NSBitmapImageRep(cgImage: image)
@@ -151,24 +159,26 @@ final class WindowCornerTests: XCTestCase {
     }
 
     @MainActor
-    func testMiniRestoresOriginalWindowBacking() {
-        _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 540),
-                              styleMask: [.titled, .resizable], backing: .buffered, defer: true)
-        window.backgroundColor = .blue
-        window.isOpaque = true
-        window.titlebarAppearsTransparent = false
-        let desktop = DesktopWindow()
-        desktop.window = window
-        desktop.setMiniBacking(true)
-        desktop.setMiniBacking(true)
-        XCTAssertFalse(window.isOpaque)
-        XCTAssertEqual(window.backgroundColor.alphaComponent, 0)
-        XCTAssertTrue(window.titlebarAppearsTransparent)
-        desktop.setMiniBacking(false)
-        XCTAssertTrue(window.isOpaque)
-        XCTAssertEqual(window.backgroundColor, .blue)
-        XCTAssertFalse(window.titlebarAppearsTransparent)
+    func testMiniFillsNativeMaskWithoutAnExtraRim() throws {
+        // Before AppKit clips the window, SwiftUI must fill each corner uniformly.
+        for scheme in [ColorScheme.light, .dark] {
+            for glass in [true, false] {
+                let view = Color.black.frame(width: 350, height: 390)
+                    .windowSurface(mini: true)
+                    .environment(\.inkPalette, Palette(scheme, accent: .clay, glass: glass))
+                let renderer = ImageRenderer(content: view)
+                renderer.scale = 2
+                let pixels = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+                let right = pixels.pixelsWide - 1, bottom = pixels.pixelsHigh - 1
+                for i in 0..<48 {
+                    for (x, y) in [(i, i), (right - i, i), (i, bottom - i), (right - i, bottom - i)] {
+                        let color = try XCTUnwrap(pixels.colorAt(x: x, y: y))
+                        XCTAssertEqual(color.alphaComponent, 1)
+                        XCTAssertEqual(color.redComponent, 0, accuracy: 0.01)
+                    }
+                }
+            }
+        }
     }
 }
 

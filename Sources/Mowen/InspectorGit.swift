@@ -18,7 +18,7 @@ struct InspectorGit: View {
         if useParent, let parent {
             VStack(alignment: .leading) {
                 Button(tr("返回项目目录")) { useParent = false; refresh() }.buttonStyle(.link)
-                Text(tr("Git 操作范围：%@", parent.path)).font(.caption).foregroundStyle(.orange)
+                Text(tr("Git 操作范围：%@", parent.path)).font(.caption).foregroundStyle(palette.warning)
                 ParentRepository(root: parent, revision: revision, review: parentReview, insert: insert)
             }.padding(.top, 8)
         } else { content }

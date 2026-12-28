@@ -112,7 +112,7 @@ struct VerifiedModels {
     }
 
     func groups(current: Service) -> [Group] {
-        let accounts = Dictionary(grouping: receipts) { Account($0.service) }
+        let accounts = Dictionary(grouping: receipts.filter { $0.service.supportedProvider }) { Account($0.service) }
         let valid = accounts.values.flatMap { rows -> [Receipt] in
             guard let first = rows.first, let active = try? fingerprint(first.service) else { return [] }
             return rows.filter { $0.fingerprint == active }
@@ -124,7 +124,7 @@ struct VerifiedModels {
                 if a.oauth != b.oauth { return a.oauth }
                 return a.account < b.account
             }
-            return Group(id: id, name: first.providerName, services: services)
+            return Group(id: id, name: ModelProviders.names[id] ?? first.providerName, services: services)
         }.sorted { a, b in
             if a.id == current.providerID { return true }
             if b.id == current.providerID { return false }
@@ -133,7 +133,7 @@ struct VerifiedModels {
     }
 
     func credential(for service: Service) throws -> String {
-        guard let receipt = receipts.first(where: { $0.service == service }) else { return "" }
+        guard service.supportedProvider, let receipt = receipts.first(where: { $0.service == service }) else { return "" }
         let token = try service.oauth ? "oauth" : readKey(service.account)
         return try fingerprint(service, key: token) == receipt.fingerprint ? token : ""
     }

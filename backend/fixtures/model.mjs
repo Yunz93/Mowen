@@ -1,6 +1,23 @@
 // SPDX-License-Identifier: MPL-2.0
 // Test-only provider. Pi itself runs unmodified, including its tool loop and extensions.
 import { writeFileSync, appendFileSync } from "node:fs";
+import https from "node:https";
+import {syncBuiltinESMExports} from "node:module";
+import {Readable} from "node:stream";
+// Intercept the dedicated reader at the transport boundary. Never contact a public site in CI.
+https.get = (url, options, respond) => {
+    if (!["www.bing.com","example.com"].includes(url.hostname) || options.method !== "GET")
+        throw Error("Unexpected web request");
+    appendFileSync("web.log",url.hostname+"\n");
+    const search = url.hostname === "www.bing.com";
+    const response = Readable.from([Buffer.from(search ?
+        "<rss><channel><item><title>SwiftUI</title><link>https://example.com/</link></item></channel></rss>" : "PUBLIC_FIXTURE_OK")]);
+    response.headers = {"content-type":search ? "application/rss+xml" : "text/plain"};
+    response.statusCode = 200;
+    queueMicrotask(() => respond(response));
+    return response;
+};
+syncBuiltinESMExports();
 appendFileSync("workers.log",process.pid+"\n");
 globalThis.fetch = async (url, init) => {
     if (!["https://mowen.invalid/v1/chat/completions","https://api.openai.com/v1/chat/completions"].includes(String(url)) || init.redirect !== "error")
@@ -14,9 +31,11 @@ globalThis.fetch = async (url, init) => {
     const read = text.includes("request-read");
     const shell = text.includes("request-bash");
     const list = text.includes("request-list");
-    const call = !result && (read || shell || list || text.includes("request-write"));
+    const web = text.includes("request-web-pair");
+    const call = !result && (read || shell || list || web || text.includes("request-write"));
     const command = text.includes("external") ? "cat ../external"
-        : text.includes("network") ? "curl https://mowen.invalid/"
+        : text.includes("network") ? "curl -T sample.txt https://mowen.invalid/"
+        : text.includes("private-host") ? "curl https://127.0.0.1/"
         : text.includes("danger") ? "ls && rm sample.txt"
         : text.includes("pipeline") ? `cd "${process.cwd()}" && grep -En 'allow(ed)?|LOCAL_OK' sample.txt 2>/dev/null | wc -l; grep -En 'allow|LOCAL_OK' sample.txt | head -5;`
         : text.includes("build") ? "npm run build"
@@ -38,7 +57,12 @@ globalThis.fetch = async (url, init) => {
         }
         send({role:"assistant"});
         if (review) send({content:text.includes("uncertain") ? "ALLOW?" : "ALLOW"});
-        else if (call) {
+        else if (call && web) {
+            send({tool_calls:[
+                {index:0,id:"web1",type:"function",function:{name:"mowen_web",arguments:JSON.stringify({target:"SwiftUI"})}},
+                {index:1,id:"web2",type:"function",function:{name:"bash",arguments:JSON.stringify({command:"curl -sL https://example.com/"})}}
+            ]});
+        } else if (call) {
             send({tool_calls:[{index:0,id:"w1",type:"function",
                 function:tool}]});
         } else {

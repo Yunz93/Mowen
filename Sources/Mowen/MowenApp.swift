@@ -183,7 +183,7 @@ struct ChatWindow: View {
             recovery.edits.contains { $0.original.root.path == chat.workspace } ||
             recovery.rules.contains { $0.root.path == chat.workspace }
     }
-    private var groups: [HistorySection] { HistorySection.group(store.library.chats) }
+    private var groups: [HistorySection] { HistorySection.group(recovery.history(in: store.library)) }
     private var ordered: [Conversation] { groups.flatMap(\.chats) }
     private var buttonSize: CGFloat { mini ? 27 : 34 }
 
@@ -243,10 +243,7 @@ struct ChatWindow: View {
             }
         }
         .windowViewport(windowChange, layout: layout)
-        .background {
-            WindowBackdrop(surface: mini ? .mini : .main)
-        }
-        .inkOutline(mini ? WindowCorners.mini : 0)
+        .windowSurface(mini: mini)
         .ignoresSafeArea(.container, edges: .top)
         .background(WindowAnchor(desktop: desktop).frame(width: 0, height: 0))
         // A click can precede window attachment when reopening a closed scene.
@@ -261,7 +258,11 @@ struct ChatWindow: View {
         .onChange(of: recovery) { _, value in
             if restored { writer.schedule(value, to: recoveryURL) { warning = tr("草稿保存失败，请检查磁盘空间。") } }
         }
-        .onChange(of: store.library.chats.map(\.id)) { sessions.prune(store.library.chats) }
+        .onChange(of: store.library.chats.map(\.id)) { _, ids in
+            let retained = Set(ids)
+            drafts = drafts.filter { retained.contains($0.key) }
+            sessions.prune(store.library.chats)
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
             sessions.prune([])
         }
@@ -338,7 +339,7 @@ struct ChatWindow: View {
             }) {
                 Text(verbatim: item.title).font(.inkTitle(14))
                 if recovery.edits.contains(where: { $0.chat == item.id }) || recovery.rules.contains(where: { $0.chat == item.id }) {
-                    Text(tr("此对话有未保存的文件，删除后草稿也会丢失。")).foregroundStyle(.orange)
+                    Text(tr("此对话有未保存的文件，删除后草稿也会丢失。")).foregroundStyle(palette.warning)
                 }
                 Text(tr("本机上的消息和附件将被删除。工具已写入的文件会保留。"))
                     .foregroundStyle(palette.muted)
@@ -540,7 +541,7 @@ struct ChatWindow: View {
 
     @ViewBuilder private var header: some View {
         if mini {
-            MiniWindowHeader(title: chat.title) { tools }
+            MiniWindowHeader(title: chat.isEmptyComposer ? store.library.currentProject?.name ?? tr("墨问") : chat.title) { tools }
         } else {
             HStack(spacing: 10) {
                 if folded {
@@ -551,11 +552,15 @@ struct ChatWindow: View {
                         .lineLimit(1).truncationMode(.middle).frame(maxWidth: 138, alignment: .leading)
                         .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(palette.muted).help(chat.workspace ?? project.directory)
-                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(palette.muted)
+                    if !chat.isEmptyComposer {
+                        Image(systemName: "chevron.right").font(.caption2).foregroundStyle(palette.muted)
+                    }
                 }
-                Text(verbatim: chat.title)
-                    .font(.inkTitle(16)).lineLimit(1).truncationMode(.middle)
-                    .help(chat.title).allowsHitTesting(false)
+                if !chat.isEmptyComposer {
+                    Text(verbatim: chat.title)
+                        .font(.inkTitle(16)).lineLimit(1).truncationMode(.middle)
+                        .help(chat.title).allowsHitTesting(false)
+                }
                 Spacer(minLength: 18)
                 tools.fixedSize().glassToolbar().foregroundStyle(palette.muted).tint(palette.muted)
             }
@@ -594,12 +599,16 @@ struct ChatWindow: View {
                 }
                 Button(tr("任务与用量")) { panel = .activity }
                 if let usage = chat.usage {
-                    Text(tr("累计 %@ tokens · 工具 %@ 次", String(usage.tokens), String(usage.calls)))
-                    if let context = usage.context { Text(tr("上下文 %@ / %@", String(context), String(usage.window))) }
-                    if let cost = usage.cost { Text(String(format: tr("预估费用 $%.5f"), cost)) }
+                    Text(tr("累计 %@ MToken · 工具 %@ 次", ModelUsage.millions(usage.tokens), String(usage.calls)))
+                    if let context = usage.context {
+                        Text(tr("上下文 %@ / %@ MToken", ModelUsage.millions(context), ModelUsage.millions(usage.window)))
+                    }
                     Text(tr("已压缩 %@ 次", String(usage.compactions)))
                 }
-                Button(tr("对话分支…")) { panel = .branches }
+                if let value = ModelUsage.equivalent(chat.meter ?? []) {
+                    Text(tr("API 等值估算 · %@", value))
+                }
+                if !chat.isEmptyComposer { Button(tr("对话分支…")) { panel = .branches } }
                 if chat.hasCompletedReply {
                     Button(tr("压缩上下文…")) { panel = .compactContext }.disabled(store.running(chat.id))
                     Divider()
@@ -653,7 +662,7 @@ struct ChatWindow: View {
 
     private var turnQueue: TurnQueue {
         TurnQueue(messages: chat.queued ?? [], running: store.running(chat.id),
-                  compacting: store.tools[chat.id] == "压缩上下文", steering: store.steering)
+                  compacting: store.tools[chat.id]?.name == "压缩上下文", steering: store.steering)
     }
 
     private var queueInHeader: Bool {
@@ -697,19 +706,15 @@ struct ChatWindow: View {
                     store.decide(chat: item.id, request: request.id, allow: allow, choice: choice)
                 }.id(request.id)
             } else if let tool = store.tools[item.id] {
-                let reviewing = "AI 正在审核 · "
-                let name = tool == "压缩上下文" ? tr("压缩上下文") : tool
-                let status = tool.hasPrefix(reviewing)
-                    ? tr("AI 正在审核 %@", String(tool.dropFirst(reviewing.count)))
-                    : tr("正在执行 ") + name
-                ToolProgress(status: status, compact: mini)
+                ToolProgress(tool: tool, compact: mini)
+                    .id(tool.id ?? tool.name)
             }
             if !condensed {
                 if !store.installer.ready && !store.locked {
                     Button(tr("内置引擎异常，查看详情")) { panel = .pi }.buttonStyle(.link)
                 } else if !connected && !store.locked {
-                    Button { panel = .models } label: {
-                        Label(tr("连接模型后即可发送"), systemImage: "link")
+                    Button { panel = chat.service.supportedProvider ? .models : .configuration } label: {
+                        Label(chat.service.supportedProvider ? tr("连接模型后即可发送") : tr("此服务商已停用，请切换模型后继续。"), systemImage: "link")
                     }.buttonStyle(.link)
                 }
                 if let notice = store.compactionFailures[chat.id] {
@@ -773,7 +778,7 @@ struct ChatWindow: View {
     private func withKey(_ body: (String) -> Void) {
         do {
             let key = try credential()
-            if key.isEmpty { panel = .models } else { body(key) }
+            if key.isEmpty { panel = chat.service.supportedProvider ? .models : .configuration } else { body(key) }
         } catch { warning = tr("无法读取凭据。") }
     }
 
@@ -794,6 +799,7 @@ struct ChatWindow: View {
             let key = try credential()
             guard !key.isEmpty else {
                 connected = false
+                guard chat.service.supportedProvider else { panel = .configuration; return }
                 pending = (chat.id, retry, suggestion)
                 panel = .models
                 return

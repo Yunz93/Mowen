@@ -3,6 +3,7 @@ import ChatCore
 import SwiftUI
 
 struct TurnChanges: View {
+    @Environment(\.inkPalette) private var palette
     let folder: URL
     let root: URL
     let reply: UUID
@@ -77,7 +78,7 @@ struct TurnChanges: View {
     private func details(_ report: TurnReport) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(tr("包含同期手动修改。忽略隐藏项、依赖和敏感路径。")).foregroundStyle(.secondary)
-            if report.partial { Text(tr("扫描不完整，仅展示部分变化，已禁用恢复。")).foregroundStyle(.orange) }
+            if report.partial { Text(tr("扫描不完整，仅展示部分变化，已禁用恢复。")).foregroundStyle(palette.warning) }
             if !report.copies && !report.partial {
                 Text(tr("本轮未开启检查点，仅记录文件列表。")).font(.caption).foregroundStyle(.secondary)
             }

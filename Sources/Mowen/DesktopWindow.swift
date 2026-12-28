@@ -44,25 +44,6 @@ final class DesktopWindow {
         return true
     }
 
-    private var standardBacking: (color: NSColor, opaque: Bool, transparentTitle: Bool)?
-
-    // SwiftUI clips the contents, but the window behind them must also be clear.
-    func setMiniBacking(_ mini: Bool) {
-        guard let window else { return }
-        if mini {
-            guard standardBacking == nil else { return }
-            standardBacking = (window.backgroundColor, window.isOpaque, window.titlebarAppearsTransparent)
-            window.isOpaque = false
-            window.backgroundColor = .clear
-            window.titlebarAppearsTransparent = true
-        } else if let saved = standardBacking {
-            window.backgroundColor = saved.color
-            window.isOpaque = saved.opaque
-            window.titlebarAppearsTransparent = saved.transparentTitle
-            standardBacking = nil
-        }
-    }
-
     func transitionInspector(reduceMotion: Bool, change: () -> Void) {
         if !reduceMotion { crossfade(duration: 0.15) }
         var transaction = Transaction(animation: nil)
@@ -82,7 +63,6 @@ final class DesktopWindow {
 
     func apply(_ layout: WindowLayout, change: WindowTransition, pinned: Bool, afterResize: @escaping () -> Void) {
         if change.animated { crossfade(duration: WindowTransition.duration * 0.65) }
-        setMiniBacking(layout.isMini)
         window?.level = layout.isMini && pinned ? .floating : .normal
         // Let SwiftUI install the fixed viewport before the first resize notification.
         DispatchQueue.main.async { [weak window] in

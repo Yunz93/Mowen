@@ -30,14 +30,14 @@ package final class ChatStore {
     }
 
     package func checkLogin(_ service: Service) async {
-        guard let catalog = service.catalog, catalog.oauth, oauthSessions[catalog.provider] == nil else { return }
+        guard service.supportedProvider, let catalog = service.catalog, catalog.oauth, oauthSessions[catalog.provider] == nil else { return }
         guard let list = try? await installer.catalog(), !Task.isCancelled,
               oauthSessions[catalog.provider] == nil else { return }
         oauthSessions[catalog.provider] = list.providers.contains { $0.id == catalog.provider && $0.signed }
     }
 
     package private(set) var approvals: [UUID: ToolRequest] = [:]
-    package private(set) var tools: [UUID: String] = [:]
+    package private(set) var tools: [UUID: ToolActivity] = [:]
     package private(set) var steering: Set<UUID> = []
     package var busy: Bool { !active.isEmpty }
     private let backend = Bridge()
@@ -186,6 +186,7 @@ package final class ChatStore {
 
     // Uses a separate Rust run so verification cannot mutate the active conversation.
     package func verify(_ service: Service, key: String) async throws {
+        guard service.supportedProvider else { throw SetupError("此服务商已停用，请切换模型后继续。") }
         let id = UUID()
         defer { _ = try? backend.call(Command(op: "cancelverification", id: id)) }
         var command = Command(op: "verify", id: id, service: service, key: key)
@@ -212,6 +213,12 @@ package final class ChatStore {
     @discardableResult
     private func dispatch(_ command: Command) -> Bool {
         guard !locked else { return false }
+        // History stays readable. No keyed operation (including retry, queue
+        // resume, delegation and compaction) may reuse a retired provider.
+        if command.key != nil && !library.current.service.supportedProvider {
+            commandError = "此服务商已停用，请切换模型后继续。"
+            return false
+        }
         do {
             let response = try backend.call(command)
             if let error = response.error { commandError = error; return false }

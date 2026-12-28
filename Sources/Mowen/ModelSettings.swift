@@ -68,12 +68,7 @@ extension Service {
 
     var providerID: String {
         if let catalog { return catalog.provider }
-        switch Provider.matching(self) {
-        case .deepSeek: return "deepseek"
-        case .openAI: return "openai"
-        case .gemini: return "google"
-        case .custom: return endpoint
-        }
+        return ModelProviders.legacyID(endpoint) ?? endpoint
     }
 }
 
@@ -110,18 +105,18 @@ struct ConnectionProvider: Identifiable {
                 return login.id
             }
         }
-        return choices.first(where: { $0.id == current })?.id ?? choices.first?.id ?? "custom-https"
+        return choices.first(where: { $0.id == current })?.id ?? choices.first?.id ?? ""
     }
 
     static func list(_ catalog: PiCatalog, saved: [Service]) -> [ConnectionProvider] {
-        var providers = catalog.providers.filter { $0.apiKey || $0.oauth }.map { vendor in
-            ConnectionProvider(id: vendor.id, name: vendor.name, vendor: vendor,
+        var providers = catalog.providers.filter { ModelProviders.supports($0.id) && ($0.apiKey || $0.oauth) }.map { vendor in
+            ConnectionProvider(id: vendor.id, name: ModelProviders.names[vendor.id] ?? vendor.name, vendor: vendor,
                                preset: Provider.allCases.first { $0.service.providerID == vendor.id }, endpoint: nil)
         }
         // Keep existing Chat Completions credentials scoped to the original URL.
         // They must never be silently transferred to a Pi provider.
         var endpoints = Set<String>()
-        for service in saved where service.catalog == nil && service.url != nil && endpoints.insert(service.endpoint).inserted {
+        for service in saved where service.catalog == nil && service.supportedProvider && endpoints.insert(service.endpoint).inserted {
             let preset = Provider.matching(service)
             if let index = providers.firstIndex(where: { $0.id == service.providerID }) {
                 let item = providers[index]
@@ -133,8 +128,6 @@ struct ConnectionProvider: Identifiable {
             }
         }
         providers.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        providers.append(ConnectionProvider(id: "custom-https", name: tr("自定义服务"), vendor: nil,
-                                            preset: .custom, endpoint: ""))
         return providers
     }
 }

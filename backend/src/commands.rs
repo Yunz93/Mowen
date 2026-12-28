@@ -136,7 +136,7 @@ pub(super) enum Command {
 impl Backend {
     pub(super) fn execute(&mut self, command: Command) -> Result<Value> {
         let current = self.library.selected;
-        let mut deleted = None;
+        let mut deleted = Vec::new();
         let mut dirty = HashSet::from([current]);
         let mut revoke = None;
         let mut grant = None;
@@ -147,7 +147,7 @@ impl Backend {
             Command::Pin { id } | Command::Rename { id, .. } | Command::Stop { id } => {
                 dirty.insert(*id);
             }
-            Command::RemoveProject { id } | Command::TrustProject { id, .. } => {
+            Command::TrustProject { id, .. } => {
                 dirty.extend(
                     self.library
                         .chats
@@ -519,22 +519,35 @@ impl Backend {
                 {
                     return Err("请先停止该项目中运行的对话。");
                 }
-                if !self.library.projects.iter().any(|p| p.id == id) {
-                    return Err("项目不存在。");
-                }
-                removed_project = Some(id);
-                revoke = Some(id);
-                self.library.projects.retain(|p| p.id != id);
-                for chat in self
+                let index = self
                     .library
-                    .chats
-                    .iter_mut()
-                    .filter(|c| c.project == Some(id))
+                    .projects
+                    .iter()
+                    .position(|p| p.id == id)
+                    .ok_or("项目不存在。")?;
+                let project = self.library.projects.remove(index);
+                revoke = Some(id);
+                // Move, rather than clone, potentially large transcripts. Retain their
+                // positions until the project header and all message rows commit.
+                let mut removed = Vec::new();
+                for (pos, chat) in std::mem::take(&mut self.library.chats)
+                    .into_iter()
+                    .enumerate()
                 {
-                    self.slots.remove(&chat.id);
-                    self.full_access.remove(&chat.id);
-                    chat.project = None;
+                    if chat.project == Some(id) {
+                        deleted.push(chat.id);
+                        self.slots.remove(&chat.id);
+                        self.full_access.remove(&chat.id);
+                        removed.push((pos, chat));
+                    } else {
+                        self.library.chats.push(chat);
+                    }
                 }
+                let needs_composer = self.library.chats.is_empty();
+                if let Some((_, selected)) = removed.iter().find(|(_, c)| c.id == current) {
+                    self.select_after_deletion(selected.service.clone());
+                }
+                removed_project = Some((index, project, removed, needs_composer));
             }
             Command::Project => {
                 let chat = self.library.chat(current)?;
@@ -660,7 +673,7 @@ impl Backend {
                     self.library.chats.push(new_chat);
                 }
                 self.changed = Some(dirty);
-                self.save(None);
+                self.save(&[]);
                 if let Some(error) = self.storage_error {
                     if is_new {
                         self.library.chats.retain(|c| c.id != id);
@@ -703,7 +716,7 @@ impl Backend {
                 }
             }
             Command::Delete { id } => {
-                deleted = Some(id);
+                deleted.push(id);
                 self.full_access.remove(&id);
                 let chat = self.library.chat(id)?;
                 let service = chat.service.clone();
@@ -713,10 +726,8 @@ impl Backend {
                 self.cancel(id);
                 self.failures.remove(&id);
                 self.library.chats.retain(|c| c.id != id);
-                if self.library.chats.is_empty() {
-                    self.library.create(service);
-                } else if current == id {
-                    self.library.selected = self.library.chats[0].id;
+                if current == id {
+                    self.select_after_deletion(service);
                 }
             }
             Command::Stop { id } => {
@@ -746,14 +757,32 @@ impl Backend {
                 .open(marker)
                 .and_then(|f| f.sync_all());
         }
-        self.save(deleted);
+        self.save(&deleted);
+        let committed = self.storage_error.is_none();
         if let Some(id) = added.filter(|_| self.storage_error.is_some()) {
             self.library.projects.retain(|p| p.id != id);
             self.library.chats.retain(|c| c.project != Some(id));
             self.library.selected = current;
         }
-        if let Some(id) = removed_project.filter(|_| self.storage_error.is_none()) {
-            if changes::remove_project(self.file.parent().unwrap(), id).is_err() {
+        if let Some((index, mut project, removed, needs_composer)) = removed_project {
+            if self.storage_error.is_some() {
+                // Keep the conversations and drafts reachable if SQLite rolled back.
+                // Trust remains revoked, as for every failed revocation.
+                project.identity = None;
+                self.library.projects.insert(index, project);
+                if needs_composer {
+                    self.library.chats.clear();
+                }
+                for (pos, chat) in removed {
+                    self.library.chats.insert(pos, chat);
+                }
+                self.library.selected = current;
+                return Ok(self.response(true, vec![]));
+            }
+            for id in &deleted {
+                self.failures.remove(id);
+            }
+            if changes::remove_project(self.file.parent().unwrap(), project.id).is_err() {
                 self.storage_error = Some("项目已移除，部分本地检查点未能清除。");
             }
         }
@@ -784,24 +813,49 @@ impl Backend {
                 }
             }
         }
-        if let Some(id) = deleted.filter(|_| self.storage_error.is_none()) {
-            let mut folder = self.file.parent().unwrap().to_path_buf();
-            for name in ["Agent", "sessions", &id.to_string()] {
-                folder.push(name);
-                if !folder.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-                    return Ok(self.response(true, vec![]));
-                }
-            }
-            let suffix = format!("_{id}.jsonl");
-            for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
-                if entry.file_name().to_string_lossy().ends_with(&suffix)
-                    && entry.file_type().is_ok_and(|t| t.is_file())
-                    && std::fs::remove_file(entry.path()).is_err()
-                {
+        if committed {
+            for id in deleted {
+                if self.remove_pi_history(id).is_err() {
                     self.storage_error = Some("无法清理此对话的 Pi 历史。");
                 }
             }
         }
         Ok(self.response(true, vec![]))
+    }
+
+    fn select_after_deletion(&mut self, service: Service) {
+        let chats = &self.library.chats;
+        if let Some(next) = chats
+            .iter()
+            .find(|c| !c.messages.is_empty())
+            .or(chats.first())
+        {
+            self.library.selected = next.id;
+        } else {
+            self.library.create(service);
+        }
+    }
+
+    fn remove_pi_history(&self, id: Uuid) -> std::io::Result<()> {
+        let mut folder = self.file.parent().unwrap().to_path_buf();
+        for name in ["Agent", "sessions", &id.to_string()] {
+            folder.push(name);
+            match folder.symlink_metadata() {
+                Ok(meta) if meta.is_dir() => {}
+                Ok(_) => return Err(std::io::ErrorKind::PermissionDenied.into()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(e) => return Err(e),
+            }
+        }
+        let suffix = format!("_{id}.jsonl");
+        for entry in std::fs::read_dir(&folder)? {
+            let entry = entry?;
+            if entry.file_name().to_string_lossy().ends_with(&suffix)
+                && entry.file_type()?.is_file()
+            {
+                std::fs::remove_file(entry.path())?;
+            }
+        }
+        Ok(())
     }
 }

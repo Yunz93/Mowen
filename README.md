@@ -19,7 +19,7 @@
 
 | Feature | What you can do |
 | --- | --- |
-| **[Models](https://mowen.yunz93.dev/?lang=en#models)** | Connect OpenAI, Anthropic, Google, DeepSeek or a compatible custom provider. Switch verified models and adjust thinking effort or Fast mode where available. |
+| **[Models](https://mowen.yunz93.dev/?lang=en#models)** | Connect OpenAI, Gemini, Claude, Kimi, DeepSeek, GLM or MiniMax. Switch verified models and adjust thinking effort or Fast mode where available. |
 | **[Parallel tasks](https://mowen.yunz93.dev/?lang=en#parallel)** | Ask Pi to edit files, run commands and test changes. Give separate chats their own Git worktrees, or launch a read-only subtask to investigate a question. |
 | **[Skills and tools](https://mowen.yunz93.dev/?lang=en#extensions)** | Type `@` to attach a local Agent Skill or `/` to reuse a prompt. Add Pi extensions and connect local or remote MCP servers. |
 | **[Approvals](https://mowen.yunz93.dev/?lang=en#approval)** | Decide which folders to trust. With **Approve for me**, the model reviews eligible actions. Deletion, outside access and external transfers still need your approval. |
@@ -45,7 +45,7 @@ You ask Pi to fix a sign-in issue. Halfway through, you remember that the public
 
 Turn on checkpoints **before** a task if you want to compare saved versions by turn. Review and confirm each file before restoring it.
 
-## Install v1.3.3 on macOS 14 or later
+## Install v1.3.4 on macOS 14 or later
 
 The app and disk image are signed with Developer ID but **have not been notarized by Apple**. If macOS reports malware or damage, or automatically moves Mowen to the Trash, stop and [check the warning](https://support.apple.com/en-us/102445).
 
@@ -61,15 +61,15 @@ Mowen does not automatically migrate conversations or credentials from the earli
 
 ### Connect a model and start a project
 
-1. **Connect a model.** Choose a provider in **Connect a model**, then sign in with OAuth or enter an API key. OpenAI and OpenAI Codex browser sign-in opens the authorization page automatically. Follow the prompts to return to Mowen. After sign-in, choose a model from the list and click **Verify & use**. For a new API key, click **Load models**. Custom HTTPS services must support Chat Completions and a matching models endpoint. Verification sends a short request that may incur a charge. Models saved before credential-specific verification was introduced need to be verified again.
+1. **Connect a model.** Choose a provider in **Connect a model**, then sign in with OAuth or enter an API key. OpenAI and OpenAI Codex browser sign-in opens the authorization page automatically. Follow the prompts to return to Mowen. After sign-in, choose a model from the list and click **Verify & use**. For a new API key, click **Load models**. Verification sends a short request that may incur a charge. Models saved before credential-specific verification was introduced need to be verified again.
 2. **Open a project.** Choose **New project** and select a local folder. Leave folder trust off while you explore. Use the **+** beside the project to start another conversation in the same folder.
 3. **Try a read-only task.** Select **Read only** in the tool menu and ask Pi to find the test entry point and explain how to run one test. Press **⌘ Return** to send. Use **⇧⌘I** to inspect the files it mentions.
 
 ### In the source build
 
-The first-run guide offers local Pi import, a recommended provider and API key setup. You can skip setup or go back before verification.
+The first-run guide offers local Pi import, a recommended provider and API key setup. You can skip setup or go back before verification. Existing chats and credentials are preserved. Switch to a supported model to continue a chat from a different provider or a custom endpoint.
 
-Open **Tasks and usage** with **⇧⌘J** or from the menu in Mini. Filter by project or chat, jump to a waiting approval, or stop an active task. Usage groups new primary model responses by provider and model. Estimates cover known prices only. Imported history, independent AI reviews and deleted chats are excluded.
+Open **Tasks and usage** with **⇧⌘J** or from the menu in Mini. Filter by project or chat, jump to a waiting approval, or stop an active task. Usage is grouped by provider and model in MToken (1 million tokens). [Published API rates](backend/src/pricing.mjs) provide a per-response estimate, including an API equivalent for subscriptions. USD and CNY totals are separate. Unpriced replies count toward usage only. Legacy estimates stay separate. Imported history, independent AI reviews and deleted chats are excluded.
 
 Under **Pi engine and extensions**, choose **Disabled**, **Selected projects** or **All chats** for each plugin and MCP server. Existing entries retain their previous state. New or updated executable extensions start disabled. Scope changes apply on the next turn and control loading only. Tool approvals still apply.
 
@@ -110,7 +110,7 @@ The interface switches immediately and remembers your choice. Pi uses the select
 
 Checkpoints are **off by default**. Enable them in **… → Task checkpoints** before starting a task. Use **… → Changes by turn** to inspect saved versions. Mowen stores UTF-8 text before and after edits, up to 512 KiB per copy and 8 MiB total per turn, prioritizing originals for restore. Review each file and confirm its restore separately. Restoring a newly created file moves it to the Trash. Later edits block a restore.
 
-The change list compares the project before and after a turn, so it can include manual edits. It skips hidden paths, common dependencies, links and known sensitive filenames. Scans stop at 5,000 entries. Incomplete scans disable restore. Turning checkpoints off stops new copies. Clear previous records in **… → Task checkpoints**. Removing a project also clears its reports, checkpoints and project templates.
+The change list compares the project before and after a turn, so it can include manual edits. It skips hidden paths, common dependencies, links and known sensitive filenames. Scans stop at 5,000 entries. Incomplete scans disable restore. Turning checkpoints off stops new copies. Clear previous records in **… → Task checkpoints**. Removing a project permanently deletes its chats, attachments, drafts, reports, checkpoints and project templates. Local files, Git worktrees and independent chats are preserved.
 
 </details>
 
@@ -121,9 +121,11 @@ Folder trust is opt-in. It lets Pi read, search, edit and write ordinary files w
 | Approval policy | Behavior |
 | --- | --- |
 | Ask for approval · 请求批准 | Default for new standalone chats. Trusted file operations, sandboxed queries and routine sandboxed project builds and tests run directly. You review other actions. |
-| Approve for me · 替我批准 | Default for new projects. In trusted projects, common inline Python and Node queries also run directly in a read-only sandbox. The selected model independently reviews eligible requests, which may cost extra. You approve deletions, access outside the workspace, network use, transfers, privilege changes and uncertain actions. |
+| Approve for me · 替我批准 | Default for new projects. In trusted projects, common inline Python and Node queries also run directly in a read-only sandbox. The selected model independently reviews eligible requests, which may cost extra. You approve deletions, access outside the workspace, other network use, transfers, privilege changes and uncertain actions. |
 | Full access · 完全访问 | Requires a second confirmation. Turns off tool approvals and the command sandbox for this chat. The agent can change files outside the project, delete data and use the network. High risk. |
 | Custom · 自定义 | Choose Ask every time, Ask by risk or Disable tools. Existing per-call approval settings remain under Ask every time. |
+
+In the source build, **Approve for me** and **Ask by risk** allow public web research automatically. **Ask for approval** asks once per turn, including when you decline. Bing receives search terms and the current model receives page text. Avoid private search terms. Uploads, authenticated commands and private network access still require separate approval.
 
 Full access lasts only for this chat in the current app session. Select it again to restore the previous policy. Restarting Mowen, switching models, tool modes or folders, revoking trust or removing the project clears the grant. New chats, branches and subtasks never inherit it. Chat-only mode, read-only mode and subtasks cannot enable it.
 
@@ -147,7 +149,7 @@ No global Pi or Node.js install is required. **Settings → Software Updates** c
 
 Mowen detects `~/.pi/agent` or `PI_CODING_AGENT_DIR` when available. Choose what to copy during setup or open **Pi & extensions → Engine → Sync from local Pi**. You can select another agent directory. Sync runs on demand, remembers your selection and leaves the CLI installation intact.
 
-- Import model preferences, compatible HTTPS Chat Completions endpoints, literal API keys and supported OAuth credentials. Verify the model in **Connect a model**. Either client may need a fresh login after OAuth token rotation.
+- Import model preferences, literal API keys and supported OAuth credentials for the seven supported providers. Verify the model in **Connect a model**. Either client may need a fresh login after OAuth token rotation.
 - Copy skills, prompt templates, local extensions and installed packages. New or updated plugins start disabled. Review MCP servers before syncing as they may run local commands or connect to the network.
 - Continue the active branch of a session as a standalone chat. Only completed text exchanges are copied. Sync appends matching history and keeps divergent chats, local edits and folder permissions intact.
 

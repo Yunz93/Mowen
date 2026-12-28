@@ -63,8 +63,8 @@ impl Backend {
                         }
                         continue;
                     }
-                    Ok(Event::Tool(name)) => {
-                        run.tool = name;
+                    Ok(Event::Tool(activity)) => {
+                        run.tool = activity;
                         continue;
                     }
                     Ok(Event::End(r)) => r,
@@ -127,7 +127,7 @@ impl Backend {
             for (_, id) in idle.into_iter().rev().skip(3) {
                 self.slots.remove(&id);
             }
-            self.save(None);
+            self.save(&[]);
         }
         let mut result = self.response(snapshot, if snapshot { vec![] } else { updates });
         // Snapshots already carry the totals. Idle ticks need no library scan.
@@ -158,7 +158,7 @@ impl Backend {
         value["tools"] = json!(self
             .runs
             .iter()
-            .filter(|(_, r)| !r.tool.is_empty())
+            .filter(|(_, r)| !r.tool.name.is_empty())
             .map(|(id, r)| (id, &r.tool))
             .collect::<HashMap<_, _>>());
         if snapshot {

@@ -32,7 +32,8 @@ final class LocalPiTests: XCTestCase {
         let original = try source.data("auth.json")
         let index = try source.scan()
         XCTAssertTrue(source.detected)
-        XCTAssertEqual(index.items.count, 5)
+        XCTAssertEqual(index.items.count, 3)
+        XCTAssertFalse(index.items.contains { $0.key == "other" })
         XCTAssertFalse(String(describing: index).contains("fake-"))
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.installer.agent.appendingPathComponent("auth.json").path))
         var keys = [String: String]()
@@ -48,7 +49,7 @@ final class LocalPiTests: XCTestCase {
             XCTAssertFalse(second)
         }
         XCTAssertEqual(keys["pi:deepseek"], "fake-secret")
-        XCTAssertEqual(keys["https://local.invalid/v1/chat/completions"], "fake-other")
+        XCTAssertNil(keys["https://local.invalid/v1/chat/completions"])
         XCTAssertEqual(try source.data("auth.json"), original)
         let state = try PiSyncState.read(store.installer)
         XCTAssertEqual(state.preference?.thinking, .high)
@@ -182,17 +183,18 @@ final class LocalPiTests: XCTestCase {
     @MainActor
     func testCredentialScopesAndChangedMCPRequireReview() async throws {
         let store = ChatStore(directory: destination, runtime: folder)
-        try write(#"{"providers":{"custom":{"api":"openai-completions","baseUrl":"https://one.invalid/v1"}}}"#, "models.json")
-        try write(#"{"custom":{"type":"api_key","key":"demo-token"}}"#, "auth.json")
+        try write(#"{"providers":{"openai":{"api":"openai-completions","baseUrl":"https://api.openai.com/v1"}}}"#, "models.json")
+        try write(#"{"openai":{"type":"api_key","key":"demo-token"}}"#, "auth.json")
         try write(#"{"mcpServers":{"server":{"command":"first"}}}"#, "mcp.json")
         let index = try source.scan()
         var keys: [String: String] = [:]
         let sync = LocalPiSync(source, store: store, readKey: { keys[$0] ?? "" }, saveKey: { keys[$1] = $0 })
         let credential = try XCTUnwrap(index.items.first { $0.kind == .credential })
         _ = try await sync.apply(credential, catalog: nil)
-        XCTAssertEqual(keys, ["https://one.invalid/v1/chat/completions": "demo-token"])
-        try write(#"{"providers":{"custom":{"api":"openai-completions","baseUrl":"https://two.invalid/v1"}}}"#, "models.json")
+        XCTAssertEqual(keys, ["https://api.openai.com/v1/chat/completions": "demo-token"])
+        try write(#"{"providers":{"openai":{"api":"openai-completions","baseUrl":"https://two.invalid/v1"}}}"#, "models.json")
         do { _ = try await sync.apply(credential, catalog: nil); XCTFail("changed endpoint") } catch {}
+        XCTAssertFalse(try source.scan().items.contains { $0.kind == .credential || $0.kind == .models })
         XCTAssertEqual(keys.count, 1)
         let server = try XCTUnwrap(index.items.first { $0.kind == .mcp })
         try write(#"{"mcpServers":{"server":{"command":"second"}}}"#, "mcp.json")

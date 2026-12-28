@@ -73,8 +73,9 @@ final class ModelDirectoryTests: XCTestCase {
         let login = PiCatalog.Vendor(id: "openai-codex", name: "OpenAI Codex", oauth: true, apiKey: false, signed: false)
         let key = PiCatalog.Vendor(id: "deepseek", name: "DeepSeek", oauth: false, apiKey: true, signed: false)
         let signed = PiCatalog.Vendor(id: "anthropic", name: "Anthropic", oauth: true, apiKey: true, signed: true)
-        let catalog = PiCatalog(providers: [login, both, key, signed])
-        let choices = ConnectionProvider.list(catalog, saved: Service.presets + Service.presets)
+        let removed = PiCatalog.Vendor(id: "openrouter", name: "Other", oauth: true, apiKey: true, signed: true)
+        let catalog = PiCatalog(providers: [login, both, key, signed, removed])
+        let choices = ConnectionProvider.list(catalog, saved: Service.presets + Service.presets + [Service(endpoint: "https://api.openai.com.other.invalid/v1/chat/completions", model: "x")])
         XCTAssertEqual(ConnectionProvider.suggested(choices, current: key.id, imported: login.id, onboarding: true), login.id)
         XCTAssertEqual(ConnectionProvider.suggested(choices, current: key.id, imported: nil, onboarding: true), signed.id)
         XCTAssertEqual(ConnectionProvider.suggested(choices, current: key.id, imported: login.id, onboarding: false), key.id)
@@ -85,7 +86,7 @@ final class ModelDirectoryTests: XCTestCase {
         XCTAssertEqual(choices.first { $0.id == login.id }?.methods, [.oauth])
         XCTAssertEqual(choices.first { $0.id == key.id }?.methods, [.apiKey, .compatible])
         XCTAssertEqual(choices.first { $0.id == signed.id }?.methods, [.oauth, .apiKey])
-        XCTAssertEqual(choices.last?.methods, [.compatible])
+        XCTAssertEqual(Set(choices.map(\.id)), ["openai", "openai-codex", "deepseek", "anthropic", "google"])
         XCTAssertEqual(choices.first { $0.id == "openai" }?.preferred(for: Service.presets[1]), .compatible)
     }
 
@@ -173,7 +174,10 @@ extension ModelDirectoryTests {
         try access.record(service, name: "OpenAI", verifiedWith: original)
         try access.record(custom, name: "Other", verifiedWith: XCTUnwrap(access.fingerprint(custom)))
         let reopened = VerifiedModels(store.installer, readKey: { keys[$0] ?? "" })
-        XCTAssertEqual(reopened.groups(current: custom).map(\.services), [[custom], [service, other]])
+        XCTAssertEqual(reopened.groups(current: custom).map(\.services), [[service, other]])
+        XCTAssertFalse(reopened.allows(custom))
+        XCTAssertEqual(try reopened.credential(for: custom), "")
+        XCTAssertEqual(keys[custom.account], "custom-test-key")
         XCTAssertEqual(try reopened.credential(for: service), keys[service.account])
         access.handleDenial("没有模型访问权限。", for: service)
         XCTAssertFalse(access.allows(service))
@@ -184,7 +188,7 @@ extension ModelDirectoryTests {
         keys[service.account] = "replacement"
         XCTAssertThrowsError(try access.record(other, name: "OpenAI", verifiedWith: original))
         XCTAssertFalse(access.allows(service))
-        XCTAssertEqual(access.groups(current: service).map(\.services), [[custom]])
+        XCTAssertEqual(access.groups(current: service).map(\.services), [])
         try access.record(other, name: "OpenAI", verifiedWith: XCTUnwrap(access.fingerprint(other)))
         XCTAssertFalse(access.allows(service))
         keys.removeValue(forKey: custom.account)
@@ -232,7 +236,7 @@ extension ModelDirectoryTests {
         defer { store.shutdown() }
         let luna = model("gpt-5.6-luna", oauth: false)
         let sol = model("gpt-5.6-sol", oauth: false)
-        let other = Service(endpoint: "https://other.invalid/v1/chat/completions", model: luna.model)
+        let other = Service(endpoint: Service.presets[0].endpoint, model: luna.model)
         let access = VerifiedModels(store.installer, readKey: { _ in "temporary-test-key" })
         for item in [luna, sol, other] {
             try access.record(item, name: item.providerID, verifiedWith: XCTUnwrap(access.fingerprint(item)))

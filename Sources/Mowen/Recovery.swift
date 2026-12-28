@@ -19,6 +19,16 @@ struct RecoveryState: Codable, Equatable, Sendable {
     var rules: [Rules] = []
     var hasChanges: Bool { !edits.isEmpty || !rules.isEmpty }
 
+    func history(in library: Library) -> [Conversation] {
+        var retained = Set(edits.map(\.chat))
+        retained.formUnion(rules.map(\.chat))
+        retained.formUnion(library.chats.compactMap(\.supervisor))
+        retained.formUnion(library.chats.compactMap(\.parent))
+        return library.chats.filter {
+            !$0.isEmptyComposer || drafts[$0.id]?.empty == false || retained.contains($0.id)
+        }
+    }
+
     func save(to url: URL) throws {
         let fm = FileManager.default
         if !hasChanges && drafts.isEmpty {

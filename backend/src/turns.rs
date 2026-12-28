@@ -27,7 +27,7 @@ impl Backend {
                 rx,
                 pending: None,
                 compact: false,
-                tool: String::new(),
+                tool: Default::default(),
             },
         ));
         Ok(json!({"verified":false}))
@@ -164,10 +164,13 @@ impl Backend {
                 rx,
                 pending: None,
                 compact,
-                tool: if compact {
-                    "压缩上下文".into()
-                } else {
-                    String::new()
+                tool: transport::ToolActivity {
+                    name: if compact {
+                        "压缩上下文".into()
+                    } else {
+                        String::new()
+                    },
+                    ..Default::default()
                 },
             },
         );

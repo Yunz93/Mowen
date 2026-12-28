@@ -96,10 +96,14 @@ package struct PiRuntime {
     }
 
     package func catalog() async throws -> PiCatalog {
-        try JSONDecoder().decode(PiCatalog.self, from: await run("catalog"))
+        let catalog = try JSONDecoder().decode(PiCatalog.self, from: await run("catalog"))
+        return PiCatalog(providers: catalog.providers.filter { ModelProviders.supports($0.id) })
     }
 
     package func availableModels(provider: String, oauth: Bool, key: String, endpoint: String? = nil) async throws -> [PiCatalog.Entry] {
+        guard endpoint.map({ ModelProviders.legacyID($0) != nil }) ?? ModelProviders.supports(provider) else {
+            throw SetupError("此服务商已停用，请切换模型后继续。")
+        }
         struct Input: Encodable { let key: String; let oauth: Bool; let endpoint: String? }
         struct Result: Decodable { let error: String?; let models: [PiCatalog.Entry]? }
         let input = try JSONEncoder().encode(Input(key: oauth ? "" : key, oauth: oauth, endpoint: endpoint))

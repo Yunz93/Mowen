@@ -23,6 +23,7 @@ struct ModelConfiguration: View {
         if group == nil { provider = groups.first?.id ?? "" }
         notice = !groups.isEmpty && !groups.contains { $0.services.contains(chat.service) }
             ? "当前模型尚未验证或授权已失效。请选择可用模型或重新连接。" : nil
+        if !chat.service.supportedProvider { notice = "此服务商已停用，请切换模型后继续。" }
         loaded = true
     }
 

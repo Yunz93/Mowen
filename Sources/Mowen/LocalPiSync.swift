@@ -8,20 +8,20 @@ struct PiPreference: Codable, Equatable {
     let thinking: Thinking?
 
     init?(settings: LocalPi.Object) {
-        guard let id = settings["defaultProvider"] as? String, !id.isEmpty,
+        guard let id = settings["defaultProvider"] as? String, ModelProviders.supports(id),
               let model = settings["defaultModel"] as? String, !model.isEmpty else { return nil }
         provider = id
         self.model = model
         thinking = (settings["defaultThinkingLevel"] as? String).flatMap(Thinking.init)
     }
 
-    static func compatible(_ value: LocalPi.Object) -> Service? {
+    static func compatible(_ id: String, _ value: LocalPi.Object) -> Service? {
         guard value["api"] as? String == "openai-completions",
               var url = value["baseUrl"] as? String, !url.isEmpty else { return nil }
         if url.hasSuffix("/") { url.removeLast() }
         if !url.hasSuffix("/chat/completions") { url += "/chat/completions" }
         let service = Service(endpoint: url, model: "")
-        return service.url == nil ? nil : service
+        return ModelProviders.legacyID(url) == id ? service : nil
     }
 }
 
@@ -31,8 +31,9 @@ struct PiSyncState: Codable {
     var endpoints: [String: Service] = [:]
     var digests: [String: String] = [:]
     var preferredID: String? {
-        guard let id = preference?.provider else { return nil }
-        return endpoints[id]?.providerID ?? id
+        guard let id = preference?.provider, ModelProviders.supports(id) else { return nil }
+        if let endpoint = endpoints[id], ModelProviders.legacyID(endpoint.endpoint) != id { return nil }
+        return id
     }
 
     static func file(_ runtime: PiRuntime) -> URL { runtime.parent.appendingPathComponent("local-pi-sync.json") }
@@ -106,7 +107,7 @@ final class LocalPiSync {
         }
         func custom() throws -> LocalPi.Object {
             guard let config = (try source.json("models.json")["providers"] as? [String: LocalPi.Object])?[item.key],
-                  let service = PiPreference.compatible(config), service.endpoint == item.detail else { throw invalid }
+                  let service = PiPreference.compatible(item.key, config), service.endpoint == item.detail else { throw invalid }
             state.endpoints[item.key] = service
             return config
         }
@@ -123,6 +124,7 @@ final class LocalPiSync {
                 state.preference = preference
             }
         case .credential:
+            guard ModelProviders.supports(item.key) else { throw invalid }
             var account = "pi:" + item.key
             let login: LocalPi.Object
             if item.path == "models.json" {
@@ -136,7 +138,9 @@ final class LocalPiSync {
                 }
                 account = item.detail
             } else {
-                guard let stored = try source.json(item.path)[item.key] as? LocalPi.Object,
+                guard item.path == "auth.json",
+                      try !source.exists("models.json") || (source.json("models.json")["providers"] as? LocalPi.Object)?[item.key] == nil,
+                      let stored = try source.json(item.path)[item.key] as? LocalPi.Object,
                       let vendor = catalog?.providers.first(where: { $0.id == item.key }),
                       (stored["type"] as? String == "oauth" ? vendor.oauth : vendor.apiKey) else { throw invalid }
                 login = stored

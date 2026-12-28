@@ -41,6 +41,14 @@ final class BridgeTests: XCTestCase {
         let restored = ChatStore(directory: directory)
         XCTAssertEqual(restored.library.selected, first)
         XCTAssertEqual(restored.library.current.messages, messages)
+        XCTAssertFalse(restored.send(text: "continue", images: [], key: "fake"))
+        restored.retry(key: "fake")
+        restored.resume(key: "fake")
+        XCTAssertFalse(restored.delegate("task", key: "fake"))
+        XCTAssertFalse(restored.busy)
+        XCTAssertEqual(restored.library.current.messages, messages)
+        XCTAssertTrue(restored.configure(Service.presets[1]))
+        XCTAssertEqual(restored.library.current.messages, messages)
         restored.delete(first)
         XCTAssertEqual(restored.library.selected, second)
         restored.delete(second)
@@ -66,6 +74,7 @@ final class BridgeTests: XCTestCase {
             store.configure(Service(endpoint: url, model: "test"))
             XCTAssertEqual(store.library.current.service, local)
         }
+        XCTAssertTrue(store.configure(Service.presets[0]))
         XCTAssertFalse(store.send(text: " ", images: [], key: "key"))
         XCTAssertFalse(store.send(text: "hi", images: [], key: "a\nb"))
         XCTAssertFalse(store.send(text: "hi", images: [Data()], key: "key"))
@@ -74,8 +83,7 @@ final class BridgeTests: XCTestCase {
 
     @MainActor
     func testStopRetryAndErrorPolling() async throws {
-        let store = ChatStore(directory: directory)
-        store.configure(local)
+        let store = ChatStore(directory: directory, runtime: directory.appendingPathComponent("no-runtime"))
         let id = store.library.selected
         XCTAssertTrue(store.send(text: "hi", images: [Data([42])], key: "private-test-key"))
         XCTAssertTrue(store.running(id))

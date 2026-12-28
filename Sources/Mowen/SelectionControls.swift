@@ -59,6 +59,7 @@ struct InkChoice<Value: Hashable>: View {
     @Environment(\.inkPalette) private var palette
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
     @FocusState private var focus: Value?
     @State private var hovering: Value?
 
@@ -108,14 +109,14 @@ struct InkChoice<Value: Hashable>: View {
                 } label: {
                     Text(verbatim: name(option))
                         .font(.system(size: compact ? 12 : 13, weight: active ? .semibold : .medium))
-                        .foregroundStyle(active ? palette.accent : hovering == option ? palette.ink : palette.muted)
+                        .foregroundStyle(active || hovering == option || contrast == .increased ? palette.ink : palette.muted)
                         .lineLimit(1).fixedSize()
                         .padding(.horizontal, compact ? 6 : 9)
                         .frame(maxWidth: .infinity, minHeight: compact ? 22 : 26)
                         .background {
                             if active {
-                                shape.fill(palette.dark ? palette.ink.opacity(0.14) : palette.paper)
-                                    .overlay(shape.strokeBorder(palette.ink.opacity(palette.dark ? 0.08 : 0.035)))
+                                shape.fill(palette.selection)
+                                    .overlay(shape.strokeBorder(contrast == .increased ? palette.ink : palette.accent.opacity(0.55)))
                                     .shadow(color: .black.opacity(0.10), radius: 1.5, y: 1)
                             } else if hovering == option && enabled {
                                 shape.fill(palette.bubble)
@@ -131,7 +132,8 @@ struct InkChoice<Value: Hashable>: View {
             }
         }
         .padding(3)
-        .background(palette.bubble, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(contrast == .increased ? palette.sidebar : palette.bubble,
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .opacity(enabled ? 1 : 0.5)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: selection)
         .accessibilityElement(children: .contain).accessibilityLabel(title)
@@ -156,7 +158,7 @@ struct ChoiceMark: View {
     var body: some View {
         Image(systemName: "checkmark.circle.fill").font(.system(size: 15, weight: .medium))
             .symbolRenderingMode(.palette)
-            .foregroundStyle(palette.canvas, warning ? Color.orange : palette.accent)
+            .foregroundStyle(palette.canvas, warning ? palette.warning : palette.accent)
             .fixedSize().accessibilityHidden(true)
     }
 }

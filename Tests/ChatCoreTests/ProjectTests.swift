@@ -129,3 +129,32 @@ extension ProjectTests {
         XCTAssertEqual(ChatStore(directory: root).library.currentProject?.trusted, true)
     }
 }
+
+extension ProjectTests {
+    @MainActor
+    func testProjectRemovalKeepsIndependentChatAtSamePathAndOtherProject() throws {
+        let root = try directory()
+        let folder = try directory()
+        let store = ChatStore(directory: root)
+        store.setWorkspace(folder)
+        let independent = store.library.selected
+        XCTAssertTrue(store.addProject(folder, trusted: true))
+        let project = try XCTUnwrap(store.library.currentProject)
+        let first = store.library.selected
+        store.pin(first)
+        store.newConversation()
+        let second = store.library.selected
+        XCTAssertTrue(store.addProject(try directory(), trusted: false))
+        let kept = store.library.selected
+        store.removeProject(project.id)
+        XCTAssertNil(store.storageError)
+        XCTAssertEqual(store.library.selected, kept)
+        XCTAssertEqual(store.library.chats.map(\.id), [kept, independent])
+        let reopened = ChatStore(directory: root)
+        XCTAssertEqual(reopened.library.selected, kept)
+        XCTAssertEqual(reopened.library.projects.count, 1)
+        XCTAssertEqual(reopened.library.chats.map(\.id), [kept, independent])
+        XCTAssertFalse(reopened.library.chats.contains { [first, second].contains($0.id) })
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
+    }
+}

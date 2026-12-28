@@ -34,7 +34,7 @@ fn inject(backend: &mut Backend, question: &str) -> mpsc::Sender<Event> {
             rx,
             pending: None,
             compact: false,
-            tool: String::new(),
+            tool: Default::default(),
         },
     );
     tx
@@ -147,7 +147,7 @@ fn probe_lifecycle_isolated_from_chat_and_storage() {
             rx,
             pending: None,
             compact: false,
-            tool: String::new(),
+            tool: Default::default(),
         },
     ));
     assert_eq!(backend.verification(id).unwrap()["verified"], false);
@@ -199,6 +199,7 @@ fn approval_is_bound_to_one_run_and_expires_on_stop() {
                 options: None,
                 extension: false,
                 sandboxed: false,
+                web_turn: false,
             },
             tx,
         ))
@@ -933,9 +934,24 @@ fn pending_jobs_are_durable_and_explicit_after_stop() {
     let item = backend.library.chat(id).unwrap().queued[0].id;
     backend.execute(append("persist", false)).unwrap();
     backend.execute(Command::Unqueue { id: item }).unwrap();
+    tx.try_send(Event::Tool(transport::ToolActivity {
+        name: "bash".into(),
+        command: Some("git status --short".into()),
+        output: Some("transient-preview".into()),
+        ..Default::default()
+    }))
+    .unwrap();
+    let live = backend.poll().unwrap();
+    assert_eq!(
+        live["tools"][id.to_string()]["command"],
+        "git status --short"
+    );
+    assert_eq!(live["tools"][id.to_string()]["output"], "transient-preview");
     tx.try_send(Event::Step(model::Step {
         approval: None,
-        name: "read".into(),
+        name: "bash".into(),
+        command: Some("git status --short".into()),
+        blocked: false,
         ms: 55,
         failed: false,
     }))
@@ -954,7 +970,14 @@ fn pending_jobs_are_durable_and_explicit_after_stop() {
     assert_eq!(chat.queued.len(), 1);
     assert_eq!(chat.queued[0].text, "persist");
     assert_eq!(chat.messages[1].text, "partial");
+    assert!(!serde_json::to_string(&chat)
+        .unwrap()
+        .contains("transient-preview"));
     assert_eq!(chat.messages[1].steps[0].ms, 55);
+    assert_eq!(
+        chat.messages[1].steps[0].command.as_deref(),
+        Some("git status --short")
+    );
 }
 
 #[test]
@@ -1132,7 +1155,10 @@ fn project_trust_revocation_cancels_all_project_turns_only() {
     }
     app.execute(Command::RemoveProject { id: project }).unwrap();
     assert!(app.library.projects.is_empty());
-    assert!(app.library.chat(first).unwrap().project.is_none());
+    assert_eq!(app.library.selected, independent);
+    assert!(app.library.chat(first).is_err());
+    assert!(app.library.chat(second).is_err());
+    assert!(app.runs.contains_key(&independent));
     assert!(folder.is_dir());
 }
 
@@ -1232,7 +1258,34 @@ fn real_pi_trusted_project_and_independent_review() {
         r#"{"scripts":{"build":"cat sample.txt > artifact.txt"}}"#,
     )
     .unwrap();
+    let id = app.library.selected;
+    let pipeline = app
+        .library
+        .chat(id)
+        .unwrap()
+        .messages
+        .last()
+        .unwrap()
+        .steps
+        .last()
+        .unwrap()
+        .command
+        .as_deref()
+        .unwrap();
+    assert!(pipeline.contains("| wc -l; grep -En") && pipeline.ends_with("| head -5;"));
     assert_eq!(turn(&mut app, "request-bash build"), "项目沙箱");
+    let build = app
+        .library
+        .chat(id)
+        .unwrap()
+        .messages
+        .last()
+        .unwrap()
+        .steps
+        .last()
+        .unwrap();
+    assert_eq!(build.command.as_deref(), Some("npm run build"));
+    assert!(!build.blocked);
     let log: Value =
         serde_json::from_slice(&fs::read(folder.join("request.json")).unwrap()).unwrap();
     assert!(
@@ -1245,7 +1298,6 @@ fn real_pi_trusted_project_and_independent_review() {
         fs::read_to_string(folder.join("artifact.txt")).unwrap(),
         "allowed"
     );
-    let id = app.library.selected;
     app.execute(Command::Policy {
         policy: model::ApprovalPolicy::Request,
     })
@@ -1257,6 +1309,7 @@ fn real_pi_trusted_project_and_independent_review() {
     assert_eq!(turn(&mut app, "request-bash review"), "manual");
     assert_eq!(turn(&mut app, "request-bash external"), "manual");
     assert_eq!(turn(&mut app, "request-bash network"), "manual");
+    assert_eq!(turn(&mut app, "request-bash private-host"), "manual");
     assert_eq!(turn(&mut app, "request-bash danger"), "manual");
     assert!(!folder.join("review.json").exists());
     app.execute(Command::FullAccess { id }).unwrap();
@@ -1278,6 +1331,7 @@ fn real_pi_trusted_project_and_independent_review() {
     })
     .unwrap();
     assert_eq!(turn(&mut app, "request-bash network"), "manual");
+    assert_eq!(turn(&mut app, "request-bash private-host"), "manual");
     assert_eq!(turn(&mut app, "request-bash inline"), "项目沙箱");
     assert_eq!(turn(&mut app, "request-bash stats"), "项目沙箱");
     let stats: Value =
@@ -1359,6 +1413,20 @@ fn real_pi_trusted_project_and_independent_review() {
     let request: Value =
         serde_json::from_slice(&fs::read(folder.join("request.json")).unwrap()).unwrap();
     assert_eq!(request["service_tier"], "priority");
+    // The fixture reports 7 input and 3 output tokens. The compatible
+    // transport has zero Pi cost, but the official Fast rates still apply.
+    let row = app
+        .library
+        .chat(app.library.selected)
+        .unwrap()
+        .meter
+        .iter()
+        .find(|row| row.model == "gpt-5.6-luna")
+        .unwrap();
+    assert!(row.currency == Some(meter::Currency::Usd));
+    assert_eq!(row.unpriced, 0);
+    assert_eq!(row.tokens, 10);
+    assert!((row.cost - 0.00001).abs() < 1e-12);
 }
 
 #[test]
@@ -1899,3 +1967,152 @@ fn real_pi_continues_imported_turns() {
 
 #[path = "endurance.rs"]
 mod endurance;
+
+#[test]
+#[ignore = "Set MOWEN_PI_RUNTIME to the embedded Pi runtime"]
+fn real_pi_public_web_approval_is_limited_to_one_turn() {
+    use model::ApprovalPolicy::{Ai, Request, Risk};
+    use std::{fs, time::Duration};
+    let (dir, mut app) = setup();
+    attach_test_runtime(dir.path());
+    let folder = dir.path().join("project");
+    fs::create_dir(&folder).unwrap();
+    app.execute(Command::Configure {
+        service: Service {
+            catalog: None,
+            endpoint: "https://mowen.invalid/v1/chat/completions".into(),
+            model: "test".into(),
+        },
+    })
+    .unwrap();
+    app.execute(Command::AddProject {
+        directory: folder.clone(),
+        trusted: false,
+    })
+    .unwrap();
+    let id = app.library.selected;
+    let mut requests = 0;
+    let mut turn = |app: &mut Backend, allow: bool, expected: usize| {
+        app.execute(Command::Send {
+            text: "request-web-pair".into(),
+            files: vec![],
+            images: vec![],
+            key: "test".into(),
+        })
+        .unwrap();
+        let mut prompts = 0;
+        for _ in 0..1200 {
+            std::thread::sleep(Duration::from_millis(20));
+            app.poll().unwrap();
+            if let Some((request, _)) = app.runs.get(&id).and_then(|r| r.pending.as_ref()) {
+                prompts += 1;
+                assert!(request.web_turn, "{}", request.detail);
+                assert!(!request.sandboxed);
+                app.execute(Command::Decide {
+                    id,
+                    request: request.id,
+                    allow,
+                    choice: None,
+                })
+                .unwrap();
+            }
+            if app.runs.is_empty() {
+                break;
+            }
+        }
+        assert!(app.runs.is_empty());
+        assert!(app.failures.is_empty(), "{:?}", app.failures);
+        assert_eq!(prompts, expected);
+        let sent = fs::read_to_string(folder.join("request.json")).unwrap();
+        assert!(sent.contains("mowen_web"));
+        if allow {
+            requests += 2;
+            let steps = &app.library.chat(id).unwrap().messages.last().unwrap().steps;
+            assert_eq!(steps.len(), 2, "{sent}");
+            assert!(steps.iter().all(|step| !step.failed), "{sent}");
+            assert!(sent.contains("PUBLIC_FIXTURE_OK"));
+        }
+        let log = fs::read_to_string(folder.join("web.log")).unwrap_or_default();
+        assert_eq!(log.lines().count(), requests, "{sent}");
+    };
+    for policy in [Ai, Risk] {
+        app.execute(Command::Policy { policy }).unwrap();
+        turn(&mut app, true, 0);
+    }
+    app.execute(Command::Policy { policy: Request }).unwrap();
+    turn(&mut app, true, 1);
+    turn(&mut app, false, 1);
+    turn(&mut app, true, 1);
+}
+
+#[test]
+fn remove_project_deletes_only_its_chats_and_owned_history_atomically() {
+    use std::fs;
+    let (dir, mut app) = setup();
+    let other = app.library.selected;
+    let folder = dir.path().join("workspace");
+    fs::create_dir(&folder).unwrap();
+    app.execute(Command::AddProject {
+        directory: folder.clone(),
+        trusted: true,
+    })
+    .unwrap();
+    let id = app.library.projects[0].id;
+    let first = app.library.selected;
+    app.execute(Command::ProjectChat { id }).unwrap();
+    let second = app.library.selected;
+    app.library.chat(second).unwrap().parent = Some(first);
+    let history = |chat: Uuid| {
+        dir.path()
+            .join("Agent/sessions")
+            .join(chat.to_string())
+            .join(format!("turn_{chat}.jsonl"))
+    };
+    for chat in [other, first, second] {
+        let path = history(chat);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "history").unwrap();
+        app.library.chat(chat).unwrap().messages = vec![
+            Message::prompt("image".into(), vec!["iVBORw0KGgo=".into()], vec![]).unwrap(),
+            Message::reply("test".into()),
+        ];
+    }
+    app.changed = None;
+    app.save(&[]);
+    let db = rusqlite::Connection::open(&app.file).unwrap();
+    let count = |table: &str| {
+        db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .unwrap()
+    };
+    assert_eq!(count("images"), 3);
+    db.execute_batch("CREATE TRIGGER fail_delete BEFORE DELETE ON images BEGIN SELECT RAISE(ABORT, 'test'); END;").unwrap();
+    app.execute(Command::RemoveProject { id }).unwrap();
+    assert!(app.storage_error.is_some());
+    assert_eq!(app.library.selected, second);
+    assert_eq!(app.library.projects[0].id, id);
+    assert!(app.library.projects[0].identity.is_none());
+    assert_eq!(
+        app.library.chats.iter().map(|c| c.id).collect::<Vec<_>>(),
+        [second, first, other]
+    );
+    assert_eq!(count("messages"), 6);
+    assert!(history(first).is_file() && history(second).is_file());
+    db.execute_batch("DROP TRIGGER fail_delete").unwrap();
+    app.execute(Command::Save).unwrap();
+    app.full_access.insert(first);
+    app.failures.insert(second, "test");
+    app.execute(Command::RemoveProject { id }).unwrap();
+    assert!(app.storage_error.is_none());
+    assert!(!app.full_access.contains(&first) && !app.failures.contains_key(&second));
+    assert_eq!(count("messages"), 2);
+    assert_eq!(count("images"), 1);
+    assert!(!history(first).exists() && !history(second).exists());
+    assert!(history(other).is_file() && folder.is_dir());
+    let restored = Backend::open(dir.path().to_owned(), setup().1.library).unwrap();
+    assert!(restored.library.projects.is_empty());
+    assert_eq!(restored.library.selected, other);
+    assert_eq!(restored.library.chats.len(), 1);
+    assert_eq!(restored.library.chats[0].messages.len(), 2);
+}

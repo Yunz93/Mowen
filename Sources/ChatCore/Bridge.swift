@@ -37,9 +37,10 @@ package struct ToolRequest: Decodable, Equatable, Identifiable {
     package let options: [String]?
     package let isExtension: Bool
     package var sandboxed: Bool? = nil
+    package var webTurn: Bool? = nil
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, detail, options, sandboxed
+        case id, name, detail, options, sandboxed, webTurn
         case isExtension = "extension"
     }
 }
@@ -53,8 +54,9 @@ struct Response: Decodable {
     }
 
     let approvals: [String: ToolRequest]?
-    let tools: [String: String]?
+    let tools: [String: ToolActivity]?
     let usage: [String: SessionUsage]?
+    // Replace per-chat totals, preserving separate currency and legacy rows.
     let meters: [String: [ModelUsage]]?
     let verified: Bool?
     let library: Library?

@@ -50,6 +50,31 @@ final class ActivityTests: XCTestCase {
         XCTAssertFalse(try MCPPermissions(runtime.mcpText()).scope(for: "old").enabled)
     }
 
+    func testMTokenAndCurrencyBreakdownPreserveSmallAndLegacyValues() throws {
+        XCTAssertEqual(ModelUsage.millions(1), Decimal(string: "0.000001")!.formatted())
+        XCTAssertEqual(ModelUsage.millions(1_000_000), "1")
+        XCTAssertEqual(ModelUsage.millions(1_230_000), Decimal(string: "1.23")!.formatted())
+        let legacy = try JSONDecoder().decode(ModelUsage.self, from: Data(
+            #"{"provider":"zai","model":"glm-5.4","input":1,"output":2,"cache":3,"tokens":6,"requests":1,"unpriced":0,"cost":123}"#.utf8))
+        var usd = legacy, cny = legacy, unavailable = legacy
+        usd.currency = "USD"; usd.cost = 0.000000003
+        cny.currency = "CNY"; cny.cost = 2
+        unavailable.currency = "CNY"; unavailable.unpriced = 1; unavailable.cost = 0
+        var chat = Conversation()
+        chat.meter = [legacy, usd, cny, unavailable]
+        let rows = ModelUsage.report([chat])
+        XCTAssertEqual(rows.count, 3)
+        XCTAssertEqual(rows.first?.unpriced, 1)
+        XCTAssertTrue(ModelUsage.estimates([legacy, unavailable]).isEmpty)
+        XCTAssertEqual(Set(rows.map(\.key)).count, 3)
+        XCTAssertEqual(ModelUsage.estimates(rows), [ModelUsage.amount(usd.cost, currency: "USD"),
+                                                   ModelUsage.amount(2, currency: "CNY")])
+        XCTAssertNil(ModelUsage.equivalent([legacy, unavailable]))
+        XCTAssertEqual(ModelUsage.equivalent(rows), ModelUsage.amount(usd.cost, currency: "USD") + " · " +
+                       ModelUsage.amount(2, currency: "CNY"))
+        XCTAssertNotEqual(ModelUsage.amount(usd.cost, currency: "USD"), ModelUsage.amount(0, currency: "USD"))
+    }
+
     func testTaskPriorityAndMeterDoNotDoubleCountSessionHistory() throws {
         var chat = Conversation()
         XCTAssertNil(ActivityState.resolve(chat, approval: false, running: false, failed: false))

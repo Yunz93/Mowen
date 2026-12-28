@@ -21,7 +21,7 @@ struct PiCatalogView: View {
     @State private var providers: [ConnectionProvider] = []
     @State private var provider = ""
     @State private var method = ConnectionMethod.apiKey
-    @State private var endpoint = ""
+    private var endpoint: String { selected?.endpoint ?? "" }
     @State private var search = ""
     @State private var directory = ModelDirectory()
     @State private var catalogFailed = false
@@ -64,7 +64,7 @@ struct PiCatalogView: View {
     private var signed: Bool { method == .oauth && selected?.vendor?.signed == true }
     private var canLoad: Bool {
         if method == .oauth { return signed }
-        return (method != .compatible || compatible.url != nil) &&
+        return (method != .compatible || compatible.supportedProvider) &&
             (saved || !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
     private var models: [PiCatalog.Entry] {
@@ -78,10 +78,17 @@ struct PiCatalogView: View {
                 if task != nil {
                     Button(tr("取消"), action: cancel).keyboardShortcut(.cancelAction)
                 } else if welcome {
-                    LanguagePicker()
-                    Button(tr("稍后设置")) { finish(false) }.keyboardShortcut(.cancelAction)
+                    if !compact { LanguagePicker().fixedSize() }
+                    Button(tr("稍后设置")) { finish(false) }.fixedSize().keyboardShortcut(.cancelAction)
                 } else {
                     IconControl(symbol: "xmark", title: tr("关闭")) { finish(false) }.keyboardShortcut(.cancelAction)
+                }
+            }
+            if welcome && compact && task == nil {
+                HStack {
+                    Text(tr("语言")).font(.callout).foregroundStyle(palette.muted)
+                    Spacer()
+                    LanguagePicker().fixedSize()
                 }
             }
             if welcome && !choosingPath && login == nil {
@@ -104,8 +111,7 @@ struct PiCatalogView: View {
                         choosingPath = false
                         let item = providers.first { $0.id == "openai" && $0.methods.contains(.apiKey) }
                             ?? providers.first { $0.methods.contains(.apiKey) }
-                        provider = item?.id ?? "custom-https"
-                        choose(item == nil ? .compatible : .apiKey)
+                        if let item { provider = item.id; choose(.apiKey) } else { select(selected.id) }
                     }, importPi: { importingPi = true })
                 }
                 else if let selected { connection(selected) }
@@ -209,13 +215,6 @@ struct PiCatalogView: View {
                 refresh
             }
         } else {
-            if method == .compatible {
-                TextField(tr("完整 HTTPS 接口"), text: Binding(get: { endpoint }, set: { value in
-                    endpoint = value
-                    invalidate()
-                    saved = compatible.url != nil && Keychain.contains(account)
-                }), prompt: Text("https://…/v1/chat/completions")).labelsHidden().inkField()
-            }
             HStack(spacing: 6) {
                 SecureField(saved ? tr("留空使用已保存的密钥") : tr("API 密钥"),
                             text: Binding(get: { key }, set: { value in
@@ -302,7 +301,6 @@ struct PiCatalogView: View {
     private func choose(_ value: ConnectionMethod) {
         invalidate()
         method = value
-        endpoint = selected?.endpoint ?? ""
         saved = method != .oauth && Keychain.contains(account)
         if canLoad { loadModels() }
     }
@@ -338,11 +336,12 @@ struct PiCatalogView: View {
             let current = source
             var checked = Set<String>()
             let saved = ([current] + store.library.services).filter {
-                guard $0.catalog == nil, checked.insert($0.endpoint).inserted else { return false }
-                return ($0 == current && Provider.matching($0) == .custom) || Keychain.contains($0.endpoint)
+                guard $0.supportedProvider, $0.catalog == nil, checked.insert($0.endpoint).inserted else { return false }
+                return Keychain.contains($0.endpoint)
             }
             imported = (try? PiSyncState.read(store.installer)) ?? PiSyncState()
             providers = ConnectionProvider.list(catalog, saved: saved + Array(imported.endpoints.values))
+            guard !providers.isEmpty else { catalogFailed = true; return }
             if revision > 0, (!welcome || !choosingPath), selected?.methods.contains(.oauth) == true {
                 choose(.oauth)
             } else {
@@ -362,7 +361,7 @@ struct PiCatalogView: View {
         let name: String
         if method == .compatible {
             service = compatible
-            guard service.url != nil else { return }
+            guard service.supportedProvider else { return }
             name = service.compatibleName
         } else if let vendor = item.vendor {
             service = Service(vendor: vendor, entry: entry, oauth: signed)

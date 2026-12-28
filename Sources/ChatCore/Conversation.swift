@@ -94,11 +94,19 @@ package enum Thinking: String, Codable, CaseIterable {
     }
 }
 
+package struct ToolActivity: Decodable, Equatable {
+    package let name: String
+    package let id, command, output: String?
+    package let reviewing: Bool
+}
+
 package struct ToolStep: Codable, Equatable {
     package let name: String
     package let approval: String?
     package let ms: UInt64
     package let failed: Bool
+    package var command: String? = nil
+    package var blocked: Bool? = nil
 }
 
 package struct Message: Identifiable, Codable, Equatable {
@@ -161,6 +169,13 @@ package struct Conversation: Identifiable, Codable, Equatable {
     package init(service: Service = Service.presets[0]) {
         id = UUID()
         self.service = service
+    }
+
+    // An empty composer still needs a stable ID for model choices and draft recovery.
+    package var isEmptyComposer: Bool {
+        messages.isEmpty && name.isEmpty && !pinned && (queued ?? []).isEmpty
+            && piOrigin == nil && parent == nil && supervisor == nil && worktree == nil
+            && (project != nil || workspace == nil) && usage == nil && (meter ?? []).isEmpty
     }
 
     package var title: String {

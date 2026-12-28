@@ -24,7 +24,7 @@ fn sustained_streams_and_recovery() {
         streams.push((id, inject(&mut app, "sample")));
     }
     let begin = Instant::now();
-    storage::save(&app.file, &mut app.library, None, None).unwrap();
+    storage::save(&app.file, &mut app.library, None, &[]).unwrap();
     let save = begin.elapsed();
     let mut times = Vec::new();
     let start = Instant::now();
@@ -84,6 +84,7 @@ fn meter_stays_with_original_service_and_survives_restart() {
             output: 2,
             cache: 3,
             tokens: 6,
+            currency: meter::Currency::Usd,
             cost,
         }))
         .unwrap();
@@ -99,6 +100,7 @@ fn meter_stays_with_original_service_and_survives_restart() {
     assert_eq!(chat.meter.len(), 2);
     let first = &chat.meter[0];
     assert_eq!(first.provider, "127.0.0.1:1");
+    assert!(first.currency == Some(meter::Currency::Usd));
     assert_eq!(
         (first.requests, first.unpriced, first.tokens, first.cost),
         (2, 1, 12, 0.12)

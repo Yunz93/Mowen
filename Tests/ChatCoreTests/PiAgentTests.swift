@@ -104,6 +104,7 @@ final class PiAgentTests: XCTestCase {
         let installer = PiRuntime(parent: dir, runtime: URL(fileURLWithPath: base))
         XCTAssertTrue(installer.ready)
         let catalog = try await installer.catalog()
+        XCTAssertEqual(Set(catalog.providers.map(\.id)), Set(ModelProviders.names.keys))
         XCTAssertTrue(catalog.providers.contains { $0.id == "openai-codex" && $0.oauth })
         XCTAssertTrue(catalog.providers.contains { $0.id == "openai" && $0.apiKey })
         do {

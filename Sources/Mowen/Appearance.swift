@@ -34,7 +34,7 @@ private extension Color {
 }
 
 struct Palette {
-    let canvas, sidebar, paper, ink, muted, rule, accent, fill, bubble: Color
+    let canvas, sidebar, paper, ink, muted, rule, accent, fill, bubble, warning, selection: Color
     let glass: Bool
     let dark: Bool
     let brand: Brand
@@ -54,6 +54,8 @@ struct Palette {
             muted = Color(rgb: dark ? 0xadafb8 : 0x656872)
         }
         rule = Color(rgb: dark ? 0x37383e : 0xe5e6e9)
+        warning = Color(rgb: dark ? 0xffb176 : 0x8e3e0c)
+        selection = dark ? Color(rgb: 0x42444c) : paper
         accent = tone.color(dark: dark)
         fill = tone.color(dark: false)
         bubble = ink.opacity(dark ? 0.08 : 0.045)

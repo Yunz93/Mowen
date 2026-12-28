@@ -70,6 +70,7 @@ export function projectBash(sdk, directory, agent, grants, matchesDirectory) {
         grants.delete(id);
         if (!grant || grant.command !== args.command || (context?.cwd && context.cwd !== directory) || !matchesDirectory())
             throw Error("命令或工作目录已变更，请重新申请执行。");
+        if (grant.read) return grant.read(signal);
         if (grant.outside) return bash.execute(id, args, signal, onUpdate, context);
         const temp = physical(mkdtempSync(pathJoin(tmpdir(), "mowen-shell-")));
         try {

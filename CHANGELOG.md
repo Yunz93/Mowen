@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.4
+
+- Review tasks and API-equivalent estimates by project, model and currency. Usage is shown in MToken.
+- Connect and import models from OpenAI, Gemini, Claude, Kimi, DeepSeek, GLM and MiniMax. Older chats from other providers remain readable. Switch models to continue them.
+- Choose which projects can load each plugin or MCP server. Newly imported executable extensions start disabled.
+- Read command previews, approval decisions and timing in the main window and Mini. Public web lookups can share one approval per turn.
+- Keep unused composers out of history. Removing a project now permanently deletes its associated chats and drafts after confirmation. Local files and Git worktrees stay in place.
+- Improve Mini corners, risk warnings, selection contrast, reply menus and compact onboarding.
+
 ## 1.3.3
 
 - Sync a Pi plugin and skill with the same name independently. Disabled skills stay off after updates.

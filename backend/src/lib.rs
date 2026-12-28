@@ -53,7 +53,7 @@ struct Run {
         tokio::sync::oneshot::Sender<transport::Decision>,
     )>,
     compact: bool,
-    tool: String,
+    tool: transport::ToolActivity,
 }
 impl Drop for Run {
     fn drop(&mut self) {
@@ -102,7 +102,7 @@ impl Backend {
         // Even a fresh, empty conversation owns drafts keyed by its UUID.
         // Preserve that identity before the first message or clean shutdown.
         let migration_error = if !persisted {
-            storage::save(&file, &mut library, None, None).err()
+            storage::save(&file, &mut library, None, &[]).err()
         } else {
             None
         };
@@ -129,7 +129,7 @@ impl Backend {
         })
     }
 
-    fn save(&mut self, deleted: Option<Uuid>) {
+    fn save(&mut self, deleted: &[Uuid]) {
         let incremental = self.persisted && self.storage_error.is_none();
         let ids = if incremental {
             self.changed.as_ref()

@@ -10,28 +10,73 @@ struct ToolSummary: View {
     }
 
     let steps: [ToolStep]
+    var compact = false
     @State private var expanded = false
     @Environment(\.inkPalette) private var palette
 
+    static func toolName(_ name: String) -> String {
+        switch name {
+        case "read": tr("读取文件")
+        case "write": tr("写入文件")
+        case "edit": tr("编辑文件")
+        case "bash": tr("运行命令")
+        case "grep": tr("搜索内容")
+        case "ls": tr("列出目录")
+        case "mowen_web": tr("网页检索")
+        case "find": tr("查找文件")
+        case "压缩上下文": tr("压缩上下文")
+        default: name
+        }
+    }
+
+    static func commandText(_ command: String) -> String {
+        command == "[REDACTED]" ? tr("已隐藏可能包含凭据的命令") : command
+    }
+
+    private func stepRow(_ step: ToolStep, preview: Bool) -> some View {
+        let blocked = step.blocked == true
+        return HStack(alignment: .firstTextBaseline, spacing: 7) {
+            Image(systemName: blocked ? "nosign" : step.failed ? "exclamationmark.circle" : "checkmark")
+                .foregroundStyle(step.failed ? palette.ink : palette.accent)
+                .accessibilityLabel(blocked ? tr("未执行") : step.failed ? tr("失败") : tr("已完成"))
+            VStack(alignment: .leading, spacing: 3) {
+                if let command = step.command {
+                    Text(verbatim: Self.commandText(command))
+                        .font(.inkCode(compact ? 11 : 12)).foregroundStyle(palette.ink)
+                        .lineLimit(preview ? 1 : nil)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                } else {
+                    Text(verbatim: Self.toolName(step.name))
+                }
+                if !preview || step.failed {
+                    HStack(spacing: 6) {
+                        if blocked { Text(tr("未执行")).fontWeight(.medium) }
+                        else if step.failed { Text(tr("失败")).fontWeight(.medium) }
+                        if let approval = step.approval { Text(tr(approval)) }
+                        if !blocked { Text(Self.elapsed(Double(step.ms))).monospacedDigit().fixedSize() }
+                    }.font(.caption)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
     var body: some View {
+        let elapsed = Self.elapsed(steps.reduce(0.0) { $0 + Double($1.ms) })
         DisclosureGroup(isExpanded: $expanded) {
-            ForEach(steps.indices, id: \.self) { i in
-                let step = steps[i]
-                HStack(spacing: 7) {
-                    Image(systemName: step.failed ? "exclamationmark.circle" : "checkmark")
-                        .foregroundStyle(step.failed ? .red : palette.accent)
-                    Text(verbatim: ["read":tr("读取文件"), "write":tr("写入文件"), "edit":tr("编辑文件"),
-                                    "bash":tr("运行命令"), "grep":tr("搜索内容"), "ls":tr("列出目录"),
-                                    "find":tr("查找文件")][step.name] ?? step.name)
-                    Spacer()
-                    if let approval = step.approval { Text(tr(approval)).font(.caption) }
-                    Text(Self.elapsed(Double(step.ms))).monospacedDigit()
-                }.padding(.vertical, 3)
-            }
+            VStack(alignment: .leading, spacing: 9) {
+                ForEach(steps.indices, id: \.self) { i in
+                    stepRow(steps[i], preview: false)
+                }
+            }.padding(.vertical, 5)
         } label: {
-            let elapsed = Self.elapsed(steps.reduce(0.0) { $0 + Double($1.ms) })
-            Text(tr("执行了 %@ 个步骤 · 共%@", String(steps.count), elapsed))
-                .contentShape(Rectangle()).onTapGesture { expanded.toggle() }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(tr("%@ 个工具步骤 · 共%@", String(steps.count), elapsed))
+                if !expanded, let last = steps.last(where: { $0.command != nil }) {
+                    stepRow(last, preview: true)
+                }
+            }
+            .contentShape(Rectangle()).onTapGesture { expanded.toggle() }
         }
         .font(.callout).foregroundStyle(palette.muted)
     }
@@ -157,24 +202,48 @@ struct QueueBar: View {
 }
 
 struct ToolProgress: View {
-    let status: String
+    let tool: ToolActivity
     let compact: Bool
     @State private var began = Date()
     @State private var expanded = false
+    @Environment(\.inkPalette) private var palette
+
+    private var title: String {
+        if tool.reviewing { return tr("AI 正在审核 %@", tool.name) }
+        switch tool.name {
+        case "bash": return tr("正在执行命令")
+        case "mowen_web": return tr("网页检索")
+        case "压缩上下文": return tr("压缩上下文")
+        default: return tr("正在执行 ") + ToolSummary.toolName(tool.name)
+        }
+    }
+
     var body: some View {
-        let parts = status.split(separator: "\n", maxSplits: 1)
         VStack(alignment: .leading, spacing: 5) {
-            HStack {
-                Label(String(parts.first ?? ""), systemImage: "wrench.and.screwdriver").lineLimit(1)
+            HStack(spacing: 7) {
+                Label(title, systemImage: tool.name == "mowen_web" ? "globe" : "wrench.and.screwdriver")
+                    .lineLimit(1)
                 Text(began, style: .timer).monospacedDigit().foregroundStyle(.secondary).fixedSize()
-                if parts.count == 2 {
-                    Button(expanded ? tr("收起") : tr("查看输出")) { expanded.toggle() }.buttonStyle(.link)
+                if tool.command != nil || tool.output != nil {
+                    Button(expanded ? tr("收起") : tool.output == nil ? tr("查看命令") : tr("查看输出")) {
+                        expanded.toggle()
+                    }.buttonStyle(.link).fixedSize()
                 }
             }.font(.callout)
-            if expanded && parts.count == 2 {
-                ScrollView { Text(verbatim: String(parts[1])).textSelection(.enabled).font(.inkCode(11)) }
-                    .frame(maxHeight: compact ? 52 : 100)
+            if expanded {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 5) {
+                        if let command = tool.command { Text(verbatim: ToolSummary.commandText(command)) }
+                        if let output = tool.output {
+                            Divider()
+                            Text(verbatim: output).foregroundStyle(palette.muted)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                }.frame(maxHeight: compact ? 64 : 116)
+            } else if let command = tool.command {
+                Text(verbatim: ToolSummary.commandText(command)).lineLimit(compact ? 1 : 2)
+                    .textSelection(.enabled)
             }
-        }.onChange(of: parts.first) { began = Date(); expanded = false }
+        }.font(.inkCode(compact ? 11 : 12))
     }
 }

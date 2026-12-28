@@ -277,3 +277,39 @@ extension TranscriptTests {
         XCTAssertEqual(MarkdownSnapshot(text, previous: second, streaming: false).blocks, ReplyBlock.parse(text))
     }
 }
+
+extension TranscriptTests {
+    func testCommandDetailsAndLegacySteps() throws {
+        let old = try JSONDecoder().decode(ToolStep.self, from: Data(#"{"name":"bash","ms":7,"failed":false}"#.utf8))
+        XCTAssertNil(old.command)
+        XCTAssertNil(old.blocked)
+        let cmd = "cd app && grep -n hello file | head -5"
+        let activity = try JSONDecoder().decode(Response.self, from: Data(
+            #"{"tools":{"chat":{"name":"bash","command":"\#(cmd)","id":"a","output":"first\nsecond","reviewing":false}}}"#.utf8))
+        XCTAssertEqual(activity.tools?["chat"]?.command, cmd)
+        XCTAssertEqual(activity.tools?["chat"]?.output, "first\nsecond")
+        let blocked = try JSONDecoder().decode(ToolStep.self, from: Data(
+            #"{"name":"bash","command":"pwd","ms":1,"failed":true,"blocked":true}"#.utf8))
+        XCTAssertEqual(blocked.command, "pwd")
+        XCTAssertEqual(blocked.blocked, true)
+    }
+
+    @MainActor
+    func testCommandPanelsHandleLongPipelinesAndHiddenArguments() {
+        let command = "cd 'project files' && grep -En 'error|warning' Build.log | head -5\n" + String(repeating: "a", count: 1800)
+        XCTAssertEqual(ToolSummary.commandText(command), command)
+        XCTAssertEqual(ToolSummary.commandText("[REDACTED]"), tr("已隐藏可能包含凭据的命令"))
+        for compact in [true, false] {
+            let width: CGFloat = compact ? 288 : 640
+            let step = ToolStep(name: "bash", approval: "项目沙箱", ms: 300, failed: false, command: command)
+            let activity = ToolActivity(name: "bash", id: "first", command: command, output: "line 1\nline 2", reviewing: false)
+            let live = NSHostingController(rootView: ToolProgress(tool: activity, compact: compact))
+            let summary = NSHostingController(rootView: ToolSummary(steps: [step], compact: compact))
+            let proposal = CGSize(width: width, height: 600)
+            for size in [live.sizeThatFits(in: proposal), summary.sizeThatFits(in: proposal)] {
+                XCTAssertLessThanOrEqual(size.width, width + 1)
+                XCTAssertLessThan(size.height, 96)
+            }
+        }
+    }
+}

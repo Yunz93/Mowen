@@ -12,7 +12,7 @@ enum ChatLayout {
 enum MiniLayout {
     static let inset: CGFloat = 18
     static let inputInset: CGFloat = 12
-    static let menuWidth: CGFloat = 22
+    static let menuSize: CGFloat = 26
 }
 
 struct MiniWindowHeader<Tools: View>: View {

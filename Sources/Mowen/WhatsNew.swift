@@ -29,14 +29,16 @@ struct WhatsNew: View {
             DialogHeading(title: tr("墨问 %@ 新特性", notice.version.value), symbol: "sparkles", compact: compact)
             ScrollView {
                 VStack(alignment: .leading, spacing: compact ? 14 : 18) {
-                    feature("arrow.down.doc", tr("从本地 Pi 同步"),
-                            tr("同名技能和插件可以分别导入。更新技能时，已停用的技能会保持停用。"))
-                    feature("text.bubble", tr("从 Pi 继续对话"),
-                            tr("导入历史时，已中断的回复和未完成的工具调用不再算作完整回答。"))
-                    feature("plus.rectangle.on.folder", tr("Git 分块暂存"),
-                            tr("即使 Git 提示换行符将被转换，也能查看和暂存单个改动片段。"))
-                    feature("doc.text", tr("保护项目约定"),
-                            tr("即使文字看起来一样，也能识别字符编码的变化，避免覆盖外部修改。"))
+                    feature("chart.bar", tr("任务与用量"),
+                            tr("按项目查看任务和用量。用量以 MToken 显示，API 等值费用按币种分别估算。"))
+                    feature("terminal", tr("命令明细与网页检索"),
+                            tr("展开工具步骤查看命令、审批方式和耗时。请求批准时，公开网页检索每轮只问一次。"))
+                    feature("shield", tr("按项目启用扩展"),
+                            tr("可为每个插件和 MCP 服务指定项目。新导入的可执行扩展默认停用。"))
+                    feature("link", tr("模型连接范围"),
+                            tr("支持 OpenAI、Gemini、Claude、Kimi、DeepSeek、GLM 和 MiniMax。其他服务商的旧对话可换模型继续。"))
+                    feature("folder.badge.minus", tr("移除项目"),
+                            tr("确认移除项目后，会同时删除关联对话和草稿。保留本地文件和 Git 工作树。"))
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 6)
             }.scrollBounceBehavior(.basedOnSize)
             HStack {

@@ -127,12 +127,16 @@ struct ProjectHeading: View {
                 }
             }
             .inkSheet(isPresented: $confirmRemoval) {
-                ActionDialog(title: tr("移除项目"), symbol: "folder.badge.minus", confirm: tr("移除项目"), destructive: true, action: {
+                let running = store.library.chats.contains { $0.project == project.id && store.running($0.id) }
+                ActionDialog(title: tr("移除项目"), symbol: "folder.badge.minus", confirm: tr("移除并删除对话"),
+                             destructive: true, enabled: !running && store.creatingWorktree != project.id, action: {
                     confirmRemoval = false
                     store.removeProject(project.id)
                 }) {
                     Text(verbatim: project.name).font(.inkTitle(14))
-                    Text(tr("将撤销信任，清除本项目的检查点、变化记录和项目模板。保留项目文件、对话及工作目录。"))
+                    Text(tr("将永久删除此项目的所有对话、附件、未保存的草稿、检查点、变化记录和项目模板，并撤销信任。"))
+                    Text(tr("本地文件、Git 工作树和独立对话会保留。"))
+                    if running { Text(tr("请先停止该项目中运行的对话。")).foregroundStyle(palette.warning) }
                 }
             }
     }

@@ -6,6 +6,10 @@ typedef struct MowenHandle MowenHandle;
 // Release each returned UTF-8 JSON string once, then close the handle at teardown.
 // importhistory accepts paired text turns only. The backend owns chat IDs and permissions.
 // JSON poll responses may contain replacement per-chat model totals in meters.
+// Token counts are integers. currency is USD or CNY for API equivalents, absent on legacy Pi estimates.
+// tools maps chat IDs to live {name,id,command,output,reviewing} objects.
+// Saved steps may have command and blocked. Output is transient.
+// A webTurn approval covers public web reads in the current turn only.
 // Bind the validated engine once, before opening any chat.
 int mowen_select_pi_runtime(const char *directory);
 MowenHandle *mowen_new(void);

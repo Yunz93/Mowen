@@ -22,6 +22,8 @@ pub struct Approval {
     pub extension: bool,
     #[serde(default)]
     pub sandboxed: bool,
+    #[serde(default, rename = "webTurn")]
+    pub web_turn: bool,
 }
 
 #[derive(Serialize, Default)]
@@ -30,11 +32,21 @@ pub struct Decision {
     pub choice: Option<usize>,
 }
 
+#[derive(Default, Serialize, Deserialize)]
+pub struct ToolActivity {
+    pub name: String,
+    pub id: Option<String>,
+    pub command: Option<String>,
+    pub output: Option<String>,
+    #[serde(default)]
+    pub reviewing: bool,
+}
+
 pub enum Event {
     Delta(String),
     Request(Approval, oneshot::Sender<Decision>),
     Dismiss(Uuid),
-    Tool(String),
+    Tool(ToolActivity),
     Step(crate::model::Step),
     Steered(Uuid),
     Stats(Usage),
@@ -49,7 +61,7 @@ enum Frame {
     Delta { text: String },
     Approval(Approval),
     Dismiss { id: Uuid },
-    Tool { name: String },
+    Tool(ToolActivity),
     Step(crate::model::Step),
     Steered { id: Uuid },
     Stats { usage: Usage },
@@ -64,6 +76,12 @@ const WORKER: &str = concat!(
     include_str!("tool-policy.mjs"),
     "\n",
     include_str!("project-shell.mjs"),
+    "\n",
+    include_str!("public-web.mjs"),
+    "\n",
+    include_str!("pricing.mjs"),
+    "\n",
+    include_str!("tool-trace.mjs"),
     "\n",
     include_str!("pi-agent.mjs")
 );
@@ -279,7 +297,7 @@ impl Worker {
                 Frame::Meter(sample) => Event::Meter(sample),
                 Frame::Heartbeat => continue,
                 Frame::Delta { text } => Event::Delta(text),
-                Frame::Tool { name } => Event::Tool(name),
+                Frame::Tool(activity) => Event::Tool(activity),
                 Frame::Step(step) => Event::Step(step),
                 Frame::Steered { id } => Event::Steered(id),
                 Frame::Stats { usage } => Event::Stats(usage),

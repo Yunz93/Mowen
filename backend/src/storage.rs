@@ -98,7 +98,7 @@ pub fn save(
     path: &Path,
     library: &mut Library,
     changed: Option<&HashSet<Uuid>>,
-    deleted: Option<Uuid>,
+    deleted: &[Uuid],
 ) -> Result<()> {
     let mut db = connect(path)?;
     let tx = db.transaction().map_err(|_| WRITE)?;
@@ -124,13 +124,15 @@ pub fn save(
     if changed.is_none() {
         tx.execute_batch("DELETE FROM messages;DELETE FROM images;")
             .map_err(|_| WRITE)?;
-    } else if let Some(id) = deleted {
-        for table in ["messages", "images"] {
-            tx.execute(
-                &format!("DELETE FROM {table} WHERE chat=?"),
-                [id.to_string()],
-            )
-            .map_err(|_| WRITE)?;
+    } else {
+        for id in deleted {
+            for table in ["messages", "images"] {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE chat=?"),
+                    [id.to_string()],
+                )
+                .map_err(|_| WRITE)?;
+            }
         }
     }
     for chat in &library.chats {

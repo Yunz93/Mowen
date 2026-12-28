@@ -218,6 +218,18 @@ final class InteractionTests: XCTestCase {
     }
 
     @MainActor
+    func testPublicWebApprovalExplainsItsTurnScopeAndFitsMini() throws {
+        let data = Data(#"{"id":"\#(UUID())","name":"mowen_web","extension":false,"detail":"SwiftUI","webTurn":true}"#.utf8)
+        let request = try JSONDecoder().decode(ToolRequest.self, from: data)
+        let approval = ToolApproval(request: request, compact: true) { _,_ in }
+        XCTAssertTrue(approval.explanation.contains("Bing"))
+        let view = MiniApproval(request: request, draft: Draft(), runtime: PiRuntime(parent: try folder()))
+        let size = NSHostingView(rootView: view).fittingSize
+        XCTAssertLessThanOrEqual(size.height, 390 - 42 - 24)
+        XCTAssertEqual(size.width, 326, accuracy: 1)
+    }
+
+    @MainActor
     func testLongApprovalFitsMiniWindowAndSearchStaysWithinTheSheet() throws {
         let request = ToolRequest(id: UUID(), name: "bash", detail: String(repeating: "echo content\n", count: 100),
                                   options: nil, isExtension: false)

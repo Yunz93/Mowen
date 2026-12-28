@@ -5,6 +5,30 @@ package struct ModelUsage: Codable, Equatable {
     package let provider, model: String
     package var input, output, cache, tokens, requests, unpriced: UInt64
     package var cost: Double
+    package var currency: String? = nil
+
+    package static func millions<T: BinaryInteger>(_ tokens: T) -> String {
+        (Decimal(UInt64(clamping: tokens)) / 1_000_000).formatted(.number.precision(.fractionLength(0...6)))
+    }
+
+    package static func amount(_ value: Double, currency: String) -> String {
+        currency + " " + value.formatted(.number.precision(.fractionLength(2...9)))
+    }
+
+    // Only versioned equivalents contribute to the headline. The old Pi USD
+    // estimates remain available on their original rows.
+    package static func estimates(_ rows: [ModelUsage]) -> [String] {
+        ["USD", "CNY"].compactMap { code -> String? in
+            let total = rows.lazy.filter { $0.currency == code && $0.requests > $0.unpriced }
+                .reduce(0.0) { $0 + $1.cost }
+            return total > 0 ? amount(total, currency: code) : nil
+        }
+    }
+
+    package static func equivalent(_ rows: [ModelUsage]) -> String? {
+        let amounts = estimates(rows)
+        return amounts.isEmpty ? nil : amounts.joined(separator: " · ")
+    }
 
     private mutating func include(_ row: ModelUsage) {
         input += row.input
@@ -16,17 +40,19 @@ package struct ModelUsage: Codable, Equatable {
         cost += row.cost
     }
 
+    package struct Key: Hashable { let provider, model: String; let currency: String? }
+    package var key: Key { Key(provider: provider, model: model, currency: currency) }
+
     package static func report(_ chats: [Conversation]) -> [ModelUsage] {
-        struct Key: Hashable { let provider, model: String }
         var rows = [Key: ModelUsage]()
         for chat in chats {
             for row in chat.meter ?? [] {
-                let key = Key(provider: row.provider, model: row.model)
+                let key = row.key
                 if rows[key] == nil { rows[key] = row }
                 else { rows[key]?.include(row) }
             }
         }
-        return rows.values.sorted { ($0.tokens, $0.provider, $0.model) > ($1.tokens, $1.provider, $1.model) }
+        return rows.values.sorted { ($0.tokens, $0.provider, $0.model, $0.currency ?? "") > ($1.tokens, $1.provider, $1.model, $1.currency ?? "") }
     }
 }
 

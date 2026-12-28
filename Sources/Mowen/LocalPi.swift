@@ -84,12 +84,13 @@ struct LocalPi: Sendable {
             do { return try json(path) } catch { result.skipped += 1; return [:] }
         }
         let settings = read("settings.json")
-        if let preference = PiPreference(settings: settings) {
+        let custom = read("models.json")["providers"] as? [String: Object] ?? [:]
+        if let preference = PiPreference(settings: settings),
+           custom[preference.provider].map({ PiPreference.compatible(preference.provider, $0) != nil }) ?? true {
             add(Item(kind: .models, name: preference.provider, path: "settings.json", detail: preference.model))
         }
-        let custom = read("models.json")["providers"] as? [String: Object] ?? [:]
         for key in custom.keys.sorted() {
-            guard let provider = custom[key], let service = PiPreference.compatible(provider) else {
+            guard let provider = custom[key], let service = PiPreference.compatible(key, provider) else {
                 result.skipped += 1; continue
             }
             add(Item(kind: .models, name: key, path: "models.json", key: key, detail: service.endpoint))
@@ -100,13 +101,13 @@ struct LocalPi: Sendable {
         let auth = read("auth.json")
         for key in auth.keys.sorted() {
             if let provider = custom[key] {
-                if let service = PiPreference.compatible(provider), provider["apiKey"] == nil,
+                if let service = PiPreference.compatible(key, provider), provider["apiKey"] == nil,
                    (auth[key] as? Object)?["type"] as? String == "api_key" {
                     add(Item(kind: .credential, name: key, path: "models.json", key: key, detail: service.endpoint))
                 } else { result.skipped += 1 }
                 continue
             }
-            guard let entry = auth[key] as? Object, let type = entry["type"] as? String,
+            guard ModelProviders.supports(key), let entry = auth[key] as? Object, let type = entry["type"] as? String,
                   ["api_key", "oauth"].contains(type) else {
                 result.skipped += 1; continue
             }

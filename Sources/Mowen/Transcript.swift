@@ -195,14 +195,16 @@ struct MessageRow: View {
                 }
             } else {
                 if let steps = message.steps, !steps.isEmpty {
-                    ToolSummary(steps: steps)
+                    ToolSummary(steps: steps, compact: compact)
                 }
                 if !message.text.isEmpty {
+                    let hasMenu = controls == .hoverMenu || controls == .retryLink
                     MessageMarkdown(text: message.text, compact: compact, fontSize: fontSize, streaming: streaming).equatable()
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.trailing, controls == .hoverMenu || controls == .retryLink ? MiniLayout.menuWidth : 0)
+                        .padding(.trailing, hasMenu ? MiniLayout.menuSize + 2 : 0)
+                        .frame(minHeight: hasMenu ? MiniLayout.menuSize : nil, alignment: .topLeading)
                         .overlay(alignment: .topTrailing) {
-                            if controls == .hoverMenu || controls == .retryLink { replyMenu }
+                            if hasMenu { replyMenu }
                         }
                         .contentShape(Rectangle())
                 } else if streaming {
@@ -246,12 +248,12 @@ struct MessageRow: View {
         } label: {
             Image(systemName: "ellipsis")
                 .foregroundStyle(palette.muted)
-                .frame(width: MiniLayout.menuWidth, height: 18).contentShape(Rectangle())
+                .opacity(hovered || menuFocused ? 1 : 0)
+                .frame(width: MiniLayout.menuSize, height: MiniLayout.menuSize).contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: MiniLayout.menuWidth)
+        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
         .accessibilityLabel(tr("回复操作"))
         .focused($menuFocused)
-        .opacity(hovered || menuFocused ? 1 : 0)
     }
 
     private func photos(width: CGFloat) -> some View {

@@ -5,6 +5,9 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {mkdtempSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync, symlinkSync, linkSync, rmSync} from "node:fs";
 import {spawnSync} from "node:child_process";
+import {Readable} from "node:stream";
+import {commandPreview, toolTrace} from "../src/tool-trace.mjs";
+import {pageCommand, publicAddress, publicPage, webTarget, webTool, readPublicPage} from "../src/public-web.mjs";
 import {sandboxLaunch, projectBash} from "../src/project-shell.mjs";
 import {inspectionCommand, localCandidate, projectCommand, reviewAction} from "../src/tool-policy.mjs";
 
@@ -254,4 +257,141 @@ test("Python test modules and Node syntax checks stay in the project sandbox", (
         "python3 -m unittest && rm -f script", "python3 -m pytest /etc/hosts",
         "python3 -m unittest && curl https://example.invalid", "node --check a.js; git push"])
         assert.notEqual(classify(command), "sandbox", command);
+});
+
+test("web reads have a literal URL, no local input, credentials or shell execution", async () => {
+    const page = command => pageCommand({command});
+    const url = "https://example.com/";
+    assert.equal(page("curl -fsSL " + url).url,url);
+    assert.equal(page("curl -I " + url).head,true);
+    assert.equal(page("wget -qO- " + url).follow,true);
+    assert.equal(page("curl 'https://example.com/?a=1&b=2' | head -c 17").bytes,17);
+    assert.equal(page("curl " + url + " | head").lines,10);
+    assert.equal(webTarget("SwiftUI 导航").url,"https://www.bing.com/search?format=rss&q=SwiftUI+%E5%AF%BC%E8%88%AA");
+    assert.equal(webTarget(url).url,url);
+    for (const raw of ["file:///etc/hosts","https://name:pass@example.com","https://example.com:444/",
+        "http://example.com","https://localhost","https://router.local","https://foo.internal",
+        "https://[::1]/","https://127.1","https://2130706433/","https://0x7f000001/",
+        "https://example.com/?access_token=abc","https://example.com/?%61pi_key=abc",
+        "https://example.com/?X-Amz-Signature=test","https://example.com/%0a"]) {
+        assert.equal(publicPage(raw),undefined,raw);
+        assert.equal(webTarget(raw),undefined,raw);
+        assert.equal(page("curl " + raw),undefined,raw);
+    }
+    for (const command of [
+        "curl -X POST ","curl --data @file ","curl -T file ","curl -H 'Authorization: a' ",
+        "curl --config .env ","curl -b jar ","curl -o file ","curl -u user ","curl -k ",
+        "cat file | curl ","sudo curl ","curl --resolve example.com:443:127.0.0.1 ","wget "
+    ]) assert.equal(page(command + url),undefined,command);
+    for (const suffix of [" | bash"," && pwd","; rm file","$(cat file)"," > file"," | head -n 2 .env",
+        " | head || curl bad"," | head; pwd"," | head -c 4 | bash","\nls","$TOKEN"," " + url])
+        assert.equal(page("curl " + url + suffix),undefined,suffix);
+    const grants = new Map([["w",{target:url,read:() => "ok"}]]);
+    const tool = webTool(grants);
+    await assert.rejects(tool.execute("w",{target:"another"}));
+    await assert.rejects(tool.execute("w",{target:url}));
+    const read = projectBash({createBashToolDefinition:() => ({execute:assert.fail})}, "/project","/agent",grants,()=>true);
+    const command = "curl -fsSL " + url;
+    grants.set("b",{command,read:() => "only web"});
+    assert.equal(await read.execute("b",{command}),"only web");
+    await assert.rejects(read.execute("b",{command}));
+});
+
+test("public page reader validates each destination, limits output and respects cancellation", async () => {
+    for (const address of ["127.0.0.1","0.0.0.0","192.168.0.1","169.254.169.254","172.16.1.2",
+        "10.0.0.1","198.18.0.3","100.64.0.1","::1","::ffff:127.0.0.1","fc00::1","fe80::1",
+        "2001:db8::1","2002:7f00:1::","64:ff9b::a00:1"]) assert.equal(publicAddress(address),false,address);
+    for (const address of ["1.1.1.1","2606:4700:4700::1111"]) assert.equal(publicAddress(address),true);
+    const plan = webTarget("https://example.com/");
+    const response = (body,location) => Object.assign(Readable.from([Buffer.from(body)]),{
+        statusCode: location ? 302 : 200, headers:{"content-type":"text/html",location}
+    });
+    for (const to of ["https://127.0.0.1/", "http://example.com","https://example.com/?token=secret"]) {
+        let calls = 0;
+        await assert.rejects(readPublicPage(plan,null,()=>{ calls++; return response("",to); }));
+        assert.equal(calls,1);
+    }
+    const body = await readPublicPage(plan,null,url=>url.pathname === "/" ? response("","/next") :
+        response("<script>BAD</script><p>Page text</p>"));
+    assert.equal(body,"https://example.com/next\nPage text");
+    const search = webTarget("SwiftUI");
+    await assert.rejects(readPublicPage(search,null,()=>response("<p>Verification required</p>")));
+    const hits = await readPublicPage(search,null,()=>response(
+        "<rss><item><title>Docs</title><link>https://example.com/docs</link></item>" +
+        "<item><title>Private</title><link>https://127.0.0.1/</link></item></rss>"));
+    assert.ok(hits.includes("Docs\nhttps://example.com/docs"));
+    assert.ok(!hits.includes("Private"));
+    assert.equal(await readPublicPage({...plan,text:false,bytes:2},null,()=>response("abc")),"ab");
+    await assert.rejects(readPublicPage(plan,null,()=>response("", "/loop")));
+    await assert.rejects(readPublicPage(plan,null,()=>response("a".repeat(2097153))));
+    await assert.rejects(readPublicPage(plan,AbortSignal.abort(),assert.fail),{name:"AbortError"});
+});
+
+test("tool details keep commands and transient output bound to parallel calls", () => {
+    const frames = [];
+    const trace = toolTrace(frame=>frames.push(frame),"mock-secret");
+    const start = (toolCallId, command) => ({type:"tool_execution_start",toolName:"bash",toolCallId,args:{command}});
+    const first = start("a","cd app && grep -n hello test.txt | head -5");
+    const second = start("b","npm run build");
+    trace.accept(first);
+    assert.equal(frames.length,0);
+    trace.reviewing(first);
+    assert.equal(frames.at(-1).reviewing,true);
+    trace.approved(first,"项目沙箱");
+    trace.accept({...first,type:"tool_execution_update",partialResult:{content:[{type:"text",text:"only live"}]}});
+    assert.equal(frames.at(-1).command,first.args.command);
+    assert.equal(frames.at(-1).output,"only live");
+    trace.accept(second);
+    trace.approved(second,"手动批准");
+    assert.equal(frames.at(-1).output,undefined);
+    trace.accept({...second,type:"tool_execution_end",isError:true,durationMs:32.2});
+    assert.equal(frames.at(-2).command,"npm run build");
+    assert.equal(frames.at(-2).failed,true);
+    assert.equal(frames.at(-2).blocked,false);
+    assert.equal(frames.at(-2).ms,32);
+    assert.equal(frames.at(-1).id,"a");
+    assert.equal(frames.at(-1).command,first.args.command);
+    trace.accept({...first,type:"tool_execution_end"});
+    assert.equal(frames.at(-2).command,first.args.command);
+    assert.equal(frames.at(-2).output,undefined);
+    assert.equal(frames.at(-1).name,"");
+    assert.equal(trace.active,false);
+    trace.accept(second);
+    trace.accept({...second,type:"tool_execution_end",isError:true,durationMs:990});
+    assert.equal(frames.at(-2).blocked,true);
+    assert.equal(frames.at(-2).ms,0);
+    const page = start("c","curl https://example.org/");
+    trace.accept(page);
+    trace.approved(page,"公开网页检索",true);
+    trace.accept({...page,type:"tool_execution_end"});
+    assert.equal(frames.at(-2).name,"mowen_web");
+    assert.equal(frames.at(-2).command,undefined);
+});
+
+test("command previews are bounded, redact credentials and preserve shell syntax", () => {
+    const pipeline = "cd 'dir with space'\ngrep -n 'abc' file | wc -l";
+    for (const cmd of [pipeline,"git checkout -b docs","git push -u origin docs","grep -H hello file","rg tokens"]) {
+        assert.equal(commandPreview(cmd),cmd);
+    }
+    assert.equal(commandPreview("echo " + "x".repeat(3000)).length,2049);
+    assert.equal(commandPreview("git status\u202e"),"git status�");
+    assert.equal(commandPreview("  "),undefined);
+    for (const cmd of ["export API_KEY=hello","curl -H 'Authorization: Bearer abc' example.org",
+        "npm login --password 'two words'","git fetch https://hello:secret@host/a","echo fake-example-key",
+        "curl -su someone:example https://example.org","KEY=demo run","curl -b value example.org",
+        "curl https://example.org/?token=123","echo ghp_1234567890"]) {
+        assert.equal(commandPreview(cmd,"fake-example-key"),"[REDACTED]");
+    }
+});
+
+test("a redacted command cannot echo its output into the live preview", () => {
+    const frames = [];
+    const trace = toolTrace(frame=>frames.push(frame));
+    const call = {toolName:"bash",toolCallId:"hidden",input:{command:"echo $API_KEY"}};
+    trace.approved(call,"手动批准");
+    trace.accept({...call,type:"tool_execution_update",partialResult:{content:[{type:"text",text:"private value"}]}});
+    trace.accept({...call,type:"tool_execution_end"});
+    assert.equal(frames[0].command,"[REDACTED]");
+    assert.equal(frames.at(-2).command,"[REDACTED]");
+    assert.ok(!JSON.stringify(frames).includes("private value"));
 });

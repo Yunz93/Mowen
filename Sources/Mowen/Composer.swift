@@ -400,7 +400,7 @@ struct Composer: View {
                     Text(mode == .standard || mode == .full || policy == .disabled ? policy.label : mode.label)
                     ChoiceChevron()
                 }
-            }.font(.system(size: 13)).foregroundStyle(policy == .unrestricted ? Color.orange : palette.muted)
+            }.font(.system(size: 13)).foregroundStyle(policy == .unrestricted ? palette.warning : palette.muted)
                 .frame(minWidth: 24, minHeight: 28).contentShape(Rectangle())
         }.buttonStyle(ChoiceButtonStyle(compact: compact, subtle: iconOnly)).fixedSize()
             .disabled(running).help(mode.label + " · " + policy.label)

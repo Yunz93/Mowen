@@ -122,7 +122,6 @@ extension View {
 }
 
 enum WindowCorners {
-    static let mini: CGFloat = 22
     static let sheet: CGFloat = 20
     static let popover: CGFloat = 14
 }
