@@ -47,15 +47,24 @@ Turn on checkpoints **before** a task if you want to compare saved versions by t
 
 ## Install v1.3.7 on macOS 14 or later
 
-The app and disk image are signed with Developer ID but **have not been notarized by Apple**. If macOS reports malware or damage, or automatically moves Mowen to the Trash, stop and [check the warning](https://support.apple.com/en-us/102445).
+**[Download the universal DMG](https://github.com/Yunz93/Mowen/releases/download/v1.3.7/Mowen-1.3.7-universal.dmg)** · [SHA-256](https://github.com/Yunz93/Mowen/releases/download/v1.3.7/Mowen-1.3.7-universal.dmg.sha256) · Apple silicon and Intel
 
-Review the [startup script](install.sh) and [installer](scripts/install-macos.sh) before running it in Terminal. The installer checks the download and signatures, clears quarantine only on verified copies and updates Mowen in place. Your chats and settings stay intact. New installs use `/Applications` when writable, otherwise `~/Applications`. No sudo is needed. If Mowen is running, restart it to use the new version.
+The app and DMG are signed with Developer ID and notarized by Apple. Open the DMG, drag Mowen to Applications, then launch it from there. No Terminal command is needed.
+
+Already running the original 1.3.7? Quit Mowen, download the DMG again and choose **Replace** when prompted. The version number is unchanged, so the in-app updater won’t offer this build. For earlier versions, use **Settings → Software Updates**.
+
+<details>
+<summary>Install or update from Terminal (optional)</summary>
+
+Review the [bootstrap](install.sh) and [installer](scripts/install-macos.sh) first. The installer downloads the latest stable release, checks its SHA-256 checksum and signatures, and installs it in place. Your chats and settings are preserved.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Yunz93/Mowen/main/install.sh | bash
 ```
 
-If the website returns HTTP 403 or times out, the startup script fetches the installer from GitHub and checks its SHA-256 before running it. To skip launch, replace `| bash` with `| OPEN_APP=0 bash`. If macOS only warns that it cannot verify Mowen, confirm the source before selecting **System Settings → Privacy & Security → Open Anyway**.
+If the website times out or returns HTTP 403, the script fetches the installer from GitHub. Replace `| bash` with `| OPEN_APP=0 bash` to skip automatic launch.
+
+</details>
 
 Mowen does not automatically migrate conversations or credentials from the earlier Qingzhou desktop client.
 

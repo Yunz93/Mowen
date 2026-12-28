@@ -1,5 +1,5 @@
 #!/bin/bash
-# Install or upgrade the signed, unnotarized Mowen universal release.
+# Install or upgrade the signed Mowen universal release.
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 umask 077
@@ -171,8 +171,8 @@ main() {
     check_target
     local disk=${2:-${DMG_FILE:-}}
     resolve_release "$disk"
-    message "墨问 $version 已签名，未经 Apple 公证。若系统报告恶意软件或损坏，请停止安装。" \
-            "Mowen $version is signed but not notarized. Stop if macOS reports malware or damage."
+    message "正在准备安装墨问 ${version}。若系统报告恶意软件或损坏，请停止安装。" \
+            "Preparing to install Mowen $version. Stop if macOS reports malware or damage."
     work=$(mktemp -d "$apps/.mowen-install.XXXXXXXX")
     backup="$work/previous/Mowen.app"
     mount="$work/volume"

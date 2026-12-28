@@ -218,6 +218,8 @@ done
 if [[ $# -gt 0 ]]; then
     OPEN_APP=0 HOME="$home" LC_ALL=en_US.UTF-8 /bin/bash -s -- --dmg "$1" < "$installer" > "$home/result"
     grep -Fq "Installed at $app" "$home/result"
+    grep -Fq "Preparing to install Mowen" "$home/result"
+    if grep -Fq "not notarized" "$home/result"; then exit 1; fi
     if grep -Fq "Starting Mowen" "$home/result"; then exit 1; fi
     test -x "$app/Contents/MacOS/Mowen"
     codesign --verify --deep --strict "$app"
