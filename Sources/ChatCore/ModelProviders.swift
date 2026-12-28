@@ -15,9 +15,11 @@ package enum ModelProviders {
 
     package static func supports(_ id: String) -> Bool { names[id] != nil }
 
+    package static let deepSeekEndpoints = [Service.presets[0].endpoint, "https://api.deepseek.com/chat/completions"]
+
     package static func legacyID(_ endpoint: String) -> String? {
-        switch endpoint {
-        case Service.presets[0].endpoint: "deepseek"
+        if deepSeekEndpoints.contains(endpoint) { return "deepseek" }
+        return switch endpoint {
         case Service.presets[1].endpoint: "openai"
         case Service.presets[2].endpoint: "google"
         default: nil

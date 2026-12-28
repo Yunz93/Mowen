@@ -779,7 +779,7 @@ struct ChatWindow: View {
         do {
             let key = try credential()
             if key.isEmpty { panel = chat.service.supportedProvider ? .models : .configuration } else { body(key) }
-        } catch { warning = tr("无法读取凭据。") }
+        } catch { warning = (error as? SetupError)?.errorDescription ?? tr("无法读取凭据。") }
     }
 
     private func returnResult(_ parent: UUID) {
@@ -812,7 +812,7 @@ struct ChatWindow: View {
                 if store.send(text: draft.text, images: draft.images, key: key, files: draft.files) { drafts[chat.id] = nil }
             }
             typing = true
-        } catch { warning = tr("钥匙串读取失败，%@", error.localizedDescription) }
+        } catch { warning = (error as? SetupError)?.errorDescription ?? tr("无法读取凭据。") }
     }
 
     private func insertStarter(_ text: String) {

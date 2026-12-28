@@ -20,7 +20,9 @@ https.get = (url, options, respond) => {
 syncBuiltinESMExports();
 appendFileSync("workers.log",process.pid+"\n");
 globalThis.fetch = async (url, init) => {
-    if (!["https://mowen.invalid/v1/chat/completions","https://api.openai.com/v1/chat/completions"].includes(String(url)) || init.redirect !== "error")
+    if (String(url) === "https://api.deepseek.com/chat/completions") {
+        if (JSON.parse(init.body).model !== "deepseek-v4-flash") throw Error("Changed model ID");
+    } else if (!["https://mowen.invalid/v1/chat/completions","https://api.openai.com/v1/chat/completions"].includes(String(url)) || init.redirect !== "error")
         throw Error("Unexpected endpoint");
     const data = JSON.parse(init.body);
     const review = JSON.stringify(data.messages[0]).includes("独立的工具审批员");

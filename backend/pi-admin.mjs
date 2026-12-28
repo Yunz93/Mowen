@@ -45,7 +45,8 @@ async function listIDs(address, key, signal) {
     const ids = new Set();
     for (let page = 0; page < 20; page++) {
         const response = await fetch(url, {headers, signal, redirect:"error"});
-        if ([401,403].includes(response.status)) throw Error("credentials");
+        if (response.status === 401) throw Error("credentials");
+        if (response.status === 403) throw Error("forbidden");
         if (!response.ok) throw Error("directory");
         const data = await response.json();
         const rows = google ? data.models : data.data;
@@ -85,8 +86,14 @@ async function available(runtime) {
     // describes capabilities, not account entitlements.
     const refresh = await runtime.refresh({providers:[value], allowNetwork:false, signal});
     if (refresh.aborted || refresh.errors.has(value)) throw Error("directory");
-    const models = await runtime.getAvailable(value,{signal});
+    const models = [...await runtime.getAvailable(value,{signal})];
     const ids = !oauth && directories.has(value) ? await listIDs(directories.get(value),key,signal) : null;
+    // Pi 1.11 only lists the newer Flash ID. Offer the older one only when
+    // the account's own directory explicitly lists it. Never substitute IDs.
+    if (value === "deepseek" && ids?.has("deepseek-v4-flash") && !models.some(m=>m.id === "deepseek-v4-flash")) {
+        const flash = models.find(m=>m.id === "deepseek-flash");
+        if (flash) models.push({...flash,id:"deepseek-v4-flash",name:"DeepSeek V4 Flash",input:["text"]});
+    }
     return models.filter(m => m.baseUrl?.startsWith("https://") && (!ids || ids.has(m.id))).map(m=>({
         id:m.id, name:m.name ?? m.id, endpoint:m.baseUrl, levels:getSupportedThinkingLevels(m),
         images:m.input.includes("image")
@@ -104,7 +111,10 @@ async function models() {
         send({providers});
     } else if (op === "available") {
         try { send({models:await available(runtime)}); }
-        catch (error) { send({error:error?.message === "credentials" ? "credentials" : "directory"}); }
+        catch (error) {
+            const reason = error?.message;
+            send({error:["credentials","forbidden"].includes(reason) ? reason : "directory"});
+        }
     } else if (op === "login") {
         // Pi's ChatGPT registration requires a stable per-installation UUID. Use
         // the same settings store as Pi's CLI, never the current project's settings.

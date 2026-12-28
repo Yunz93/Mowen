@@ -109,7 +109,10 @@ package struct PiRuntime {
         let input = try JSONEncoder().encode(Input(key: oauth ? "" : key, oauth: oauth, endpoint: endpoint))
         let data = try await run("available", provider, input: input)
         let result = try JSONDecoder().decode(Result.self, from: data)
-        if result.error == "credentials" { throw SetupError("鉴权失败，请检查密钥或重新登录。") }
+        if result.error == "credentials" {
+            throw SetupError(oauth ? "请重新登录 Pi 模型服务。" : "认证失败，请检查 API 密钥。")
+        }
+        if result.error == "forbidden" { throw SetupError("无权读取模型目录，请检查密钥权限。") }
         guard let models = result.models else { throw SetupError("无法加载模型，请检查网络及服务商的模型列表接口。") }
         return models
     }

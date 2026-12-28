@@ -145,6 +145,7 @@ function publicRates(route, id, prompt, fast, date) {
 
 const presetRoutes = new Map([
     ["https://api.deepseek.com/v1/chat/completions", "deepseek"],
+    ["https://api.deepseek.com/chat/completions", "deepseek"],
     ["https://api.openai.com/v1/chat/completions", "openai"],
     ["https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "google"]
 ]);

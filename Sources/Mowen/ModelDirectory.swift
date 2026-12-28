@@ -24,7 +24,7 @@ final class ModelDirectory {
     }
 
     func request(_ runtime: PiRuntime, account: String, provider: String = "", oauth: Bool = false,
-                 input: String, preferred: String, onFailure: @escaping (String) -> Void = { _ in }) {
+                 input: String, preferred: String) {
         let key = input.trimmingCharacters(in: .whitespacesAndNewlines)
         load(preferred: preferred) {
             let token = try oauth ? "" : (key.isEmpty ? Keychain.read(account) : key)
@@ -33,7 +33,12 @@ final class ModelDirectory {
                 return try await runtime.availableModels(provider: provider, oauth: oauth, key: token,
                                                          endpoint: provider.isEmpty ? account : nil)
             } catch let error as SetupError {
-                if !Task.isCancelled && key.isEmpty { onFailure(error.key) }
+                // Only a rejection of the still-active key invalidates its receipts.
+                // A failed replacement or denied directory permission must not.
+                if !Task.isCancelled, !oauth, key.isEmpty, error.key == "认证失败，请检查 API 密钥。",
+                   (try? Keychain.read(account)) == token {
+                    try? VerifiedModels(runtime).forget(account: account, oauth: false)
+                }
                 throw error
             }
         }

@@ -29,16 +29,12 @@ struct WhatsNew: View {
             DialogHeading(title: tr("墨问 %@ 新特性", notice.version.value), symbol: "sparkles", compact: compact)
             ScrollView {
                 VStack(alignment: .leading, spacing: compact ? 14 : 18) {
-                    feature("chart.bar", tr("任务与用量"),
-                            tr("按项目查看任务和用量。用量以 MToken 显示，API 等值费用按币种分别估算。"))
-                    feature("terminal", tr("命令明细与网页检索"),
-                            tr("展开工具步骤查看命令、审批方式和耗时。请求批准时，公开网页检索每轮只问一次。"))
-                    feature("shield", tr("按项目启用扩展"),
-                            tr("可为每个插件和 MCP 服务指定项目。新导入的可执行扩展默认停用。"))
-                    feature("link", tr("模型连接范围"),
-                            tr("支持 OpenAI、Gemini、Claude、Kimi、DeepSeek、GLM 和 MiniMax。其他服务商的旧对话可换模型继续。"))
-                    feature("folder.badge.minus", tr("移除项目"),
-                            tr("确认移除项目后，会同时删除关联对话和草稿。保留本地文件和 Git 工作树。"))
+                    feature("key", tr("沿用 DeepSeek 密钥"),
+                            tr("升级后，原接口仍可使用已保存的密钥。"))
+                    feature("arrow.clockwise", tr("直接重新登录"),
+                            tr("重新登录 Codex 等 OAuth 账号时，取消操作会保留原有验证记录。"))
+                    feature("checkmark.shield", tr("更清楚的验证提示"),
+                            tr("分别提示密钥、权限、钥匙串和本地保存问题。"))
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 6)
             }.scrollBounceBehavior(.basedOnSize)
             HStack {

@@ -210,6 +210,7 @@ struct PiCatalogView: View {
         if signed {
             HStack {
                 Label(tr("已登录"), systemImage: "checkmark.circle").foregroundStyle(palette.muted)
+                Button(tr("重新登录")) { signIn(item.id) }.buttonStyle(.link).disabled(store.busy)
                 Button(tr("退出账号")) { signingOut = true }.buttonStyle(.link).disabled(store.busy)
                 Spacer()
                 refresh
@@ -314,11 +315,7 @@ struct PiCatalogView: View {
         search = ""
         status = ""
         directory.request(store.installer, account: account, provider: method == .compatible ? "" : provider,
-                          oauth: signed, input: key, preferred: preferred) { reason in
-            if reason == "鉴权失败，请检查密钥或重新登录。" {
-                try? access.forget(account: account, oauth: signed)
-            }
-        }
+                          oauth: signed, input: key, preferred: preferred)
     }
 
     private func refreshSession() {
@@ -335,7 +332,8 @@ struct PiCatalogView: View {
             for item in catalog.providers where item.oauth { store.setSignedIn(item.signed, provider: item.id) }
             let current = source
             var checked = Set<String>()
-            let saved = ([current] + store.library.services).filter {
+            let legacy = ModelProviders.deepSeekEndpoints.map { Service(endpoint: $0, model: "") }
+            let saved = ([current] + store.library.services + legacy).filter {
                 guard $0.supportedProvider, $0.catalog == nil, checked.insert($0.endpoint).inserted else { return false }
                 return Keychain.contains($0.endpoint)
             }
@@ -345,7 +343,10 @@ struct PiCatalogView: View {
             if revision > 0, (!welcome || !choosingPath), selected?.methods.contains(.oauth) == true {
                 choose(.oauth)
             } else {
-                let onboarding = welcome || !access.allows(current)
+                let hasSavedKey = !current.oauth && current.supportedProvider &&
+                    (Keychain.contains(current.account) || saved.contains { $0.providerID == current.providerID }
+                        || Keychain.contains("pi:" + current.providerID))
+                let onboarding = !hasSavedKey && (welcome || !access.allows(current))
                 let id = ConnectionProvider.suggested(providers, current: current.providerID,
                                                       imported: imported.preferredID, onboarding: onboarding)
                 recommendedID = id
@@ -375,7 +376,7 @@ struct PiCatalogView: View {
             do {
                 let token = try service.oauth ? "oauth" : (input.isEmpty ? Keychain.read(service.account) : input)
                 guard !token.isEmpty, let binding = try access.fingerprint(service, key: token) else {
-                    status = tr("请填写密钥或登录。")
+                    status = service.oauth ? tr("请重新登录 Pi 模型服务。") : tr("请填写密钥或登录。")
                     return
                 }
                 do {
@@ -391,11 +392,8 @@ struct PiCatalogView: View {
                     status = tr("模型设置未保存，请重试。")
                     return
                 }
-                if !service.oauth && !input.isEmpty {
-                    try Keychain.save(token, for: service.account)
-                    saved = true
-                }
-                try access.record(service, name: name, verifiedWith: binding)
+                try access.record(service, name: name, verifiedWith: binding, newKey: input)
+                saved = !service.oauth
                 guard store.configure(service) else {
                     status = (store.commandError ?? store.storageError).map { tr($0) } ?? tr("保存模型失败。")
                     return
@@ -406,7 +404,11 @@ struct PiCatalogView: View {
                 }
                 key = ""
                 finish(true)
-            } catch { status = (error as? SetupError)?.errorDescription ?? tr("验证已取消或连接失败。") }
+            } catch is CancellationError {
+                status = tr("连接验证已取消。")
+            } catch {
+                status = (error as? SetupError)?.errorDescription ?? tr("连接验证异常，请重试。")
+            }
         }
     }
 
@@ -453,7 +455,6 @@ struct PiCatalogView: View {
             }
             do {
                 try Task.checkCancellation()
-                try access.forget(account: "pi:" + id, oauth: true)
                 let p = try store.installer.process("login", id)
                 let input = Pipe(), output = Pipe()
                 p.standardInput = input

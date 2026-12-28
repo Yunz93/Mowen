@@ -279,7 +279,12 @@
 "无法读取内置 Pi 模型。" = "Can't read Pi's built-in models.";
 "请填写密钥或登录。" = "Enter an API key or sign in.";
 "保存模型失败。" = "Couldn't save this model.";
-"验证已取消或连接失败。" = "Verification was canceled or the connection failed.";
+"重新登录" = "Sign in again";
+"无权读取模型目录，请检查密钥权限。" = "Model listing is not permitted. Check your API key permissions.";
+"无法读取密钥，请解锁登录钥匙串并允许墨问访问。" = "Couldn't read the key. Unlock your login keychain and allow Mowen access.";
+"无法保存密钥，请解锁登录钥匙串并允许墨问访问。" = "Couldn't save the key. Unlock your login keychain and allow Mowen access.";
+"无法读取模型验证记录，已保留原文件。" = "Couldn't read model verification records. The original file has been preserved.";
+"无法保存模型验证记录，请检查磁盘空间和目录权限。" = "Couldn't save model verification records. Check disk space and folder permissions.";
 "在浏览器中继续登录 ↗" = "Continue in browser ↗";
 "设备码 " = "Device code ";
 "粘贴服务商返回的内容" = "Paste the provider's response";
@@ -947,3 +952,10 @@
 "模型连接范围" = "Supported providers";
 "支持 OpenAI、Gemini、Claude、Kimi、DeepSeek、GLM 和 MiniMax。其他服务商的旧对话可换模型继续。" = "Use OpenAI, Gemini, Claude, Kimi, DeepSeek, GLM or MiniMax. Switch models to continue older chats from other providers.";
 "确认移除项目后，会同时删除关联对话和草稿。保留本地文件和 Git 工作树。" = "Removing a project permanently deletes its chats and drafts after confirmation. Local files and Git worktrees are kept.";
+
+"沿用 DeepSeek 密钥" = "Reuse saved DeepSeek keys";
+"升级后，原接口仍可使用已保存的密钥。" = "Keep using the key saved for each endpoint after upgrading.";
+"直接重新登录" = "Sign in again";
+"重新登录 Codex 等 OAuth 账号时，取消操作会保留原有验证记录。" = "Canceling OAuth sign-in keeps your verified models.";
+"更清楚的验证提示" = "Clearer verification errors";
+"分别提示密钥、权限、钥匙串和本地保存问题。" = "See if the issue is your key, permissions, Keychain or storage.";

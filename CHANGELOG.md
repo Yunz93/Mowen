@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.5
+
+- Recognize both official DeepSeek chat endpoints and reuse each endpoint’s saved key. Keep the original Flash model ID when the provider still lists it.
+- Keep verified models available when thinking levels change or another provider has an unreadable record. Restore the previous key if saving a replacement verification fails.
+- Sign in again with OAuth without first signing out. Canceling sign-in keeps the previous verification records.
+- Distinguish invalid credentials, missing directory permissions, Keychain access errors and local storage failures.
+
 ## 1.3.4
 
 - Review tasks and API-equivalent estimates by project, model and currency. Usage is shown in MToken.

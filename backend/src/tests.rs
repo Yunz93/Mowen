@@ -254,6 +254,51 @@ fn attach_test_runtime(root: &std::path::Path) {
 }
 
 #[test]
+#[ignore = "Set MOWEN_PI_RUNTIME to the embedded Pi runtime"]
+fn real_pi_legacy_deepseek_verifies_and_sends_the_same_model() {
+    use std::{thread::sleep, time::Duration};
+    let (dir, mut backend) = setup();
+    attach_test_runtime(dir.path());
+    let id = backend.library.selected;
+    let service = Service {
+        catalog: Some(model::Catalog {
+            provider: "deepseek".into(),
+            oauth: false,
+            levels: vec![model::Thinking::Off],
+        }),
+        endpoint: "https://api.deepseek.com".into(),
+        model: "deepseek-v4-flash".into(),
+    };
+    backend.verify(id, service.clone(), "demo".into()).unwrap();
+    for _ in 0..750 {
+        sleep(Duration::from_millis(20));
+        if backend.verification(id).unwrap()["verified"] == true {
+            break;
+        }
+    }
+    assert!(backend.probe.is_none());
+    backend.execute(Command::Configure { service }).unwrap();
+    backend
+        .execute(Command::Send {
+            text: "ping".into(),
+            images: vec![],
+            files: vec![],
+            key: "demo".into(),
+        })
+        .unwrap();
+    for _ in 0..750 {
+        sleep(Duration::from_millis(20));
+        backend.poll().unwrap();
+        if !backend.runs.contains_key(&id) {
+            break;
+        }
+    }
+    assert!(backend.runs.is_empty());
+    assert!(backend.failures.is_empty(), "{:?}", backend.failures);
+    assert_eq!(backend.library.chats[0].messages[1].text, "OK");
+}
+
+#[test]
 #[ignore = "Set MOWEN_PI_RUNTIME to a trusted isolated Pi runtime"]
 fn real_pi_sdk_approval_roundtrip() {
     use std::{fs, time::Duration};

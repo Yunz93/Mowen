@@ -21,7 +21,7 @@ struct ModelConfiguration: View {
     private func reload() {
         groups = access.groups(current: chat.service)
         if group == nil { provider = groups.first?.id ?? "" }
-        notice = !groups.isEmpty && !groups.contains { $0.services.contains(chat.service) }
+        notice = !groups.isEmpty && !groups.contains { $0.selection(for: chat.service) != nil }
             ? "当前模型尚未验证或授权已失效。请选择可用模型或重新连接。" : nil
         if !chat.service.supportedProvider { notice = "此服务商已停用，请切换模型后继续。" }
         loaded = true

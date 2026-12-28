@@ -155,6 +155,104 @@ extension ModelDirectoryTests {
     }
 
     @MainActor
+    func testLegacyDeepSeekUpgradeKeepsTheExactEndpointAndOriginalKey() throws {
+        let vendor = PiCatalog.Vendor(id: "deepseek", name: "DeepSeek", oauth: false, apiKey: true, signed: false)
+        let old = Service(endpoint: "https://api.deepseek.com/chat/completions", model: "deepseek-v4-flash")
+        let store = ChatStore(directory: try temporaryFolder())
+        defer { store.shutdown() }
+        let catalog = PiCatalog(providers: [vendor])
+        let item = try XCTUnwrap(ConnectionProvider.list(catalog, saved: [old, Service.presets[0]]).first)
+        XCTAssertEqual(item.id, "deepseek")
+        XCTAssertEqual(item.endpoint, old.endpoint)
+        XCTAssertEqual(item.preferred(for: Service.presets[1]), .compatible)
+        XCTAssertEqual(item.preferred(for: Service.presets[1], hasKey: true), .apiKey)
+        let entry = PiCatalog.Entry(id: "deepseek-flash", name: "Flash", endpoint: "https://api.deepseek.com",
+                                    levels: [.off], images: false)
+        let native = Service(vendor: vendor, entry: entry, oauth: false)
+        XCTAssertEqual(item.preferred(for: native, hasKey: false), .compatible)
+        XCTAssertEqual(item.preferred(for: native, hasKey: true), .apiKey)
+        let access = VerifiedModels(store.installer, readKey: { $0 == old.endpoint ? "old" : "" })
+        try access.record(old, name: vendor.name, verifiedWith: XCTUnwrap(access.fingerprint(old)))
+        XCTAssertEqual(access.groups(current: old).first?.services, [old])
+        XCTAssertEqual(try access.credential(for: old), "old")
+        XCTAssertFalse(access.allows(Service.presets[0]))
+        for bad in ["https://api.deepseek.com.example.org/chat/completions", old.endpoint + "?redirect=x",
+                    "https://api.deepseek.com@other.invalid/chat/completions"] {
+            XCTAssertNil(ModelProviders.legacyID(bad))
+        }
+    }
+
+    @MainActor
+    func testChangedThinkingLevelsDoNotDisconnectExistingChats() throws {
+        let store = ChatStore(directory: try temporaryFolder())
+        defer { store.shutdown() }
+        let original = model("alpha", oauth: false)
+        var changed = original
+        changed.catalog = Service.Catalog(provider: "openai", oauth: false, levels: [.off, .high])
+        let access = VerifiedModels(store.installer, readKey: { _ in "key" })
+        try access.record(changed, name: "OpenAI", verifiedWith: XCTUnwrap(access.fingerprint(changed)))
+        XCTAssertTrue(access.allows(original))
+        XCTAssertEqual(access.groups(current: original).first?.selection(for: original), changed)
+        var differentEndpoint = original
+        differentEndpoint.endpoint = "https://other.invalid"
+        XCTAssertFalse(access.allows(differentEndpoint))
+        access.handleDenial("没有模型访问权限。", for: original)
+        XCTAssertFalse(access.allows(changed))
+    }
+
+    @MainActor
+    func testUnknownReceiptAndUnrelatedLoginDoNotHideValidModels() throws {
+        let folder = try temporaryFolder()
+        let store = ChatStore(directory: folder)
+        defer { store.shutdown() }
+        let records = folder.appendingPathComponent("verified-models.json")
+        let auth = folder.appendingPathComponent("Agent/auth.json")
+        let access = VerifiedModels(store.installer, readKey: { _ in "original" })
+        let service = Service.presets[0]
+        try access.record(service, name: "DeepSeek", verifiedWith: XCTUnwrap(access.fingerprint(service)))
+        let old = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: records)) as? [Any])
+        let extra = ["future": "format"]
+        try JSONSerialization.data(withJSONObject: old + [extra]).write(to: records)
+        try login(in: folder, account: "first")
+        var data = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: auth)) as? [String: Any])
+        data["unrelated"] = ["expires": "unknown"]
+        try JSONSerialization.data(withJSONObject: data).write(to: auth)
+        let oauth = model("alpha")
+        XCTAssertTrue(access.allows(service))
+        try access.record(oauth, name: "OpenAI", verifiedWith: XCTUnwrap(access.fingerprint(oauth)))
+        XCTAssertTrue(access.allows(service))
+        XCTAssertTrue(access.allows(oauth))
+        let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: records)) as? [Any])
+        XCTAssertEqual(saved.last as? [String: String], extra)
+    }
+
+    @MainActor
+    func testFailedReceiptUpdateRestoresOldKeyAndPreservesFile() throws {
+        let folder = try temporaryFolder()
+        let store = ChatStore(directory: folder)
+        defer { store.shutdown() }
+        let file = folder.appendingPathComponent("verified-models.json")
+        let malformed = Data("{".utf8)
+        try malformed.write(to: file)
+        let service = Service.presets[0]
+        var key = "previous"
+        let access = VerifiedModels(store.installer, readKey: { _ in key })
+        let binding = try XCTUnwrap(access.fingerprint(service, key: "candidate"))
+        XCTAssertThrowsError(try access.record(service, name: "DeepSeek", verifiedWith: binding, newKey: "candidate",
+                                               replace: { _, value in key = value })) { error in
+            XCTAssertEqual((error as? SetupError)?.key, "无法读取模型验证记录，已保留原文件。")
+        }
+        XCTAssertEqual(key, "previous")
+        XCTAssertEqual(try Data(contentsOf: file), malformed)
+        try Data("[]".utf8).write(to: file)
+        try access.record(service, name: "DeepSeek", verifiedWith: binding, newKey: "candidate",
+                          replace: { _, value in key = value })
+        XCTAssertTrue(access.allows(service))
+        XCTAssertEqual(key, "candidate")
+        XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains(key))
+    }
+
+    @MainActor
     func testOnlyVerifiedModelsSurviveReopeningAndCredentialChanges() throws {
         let folder = try temporaryFolder()
         let store = ChatStore(directory: folder)

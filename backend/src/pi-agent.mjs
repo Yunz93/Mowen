@@ -27,8 +27,9 @@ const agentDir = process.env.PI_CODING_AGENT_DIR;
 const provider = "mowen";
 
 function fail(code) { throw Object.assign(new Error(code), { code }); }
-function modelError(text) {
+function modelError(text, oauth) {
     const status = String(text).match(/\b(401|402|403|404|429|5\d\d)\b/);
+    if (oauth && status?.[1] === "401") fail("auth");
     fail(status?.[1] ?? "model");
 }
 
@@ -227,7 +228,11 @@ async function connect({endpoint, model:id, key, catalog}) {
     globalThis.fetch = nativeFetch;
     const modelRuntime = await ModelRuntime.create({modelsPath:null, refreshOnCreate:false});
     if (catalog) {
-        const model = modelRuntime.getModel(catalog.provider, id);
+        let model = modelRuntime.getModel(catalog.provider, id);
+        if (!model && catalog.provider === "deepseek" && !catalog.oauth && id === "deepseek-v4-flash") {
+            const flash = modelRuntime.getModel("deepseek", "deepseek-flash");
+            if (flash) model = {...flash,id,name:"DeepSeek V4 Flash",input:["text"]};
+        }
         if (!model || model.baseUrl !== endpoint) fail("model");
         if (catalog.oauth) {
             if ((await modelRuntime.checkAuth(catalog.provider))?.type !== "oauth") fail("auth");
@@ -423,7 +428,7 @@ async function run(request) {
         const answer = await modelRuntime.completeSimple(model, {
             messages:[{role:"user", content:"只回复 OK", timestamp:Date.now()}]
         }, {maxRetries:0});
-        if (answer.stopReason === "error") modelError(answer.errorMessage);
+        if (answer.stopReason === "error") modelError(answer.errorMessage, request.catalog?.oauth);
         if (!answer.content.some(p => p.type === "text" && p.text.trim())) fail("empty");
         send({type:"delta",text:"OK"});
         return;
@@ -490,7 +495,7 @@ async function run(request) {
         try {
             const [prompt, ...images] = content(request.messages.at(-1), request.language);
             await session.prompt(prompt.text, {images});
-            if (failure) modelError(failure);
+            if (failure) modelError(failure, catalog?.oauth);
             if (!text.trim()) fail("empty");
             live.last = request.reply;
         } finally { clearInterval(pulse); onSteer = undefined; unsubscribe(); if (steering.size) session.clearQueue(); }

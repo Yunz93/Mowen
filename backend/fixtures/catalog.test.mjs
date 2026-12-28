@@ -12,6 +12,9 @@ const mock = `globalThis.fetch = async (url, init) => {
     if (init.redirect !== "error") throw Error("unexpected redirect policy");
     const auth = init.headers.Authorization;
     if (auth === "Bearer rejected") return new Response("", {status:401});
+    if (auth === "Bearer restricted") return new Response("", {status:403});
+    if (String(url) === "https://api.deepseek.com/models" && auth === "Bearer test-only")
+        return Response.json({data:[{id:"deepseek-v4-flash"}]});
     if (String(url) === "https://api.openai.com/v1/models" && auth === "Bearer test-only")
         return Response.json({data:[{id:"gpt-4o-mini"},{id:"unsupported-by-pi"}]});
     if (String(url) === "https://local.invalid/tenant/v1/models" && auth === "Bearer test-only")
@@ -45,6 +48,9 @@ test("catalog is metadata only, discovery scopes models to the selected provider
     const list = (provider, body) => run("available",provider,body);
     assert.equal(list("openai",{oauth:true}).error,"credentials");
     assert.equal(list("openai",{key:"rejected"}).error,"credentials");
+    assert.equal(list("deepseek",{key:"restricted"}).error,"forbidden");
+    assert.deepEqual(list("deepseek",{key}).models.map(m=>m.id),["deepseek-v4-flash"]);
+    assert.deepEqual(list("",{key,endpoint:"https://api.deepseek.com/chat/completions"}).models.map(m=>m.id),["deepseek-v4-flash"]);
     const models = list("openai",{key}).models;
     assert.deepEqual(models.map(m=>m.id),["gpt-4o-mini"]);
     assert.ok(models[0].levels.length && models[0].endpoint.startsWith("https://"));

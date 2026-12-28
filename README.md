@@ -45,7 +45,7 @@ You ask Pi to fix a sign-in issue. Halfway through, you remember that the public
 
 Turn on checkpoints **before** a task if you want to compare saved versions by turn. Review and confirm each file before restoring it.
 
-## Install v1.3.4 on macOS 14 or later
+## Install v1.3.5 on macOS 14 or later
 
 The app and disk image are signed with Developer ID but **have not been notarized by Apple**. If macOS reports malware or damage, or automatically moves Mowen to the Trash, stop and [check the warning](https://support.apple.com/en-us/102445).
 
@@ -65,9 +65,9 @@ Mowen does not automatically migrate conversations or credentials from the earli
 2. **Open a project.** Choose **New project** and select a local folder. Leave folder trust off while you explore. Use the **+** beside the project to start another conversation in the same folder.
 3. **Try a read-only task.** Select **Read only** in the tool menu and ask Pi to find the test entry point and explain how to run one test. Press **⌘ Return** to send. Use **⇧⌘I** to inspect the files it mentions.
 
-### In the source build
+### Connections, usage and extensions
 
-The first-run guide offers local Pi import, a recommended provider and API key setup. You can skip setup or go back before verification. Existing chats and credentials are preserved. Switch to a supported model to continue a chat from a different provider or a custom endpoint.
+The first-run guide offers local Pi import, a recommended provider and API key setup. You can skip setup or go back before verification. For an existing DeepSeek connection, leave the key field blank to reuse the saved key for that endpoint. For OAuth, choose **Sign in again** to refresh your login without signing out first. Switch to a supported model to continue a chat from a different provider or a custom endpoint.
 
 Open **Tasks and usage** with **⇧⌘J** or from the menu in Mini. Filter by project or chat, jump to a waiting approval, or stop an active task. Usage is grouped by provider and model in MToken (1 million tokens). [Published API rates](backend/src/pricing.mjs) provide a per-response estimate, including an API equivalent for subscriptions. USD and CNY totals are separate. Unpriced replies count toward usage only. Legacy estimates stay separate. Imported history, independent AI reviews and deleted chats are excluded.
 
@@ -125,7 +125,7 @@ Folder trust is opt-in. It lets Pi read, search, edit and write ordinary files w
 | Full access · 完全访问 | Requires a second confirmation. Turns off tool approvals and the command sandbox for this chat. The agent can change files outside the project, delete data and use the network. High risk. |
 | Custom · 自定义 | Choose Ask every time, Ask by risk or Disable tools. Existing per-call approval settings remain under Ask every time. |
 
-In the source build, **Approve for me** and **Ask by risk** allow public web research automatically. **Ask for approval** asks once per turn, including when you decline. Bing receives search terms and the current model receives page text. Avoid private search terms. Uploads, authenticated commands and private network access still require separate approval.
+**Approve for me** and **Ask by risk** allow public web research automatically. **Ask for approval** asks once per turn, including when you decline. Bing receives search terms and the current model receives page text. Avoid private search terms. Uploads, authenticated commands and private network access still require separate approval.
 
 Full access lasts only for this chat in the current app session. Select it again to restore the previous policy. Restarting Mowen, switching models, tool modes or folders, revoking trust or removing the project clears the grant. New chats, branches and subtasks never inherit it. Chat-only mode, read-only mode and subtasks cannot enable it.
 

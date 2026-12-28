@@ -111,7 +111,7 @@ final class PiAgentTests: XCTestCase {
             _ = try await installer.availableModels(provider: "openai", oauth: true, key: "")
             XCTFail("An isolated account cannot load OAuth models before login")
         } catch let error as SetupError {
-            XCTAssertEqual(error.localizedDescription, tr("鉴权失败，请检查密钥或重新登录。"))
+            XCTAssertEqual(error.localizedDescription, tr("请重新登录 Pi 模型服务。"))
         }
         // Opt in with an older published test version. Never start an agent with this package.
         let env = ProcessInfo.processInfo.environment

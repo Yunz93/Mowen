@@ -22,7 +22,7 @@ enum Keychain {
         if status == errSecItemNotFound { return "" }
         guard status == errSecSuccess, let data = result as? Data,
               let value = String(data: data, encoding: .utf8) else {
-            throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+            throw SetupError("无法读取密钥，请解锁登录钥匙串并允许墨问访问。")
         }
         return value
     }
@@ -35,7 +35,7 @@ enum Keychain {
             let item = parameters.merging(values) { _, new in new }
             status = SecItemAdd(item as CFDictionary, nil)
         }
-        guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
+        guard status == errSecSuccess else { throw SetupError("无法保存密钥，请解锁登录钥匙串并允许墨问访问。") }
     }
 
     static func remove(_ endpoint: String) throws {
@@ -90,10 +90,12 @@ struct ConnectionProvider: Identifiable {
     func preferred(for service: Service, hasKey: Bool = false) -> ConnectionMethod {
         if id == service.providerID {
             let current: ConnectionMethod = service.catalog == nil ? .compatible : (service.oauth ? .oauth : .apiKey)
+            if current == .apiKey && !hasKey && endpoint != nil { return .compatible }
             if methods.contains(current) { return current }
         }
         if vendor?.signed == true { return .oauth }
         if hasKey && methods.contains(.apiKey) { return .apiKey }
+        if endpoint != nil { return .compatible }
         return methods.first ?? .compatible
     }
 
@@ -115,8 +117,8 @@ struct ConnectionProvider: Identifiable {
         }
         // Keep existing Chat Completions credentials scoped to the original URL.
         // They must never be silently transferred to a Pi provider.
-        var endpoints = Set<String>()
-        for service in saved where service.catalog == nil && service.supportedProvider && endpoints.insert(service.endpoint).inserted {
+        var seen = Set<String>()
+        for service in saved where service.catalog == nil && service.supportedProvider && seen.insert(service.providerID).inserted {
             let preset = Provider.matching(service)
             if let index = providers.firstIndex(where: { $0.id == service.providerID }) {
                 let item = providers[index]

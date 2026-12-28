@@ -13,7 +13,7 @@ curl -fsSL https://raw.githubusercontent.com/Yunz93/Mowen/main/install.sh | bash
 直接运行上方命令会自动安装最新正式版。使用 `--dmg` 或 `DMG_FILE` 指定本地镜像时，脚本从标准文件名 `Mowen-版本号-universal.dmg` 识别版本，并联网获取官方 SHA-256 校验文件。镜像改名后请显式传入 `RELEASE_TAG`，它优先于文件名。v1.0.2 以及未提供版本号且无法从文件名识别版本的旧包沿用 v1.0.2 的内置校验值。设置 `OPEN_APP=0` 可跳过启动。
 
 ```bash
-bash scripts/install-macos.sh --dmg "$HOME/Downloads/Mowen-1.3.4-universal.dmg"
+bash scripts/install-macos.sh --dmg "$HOME/Downloads/Mowen-1.3.5-universal.dmg"
 ```
 
 脚本检查 DMG 的 SHA-256、Developer ID、应用标识和版本，仅对验证后的副本移除下载隔离标记。新应用在目标目录内完成准备和验证后才替换旧版，不改动对话、设置或凭据。安装锁阻止并发操作。符号链接和其他同名应用不会被覆盖。换入失败时恢复旧版，若目标已被其他程序占用则保留备份并显示路径。出现恶意软件、损坏或自动移入废纸篓提示时请停止安装。
