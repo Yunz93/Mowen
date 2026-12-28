@@ -504,7 +504,7 @@ struct Thumbnail: View {
             }.buttonStyle(.plain).help(tr("查看图片"))
                 .popover(isPresented: $preview) {
                     Image(nsImage: image).resizable().scaledToFit().frame(width: 520, height: 420)
-                        .inkOutline(WindowCorners.popover).presentationCornerRadius(WindowCorners.popover)
+                        .windowSurface(.sheet)
                 }
         }
     }

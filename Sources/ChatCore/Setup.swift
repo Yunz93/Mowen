@@ -3,7 +3,11 @@ import Foundation
 
 package struct SetupError: LocalizedError {
     package let key: String
-    package init(_ key: String) { self.key = key }
+    package let keychainStatus: Int32?
+    package init(_ key: String, keychainStatus: Int32? = nil) {
+        self.key = key
+        self.keychainStatus = keychainStatus
+    }
     package var errorDescription: String? { tr(key) }
 }
 

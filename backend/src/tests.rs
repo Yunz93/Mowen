@@ -2161,3 +2161,25 @@ fn remove_project_deletes_only_its_chats_and_owned_history_atomically() {
     assert_eq!(restored.library.chats.len(), 1);
     assert_eq!(restored.library.chats[0].messages.len(), 2);
 }
+
+#[test]
+fn openai_routes_are_transient_and_only_apply_to_openai_oauth() {
+    let (_dir, mut backend) = setup();
+    let routes = json!({"auth.openai.com":"http://localhost:1082"});
+    backend
+        .execute(serde_json::from_value(json!({"op":"openairoutes","routes":routes})).unwrap())
+        .unwrap();
+    for (provider, oauth, expected) in [
+        ("openai-codex", true, true),
+        ("openai", true, true),
+        ("openai", false, false),
+        ("google", true, false),
+    ] {
+        let mut body = json!({"catalog":{"provider":provider,"oauth":oauth}});
+        backend.apply_openai_routes(&mut body);
+        assert_eq!(body["openaiRoutes"] == routes, expected);
+    }
+    assert!(!serde_json::to_string(&backend.library)
+        .unwrap()
+        .contains("localhost:1082"));
+}

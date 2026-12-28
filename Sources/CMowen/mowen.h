@@ -9,6 +9,7 @@ typedef struct MowenHandle MowenHandle;
 // Token counts are integers. currency is USD or CNY for API equivalents, absent on legacy Pi estimates.
 // tools maps chat IDs to live {name,id,command,output,reviewing} objects.
 // Saved steps may have command and blocked. Output is transient.
+// openairoutes replaces per-handle, transient macOS proxy routes for OpenAI OAuth.
 // A webTurn approval covers public web reads in the current turn only.
 // Bind the validated engine once, before opening any chat.
 int mowen_select_pi_runtime(const char *directory);

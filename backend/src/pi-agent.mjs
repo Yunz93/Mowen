@@ -222,10 +222,10 @@ function config(name) {
     catch (error) { if (error.code !== "ENOENT") fail("resources"); }
 }
 
-async function connect({endpoint, model:id, key, catalog}) {
+async function connect({endpoint, model:id, key, catalog, openaiRoutes}) {
     const url = new URL(endpoint);
     if (url.protocol !== "https:") fail("model");
-    globalThis.fetch = nativeFetch;
+    globalThis.fetch = openAIFetch(runtime, openaiRoutes, nativeFetch);
     const modelRuntime = await ModelRuntime.create({modelsPath:null, refreshOnCreate:false});
     if (catalog) {
         let model = modelRuntime.getModel(catalog.provider, id);

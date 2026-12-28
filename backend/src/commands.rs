@@ -9,6 +9,9 @@ pub(super) enum Command {
         directory: PathBuf,
         initial: Library,
     },
+    OpenAiRoutes {
+        routes: HashMap<String, String>,
+    },
     Verify {
         id: Uuid,
         service: Service,
@@ -161,6 +164,10 @@ impl Backend {
         }
         match command {
             Command::Open { .. } => return Err("对话文件已打开。"),
+            Command::OpenAiRoutes { routes } => {
+                self.openai_routes = routes;
+                return Ok(json!({}));
+            }
             Command::Verify { id, service, key } => return self.verify(id, service, key),
             Command::Verification { id } => return self.verification(id),
             Command::CancelVerification { id } => {

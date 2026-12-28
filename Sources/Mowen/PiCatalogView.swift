@@ -38,11 +38,39 @@ struct PiCatalogView: View {
     @State private var signingOut = false
     @State private var removeKey = false
     @State private var saved = false
+    @State private var storage: KeyStorage = .keychain
+    @State private var storagePrompt: KeyStoragePrompt?
+    @State private var resumeUnlocked = false
 
     struct LoginEvent: Decodable {
         let url, code, prompt, error: String?
         let choices: [String]?
         let done: Bool?
+
+        var failureMessage: String? {
+            guard let error else { return nil }
+            switch error {
+            case "callback_busy": return tr("登录端口 1455 正被占用。请结束其他登录后重试。")
+            case "callback_invalid": return tr("授权回调无效。请重新登录并粘贴本次完整回调地址。")
+            case "code_expired": return tr("授权码已失效，请重新登录并使用新打开的页面。")
+            case "token_400": return tr("授权请求无效（400），请重新登录。")
+            case "token_401": return tr("服务商拒绝授权（401），请检查账号后重新登录。")
+            case "token_403": return tr("服务商拒绝访问（403），请检查账号权限和网络。")
+            case "token_407": return tr("代理要求认证（407），请检查系统代理设置。")
+            case "token_429": return tr("登录请求过多（429），请稍后重试。")
+            case "token_server": return tr("授权服务暂时异常（5xx），请稍后重试。")
+            case "token_invalid": return tr("授权响应缺少账号或令牌信息，请重新登录。")
+            case "token_tls": return tr("授权服务的证书验证失败，请检查系统时间和证书信任设置。")
+            case "token_dns": return tr("无法解析授权服务的域名，请检查 DNS 设置。")
+            case "token_timeout": return tr("授权服务连接超时，请检查网络和代理设置。")
+            case "token_proxy": return tr("无法通过系统代理连接授权服务，请检查代理后重新登录。")
+            case "token_network": return tr("无法连接授权服务，请检查网络和系统代理设置。")
+            case "token_exchange": return tr("凭据交换失败，请重新登录。")
+            case "login_storage": return tr("无法保存登录凭据，请检查目录权限和磁盘空间。")
+            case "login_sync": return tr("已保存登录凭据，请重新打开「连接模型」刷新。")
+            default: return tr("登录失败，请重试。")
+            }
+        }
 
         var link: URL? {
             guard let url, let link = URL(string: url), link.scheme == "https", link.host != nil else { return nil }
@@ -58,7 +86,7 @@ struct PiCatalogView: View {
     }
 
     private var selected: ConnectionProvider? { providers.first { $0.id == provider } }
-    private var access: VerifiedModels { VerifiedModels(store.installer) }
+    private var access: VerifiedModels { VerifiedModels(store, storage: storage) }
     private var compatible: Service { Service(endpoint: endpoint, model: directory.selected) }
     private var account: String { method == .compatible ? compatible.endpoint : "pi:" + provider }
     private var signed: Bool { method == .oauth && selected?.vendor?.signed == true }
@@ -138,16 +166,33 @@ struct PiCatalogView: View {
         .onChange(of: importingPi) { if !importingPi { providers = []; provider = ""; revision += 1 } }
         .task(id: revision) { await reload() }
         .onDisappear { cancel(); directory.reset() }
+        .inkSheet(item: $storagePrompt, onDismiss: {
+            if resumeUnlocked {
+                resumeUnlocked = false
+                finish(true)
+            }
+        }) { prompt in
+            let canResume = resume && source == store.library.current.service && account == source.account
+                && !source.oauth && key.isEmpty && store.vault.contains(account)
+            KeyStorageDialog(vault: store.vault, compact: compact, prompt: prompt, account: account,
+                             resume: canResume) { choice in
+                if canResume, choice == .encrypted, VerifiedModels(store).allows(source) {
+                    resumeUnlocked = true
+                } else {
+                    selectStorage(choice)
+                }
+            }
+        }
         .inkConfirmation(tr("删除密钥"), isPresented: $removeKey, symbol: "key",
                          confirm: tr("删除密钥"), destructive: true, compact: compact,
                          detail: selected?.name, message: tr("移除后，使用此接口的所有模型都需要重新连接。")) {
             do {
-                try Keychain.remove(account)
+                try store.vault.replace(account, with: "", in: storage, replacing: true)
                 invalidate()
                 saved = false
                 try access.forget(account: account, oauth: false)
                 status = tr("密钥已删除。")
-            } catch { status = tr("删除失败，请检查钥匙串。") }
+            } catch { status = (error as? SetupError)?.errorDescription ?? tr("删除失败，请检查钥匙串。") }
         }
         .inkConfirmation(tr("退出 Pi 登录"), isPresented: $signingOut, symbol: "rectangle.portrait.and.arrow.right",
                          confirm: tr("退出账号"), destructive: true, compact: compact,
@@ -194,10 +239,11 @@ struct PiCatalogView: View {
                 else { DirectoryStatus(phase: directory.phase) }
                 InkRule()
                 HStack {
-                    Text(tr("验证会发送简短请求，可能计费。"))
+                    Text(directory.pendingSave == nil ? tr("验证会发送简短请求，可能计费。") : tr("模型已验证，重试不再验证。"))
                         .font(.caption).foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
-                    Button(resume ? tr("验证并发送") : tr("验证并使用")) { connect(item) }
+                    Button(directory.pendingSave == nil ? (resume ? tr("验证并发送") : tr("验证并使用"))
+                           : (resume ? tr("保存并发送") : tr("重新保存"))) { connect(item) }
                         .buttonStyle(.borderedProminent)
                         .disabled(directory.selection == nil || store.running(store.library.selected))
                 }
@@ -216,6 +262,16 @@ struct PiCatalogView: View {
                 refresh
             }
         } else {
+            Button {
+                storagePrompt = KeyStoragePrompt(initial: storage)
+            } label: {
+                HStack(spacing: 5) {
+                    Text(tr("密钥存储")).foregroundStyle(palette.muted)
+                    Spacer()
+                    Label(storage.title, systemImage: storage == .session ? "clock" : "lock")
+                    ChoiceChevron()
+                }.font(.callout).contentShape(Rectangle())
+            }.buttonStyle(.plain)
             HStack(spacing: 6) {
                 SecureField(saved ? tr("留空使用已保存的密钥") : tr("API 密钥"),
                             text: Binding(get: { key }, set: { value in
@@ -291,22 +347,58 @@ struct PiCatalogView: View {
     private func select(_ id: String) {
         guard let item = providers.first(where: { $0.id == id }) else { return }
         provider = id
+        if resume, source.providerID == id, !source.oauth {
+            if source.catalog == nil, item.endpoint == source.endpoint { choose(.compatible); return }
+            if item.methods.contains(.apiKey) { choose(.apiKey); return }
+        }
         if imported.preferredID == id, let pref = imported.preference {
             if imported.endpoints[pref.provider] != nil && item.methods.contains(.compatible) { choose(.compatible); return }
             if item.vendor?.signed == true { choose(.oauth); return }
-            if item.vendor?.apiKey == true && Keychain.contains("pi:" + id) { choose(.apiKey); return }
+            if item.vendor?.apiKey == true && store.vault.hasKey("pi:" + id) { choose(.apiKey); return }
         }
-        choose(item.preferred(for: source, hasKey: item.vendor?.apiKey == true && Keychain.contains("pi:" + id)))
+        choose(item.preferred(for: source, hasKey: item.vendor?.apiKey == true && store.vault.hasKey("pi:" + id)))
     }
 
     private func choose(_ value: ConnectionMethod) {
         invalidate()
         method = value
-        saved = method != .oauth && Keychain.contains(account)
-        if canLoad { loadModels() }
+        if method == .oauth {
+            if canLoad { loadModels() }
+        } else {
+            selectStorage(store.vault.storage(for: account))
+        }
+    }
+
+    private func selectStorage(_ choice: KeyStorage) {
+        storage = choice
+        status = ""
+        saved = false
+        if choice == .encrypted && !store.vault.unlocked {
+            storagePrompt = KeyStoragePrompt(initial: .encrypted)
+            return
+        }
+        do {
+            saved = try choice == .keychain ? Keychain.check(account) : store.vault.hasKey(account, in: choice)
+            if choice == .keychain && !saved { try Keychain.requireDefault() }
+            // Preserve the typed key, model list and pending verification when switching destinations.
+            guard key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            directory.reset()
+            if saved { loadModels() }
+        } catch { showFailure(error) }
+    }
+
+    private func showFailure(_ error: Error) {
+        status = (error as? SetupError)?.errorDescription ?? tr("连接验证异常，请重试。")
+        if (error as? SetupError)?.keychainStatus != nil {
+            storagePrompt = KeyStoragePrompt(initial: .session, failure: status)
+        }
     }
 
     private func loadModels() {
+        if method != .oauth && storage == .encrypted && !store.vault.unlocked {
+            storagePrompt = KeyStoragePrompt(initial: .encrypted)
+            return
+        }
         guard canLoad else { return }
         let service = source
         let suggested = imported.preferredID == provider ? imported.preference?.model : nil
@@ -314,8 +406,10 @@ struct PiCatalogView: View {
         let preferred = directory.selection?.id ?? (keepCurrent ? service.model : suggested ?? "")
         search = ""
         status = ""
-        directory.request(store.installer, account: account, provider: method == .compatible ? "" : provider,
-                          oauth: signed, input: key, preferred: preferred)
+        do {
+            try directory.request(store, storage: storage, account: account, provider: method == .compatible ? "" : provider,
+                                  oauth: signed, input: key, preferred: preferred)
+        } catch { showFailure(error) }
     }
 
     private func refreshSession() {
@@ -335,7 +429,7 @@ struct PiCatalogView: View {
             let legacy = ModelProviders.deepSeekEndpoints.map { Service(endpoint: $0, model: "") }
             let saved = ([current] + store.library.services + legacy).filter {
                 guard $0.supportedProvider, $0.catalog == nil, checked.insert($0.endpoint).inserted else { return false }
-                return Keychain.contains($0.endpoint)
+                return store.vault.hasKey($0.endpoint)
             }
             imported = (try? PiSyncState.read(store.installer)) ?? PiSyncState()
             providers = ConnectionProvider.list(catalog, saved: saved + Array(imported.endpoints.values))
@@ -344,9 +438,9 @@ struct PiCatalogView: View {
                 choose(.oauth)
             } else {
                 let hasSavedKey = !current.oauth && current.supportedProvider &&
-                    (Keychain.contains(current.account) || saved.contains { $0.providerID == current.providerID }
-                        || Keychain.contains("pi:" + current.providerID))
-                let onboarding = !hasSavedKey && (welcome || !access.allows(current))
+                    (store.vault.hasKey(current.account) || saved.contains { $0.providerID == current.providerID }
+                        || store.vault.hasKey("pi:" + current.providerID))
+                let onboarding = !hasSavedKey && !resume && (welcome || !VerifiedModels(store).allows(current))
                 let id = ConnectionProvider.suggested(providers, current: current.providerID,
                                                       imported: imported.preferredID, onboarding: onboarding)
                 recommendedID = id
@@ -370,29 +464,31 @@ struct PiCatalogView: View {
         } else { return }
         let input = key.trimmingCharacters(in: .whitespacesAndNewlines)
         let chat = store.library.selected
-        status = tr("正在验证…")
+        status = directory.pendingSave == nil ? tr("正在验证…") : tr("正在保存…")
         task = Task {
             defer { task = nil }
             do {
-                let token = try service.oauth ? "oauth" : (input.isEmpty ? Keychain.read(service.account) : input)
+                let token = try service.oauth ? "oauth" : (input.isEmpty ? store.vault.token(service.account, in: storage) : input)
                 guard !token.isEmpty, let binding = try access.fingerprint(service, key: token) else {
                     status = service.oauth ? tr("请重新登录 Pi 模型服务。") : tr("请填写密钥或登录。")
                     return
                 }
-                do {
-                    try await store.verify(service, key: token)
-                } catch let error as SetupError {
-                    if !Task.isCancelled, (try? access.fingerprint(service)) == binding {
-                        access.handleDenial(error.key, for: service)
+                let candidate = ModelDirectory.PendingSave(service: service, chat: chat, fingerprint: binding)
+                try await directory.verifyAndSave(candidate, hasNewKey: !input.isEmpty) {
+                    do {
+                        try await store.verify(service, key: token)
+                    } catch let error as SetupError {
+                        if !Task.isCancelled, (try? access.fingerprint(service)) == binding {
+                            access.handleDenial(error.key, for: service)
+                        }
+                        throw error
                     }
-                    throw error
+                } save: {
+                    guard store.library.selected == chat, !store.running(chat) else {
+                        throw SetupError("模型设置未保存，请重试。")
+                    }
+                    try access.record(service, name: name, verifiedWith: binding, newKey: input)
                 }
-                try Task.checkCancellation()
-                guard store.library.selected == chat, !store.running(chat) else {
-                    status = tr("模型设置未保存，请重试。")
-                    return
-                }
-                try access.record(service, name: name, verifiedWith: binding, newKey: input)
                 saved = !service.oauth
                 guard store.configure(service) else {
                     status = (store.commandError ?? store.storageError).map { tr($0) } ?? tr("保存模型失败。")
@@ -406,9 +502,7 @@ struct PiCatalogView: View {
                 finish(true)
             } catch is CancellationError {
                 status = tr("连接验证已取消。")
-            } catch {
-                status = (error as? SetupError)?.errorDescription ?? tr("连接验证异常，请重试。")
-            }
+            } catch { showFailure(error) }
         }
     }
 
@@ -465,13 +559,8 @@ struct PiCatalogView: View {
                 for try await line in output.fileHandleForReading.bytes.lines {
                     try Task.checkCancellation()
                     let event = try JSONDecoder().decode(LoginEvent.self, from: Data(line.utf8))
-                    if let error = event.error {
-                        switch error {
-                        case "callback_busy": status = tr("登录端口 1455 正被占用。请结束其他登录后重试。")
-                        case "callback_invalid": status = tr("授权回调无效。请重新登录并粘贴本次完整回调地址。")
-                        case "token_exchange": status = tr("未能完成授权。请检查与服务商的网络连接后重新登录。")
-                        default: status = tr("登录失败，请重试。")
-                        }
+                    if let message = event.failureMessage {
+                        status = message
                         return
                     }
                     if event.done == true {

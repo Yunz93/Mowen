@@ -19,6 +19,9 @@ struct LocalPiView: View {
     @State private var reports: [String: String] = [:]
     @State private var choosing = false
     @State private var confirming = false
+    @State private var storage: KeyStorage?
+    @State private var keyPrompt: KeyStoragePrompt?
+    @State private var retryKeys: [LocalPi.Item] = []
     @State private var loading = true
     @State private var progress = 0
     @State private var work: Task<Void, Never>?
@@ -29,7 +32,7 @@ struct LocalPiView: View {
     private var warning: String {
         let kinds = Set(selection.map(\.kind))
         var notes: [String] = []
-        if kinds.contains(.credential) { notes.append(tr("密钥存入钥匙串，OAuth 复制到墨问。两端刷新授权后可能需要重新登录。")) }
+        if kinds.contains(.credential) { notes.append(tr("按所选方式保存 API 密钥，OAuth 复制到墨问。两端刷新授权后可能需要重新登录。")) }
         if kinds.contains(.plugin) { notes.append(tr("导入或更新的插件默认停用。启用后可执行本机代码并读取凭据。")) }
         if kinds.contains(.mcp) { notes.append(tr("新增或更改的服务默认停用。保存后可逐个设置加载范围。")) }
         return notes.joined(separator: "\n")
@@ -64,6 +67,19 @@ struct LocalPiView: View {
                     }.padding(.horizontal, 12)
                 }.inkSurface().disabled(work != nil)
             }
+            if selection.contains(where: { $0.kind == .credential && $0.detail != "OAuth" }) {
+                Button {
+                    retryKeys = []
+                    keyPrompt = KeyStoragePrompt(initial: storage ?? .keychain)
+                } label: {
+                    HStack {
+                        Text(tr("密钥存储"))
+                        Spacer()
+                        Text(storage?.title ?? tr("沿用当前方式，新账号用钥匙串"))
+                        ChoiceChevron()
+                    }.font(.callout).contentShape(Rectangle())
+                }.buttonStyle(.plain).disabled(work != nil)
+            }
             if work != nil {
                 ProgressView(value: Double(progress), total: Double(max(1, selected.count)))
             }
@@ -89,8 +105,14 @@ struct LocalPiView: View {
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { result in
             if let url = try? result.get() { source = LocalPi(root: url); revision = UUID() }
         }
+        .inkSheet(item: $keyPrompt) { prompt in
+            KeyStorageDialog(vault: store.vault, compact: compact, prompt: prompt) { choice in
+                storage = choice
+                if !retryKeys.isEmpty { sync(items: retryKeys) }
+            }
+        }
         .inkConfirmation(tr("确认同步所选内容？"), isPresented: $confirming, symbol: "hand.raised",
-                         confirm: tr("同步所选"), compact: compact, message: warning, action: sync)
+                         confirm: tr("同步所选"), compact: compact, message: warning, action: { sync() })
     }
 
     @ViewBuilder private func section(_ kind: LocalPi.Kind, _ rows: [LocalPi.Item]) -> some View {
@@ -158,18 +180,20 @@ struct LocalPiView: View {
         loading = false
     }
 
-    private func sync() {
-        let items = selection
-        let importer = LocalPiSync(source, store: store)
+    private func sync(items retry: [LocalPi.Item]? = nil) {
+        let items = retry ?? selection
+        retryKeys = []
+        let importer = LocalPiSync(source, store: store, storage: storage)
         lastFolder = source.root == LocalPi.standard.root ? "" : source.root.path
-        lastSelection = (try? JSONEncoder().encode(items.map(source.identity))) ?? Data()
+        lastSelection = (try? JSONEncoder().encode(selection.map(source.identity))) ?? Data()
         progress = 0
-        reports = [:]
+        if retry == nil { reports = [:] }
         work = Task {
             defer { work = nil }
             let needsCatalog = items.contains { $0.kind == .credential && $0.path == "auth.json" }
             let catalog = needsCatalog ? try? await store.installer.catalog() : nil
             var changes = 0, skipped = 0
+            var storageFailure: KeyStoragePrompt?
             for item in items {
                 if Task.isCancelled { break }
                 status = tr("正在同步 %@", item.name)
@@ -180,12 +204,22 @@ struct LocalPiView: View {
                 } catch is CancellationError { break }
                 catch {
                     skipped += 1
+                    if let issue = error as? SetupError, item.kind == .credential {
+                        if issue.keychainStatus != nil {
+                            retryKeys.append(item)
+                            storageFailure = KeyStoragePrompt(initial: .session, failure: issue.localizedDescription)
+                        } else if issue.key == "请先解锁本地密钥。" {
+                            retryKeys.append(item)
+                            storageFailure = KeyStoragePrompt(initial: .encrypted)
+                        }
+                    }
                     reports[item.id] = (error as? SetupError)?.errorDescription ?? tr("无法同步，请检查文件和访问权限。")
                     expanded.insert(item.kind)
                 }
                 progress += 1
                 await Task.yield()
             }
+            if !Task.isCancelled { keyPrompt = storageFailure }
             status = tr("已同步 %@ 项，无变化 %@ 项，跳过 %@ 项。", String(changes), String(progress - changes - skipped), String(skipped))
             if Task.isCancelled { status += tr("已停止。") }
             else if needsCatalog || items.contains(where: { $0.kind == .models }) {

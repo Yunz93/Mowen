@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import Security
 import SwiftUI
 import XCTest
 @testable import ChatCore
@@ -239,14 +240,14 @@ extension ModelDirectoryTests {
         let access = VerifiedModels(store.installer, readKey: { _ in key })
         let binding = try XCTUnwrap(access.fingerprint(service, key: "candidate"))
         XCTAssertThrowsError(try access.record(service, name: "DeepSeek", verifiedWith: binding, newKey: "candidate",
-                                               replace: { _, value in key = value })) { error in
+                                               replace: { _, value, _ in key = value })) { error in
             XCTAssertEqual((error as? SetupError)?.key, "无法读取模型验证记录，已保留原文件。")
         }
         XCTAssertEqual(key, "previous")
         XCTAssertEqual(try Data(contentsOf: file), malformed)
         try Data("[]".utf8).write(to: file)
         try access.record(service, name: "DeepSeek", verifiedWith: binding, newKey: "candidate",
-                          replace: { _, value in key = value })
+                          replace: { _, value, _ in key = value })
         XCTAssertTrue(access.allows(service))
         XCTAssertEqual(key, "candidate")
         XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains(key))
@@ -392,6 +393,88 @@ extension ModelDirectoryTests {
                     let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
                     try png.write(to: URL(fileURLWithPath: path).appendingPathComponent("models-\(populated)-\(compact).png"))
                 }
+            }
+        }
+    }
+}
+
+extension ModelDirectoryTests {
+    @MainActor
+    func testFirstKeySaveCanRetryWithoutBillingVerificationAgain() async throws {
+        let store = ChatStore(directory: try temporaryFolder())
+        defer { store.shutdown() }
+        let directory = ModelDirectory()
+        let service = model("alpha", oauth: false)
+        var key = ""
+        let access = VerifiedModels(store.installer, readKey: { _ in key })
+        let binding = try XCTUnwrap(access.fingerprint(service, key: "candidate"))
+        let attempt = ModelDirectory.PendingSave(service: service, chat: UUID(), fingerprint: binding)
+        var requests = 0, saves = 0
+        func connect() async throws {
+            try await directory.verifyAndSave(attempt, hasNewKey: true) {
+                requests += 1
+            } save: {
+                try access.record(service, name: "OpenAI", verifiedWith: binding, newKey: "candidate") { _, value, replacing in
+                    XCTAssertFalse(replacing)
+                    saves += 1
+                    if saves == 1 { throw Keychain.failure(errSecNoDefaultKeychain, operation: .save) }
+                    key = value
+                }
+            }
+        }
+        do { try await connect(); XCTFail("Expected a failed insert") }
+        catch { XCTAssertTrue(error.localizedDescription.contains(String(errSecNoDefaultKeychain))) }
+        XCTAssertFalse(access.allows(service))
+        XCTAssertEqual(directory.pendingSave, attempt)
+        try await connect()
+        XCTAssertEqual(requests, 1)
+        XCTAssertEqual(saves, 2)
+        XCTAssertNil(directory.pendingSave)
+        XCTAssertTrue(access.allows(service))
+        let replacement = try XCTUnwrap(access.fingerprint(service, key: "replacement"))
+        try access.record(service, name: "OpenAI", verifiedWith: replacement, newKey: "replacement") { _, value, replacing in
+            XCTAssertTrue(replacing)
+            key = value
+        }
+        XCTAssertEqual(try access.credential(for: service), "replacement")
+    }
+
+    @MainActor
+    func testSaveRetryIsBoundToSelectionChatAndKey() async throws {
+        let directory = ModelDirectory()
+        let service = model("alpha", oauth: false)
+        let attempt = ModelDirectory.PendingSave(service: service, chat: UUID(), fingerprint: Data([1]))
+        func failSave() async {
+            do {
+                try await directory.verifyAndSave(attempt, hasNewKey: true) {} save: { throw SetupError("test") }
+                XCTFail("Expected failure")
+            } catch { XCTAssertEqual(directory.pendingSave, attempt) }
+        }
+        for other in [ModelDirectory.PendingSave(service: service, chat: UUID(), fingerprint: Data([1])),
+                      ModelDirectory.PendingSave(service: service, chat: attempt.chat, fingerprint: Data([2]))] {
+            await failSave()
+            do {
+                try await directory.verifyAndSave(other, hasNewKey: true) { XCTFail() } save: { XCTFail() }
+                XCTFail("Expected a stale selection")
+            } catch { XCTAssertNil(directory.pendingSave) }
+        }
+        await failSave()
+        directory.selected = "beta"
+        XCTAssertNil(directory.pendingSave)
+        await failSave()
+        directory.reset()
+        XCTAssertNil(directory.pendingSave)
+    }
+
+    func testKeychainErrorsIncludeStatusWithoutAssumingTheKeychainIsLocked() {
+        for status in [errSecAuthFailed, errSecUserCanceled, errSecDuplicateItem, errSecNoDefaultKeychain,
+                       errSecInteractionNotAllowed, errSecMissingEntitlement, errSecReadOnly, OSStatus(-10001)] {
+            let message = Keychain.failure(status, operation: .save).localizedDescription
+            XCTAssertTrue(message.contains(String(status)))
+            XCTAssertFalse(message.contains("%@"))
+            if status != errSecInteractionNotAllowed {
+                XCTAssertFalse(message.localizedCaseInsensitiveContains("unlock"))
+                XCTAssertFalse(message.contains("解锁"))
             }
         }
     }

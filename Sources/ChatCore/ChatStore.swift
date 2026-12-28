@@ -15,6 +15,7 @@ package final class ChatStore {
     package func dismissCommandError() { commandError = nil }
     package private(set) var locked = false
     package private(set) var fastAvailable = false
+    package let vault: APIKeyVault
     package let installer: PiRuntime
     package let prompts: PromptLibrary
     // A saved model preference describes how to log in, not whether the login still exists.
@@ -45,6 +46,7 @@ package final class ChatStore {
     @ObservationIgnored private var polling: Task<Void, Never>?
 
     package init(directory: URL, runtime: URL? = nil) {
+        vault = APIKeyVault(directory: directory)
         installer = PiRuntime(parent: directory, runtime: runtime)
         prompts = PromptLibrary(runtime: installer)
         if runtime == nil && !backend.selectRuntime(installer) {
@@ -68,7 +70,7 @@ package final class ChatStore {
     package func setReplyLanguage(_ language: AppLanguage) {
         dispatch(Command(op: "language", english: language == .english))
     }
-    package func shutdown() { dispatch(Command(op: "shutdown")) }
+    package func shutdown() { vault.clear(); dispatch(Command(op: "shutdown")) }
     package func setWorkspace(_ url: URL?) {
         dispatch(Command(op: "workspace", directory: url?.resolvingSymlinksInPath().path))
     }

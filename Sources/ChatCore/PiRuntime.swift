@@ -47,7 +47,7 @@ package struct PiRuntime {
         activeVersion = version.value
     }
 
-    package func process(_ operation: String, _ value: String = "", directory: URL? = nil) throws -> Process {
+    package func process(_ operation: String, _ value: String = "", directory: URL? = nil, oauth: Bool = false) throws -> Process {
         guard ready else { throw SetupError("内置 Pi 不完整，请重新安装墨问。") }
         let dir = directory ?? agent
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -60,13 +60,21 @@ package struct PiRuntime {
             "npm_config_ignore_scripts": "true", "npm_config_userconfig": "/dev/null",
             "npm_config_cache": parent.appendingPathComponent("NpmCache").path,
             "GIT_TERMINAL_PROMPT": "0", "GIT_ALLOW_PROTOCOL": "https"]
+        if ["openai-codex", "openai"].contains(value), operation == "login" || (operation == "available" && oauth) {
+            p.environment?["NODE_USE_SYSTEM_CA"] = "1"
+            if let proxy = OpenAINetwork.routes()[OpenAINetwork.auth] {
+                p.environment?["NODE_USE_ENV_PROXY"] = "1"
+                p.environment?["HTTPS_PROXY"] = proxy
+                p.environment?["NO_PROXY"] = "localhost,127.0.0.1,::1"
+            }
+        }
         p.standardInput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         return p
     }
 
-    func run(_ operation: String, _ value: String = "", directory: URL? = nil, input: Data? = nil) async throws -> Data {
-        let p = try process(operation, value, directory: directory)
+    func run(_ operation: String, _ value: String = "", directory: URL? = nil, input: Data? = nil, oauth: Bool = false) async throws -> Data {
+        let p = try process(operation, value, directory: directory, oauth: oauth)
         let pipe = Pipe()
         p.standardOutput = pipe
         if let input {
@@ -107,7 +115,7 @@ package struct PiRuntime {
         struct Input: Encodable { let key: String; let oauth: Bool; let endpoint: String? }
         struct Result: Decodable { let error: String?; let models: [PiCatalog.Entry]? }
         let input = try JSONEncoder().encode(Input(key: oauth ? "" : key, oauth: oauth, endpoint: endpoint))
-        let data = try await run("available", provider, input: input)
+        let data = try await run("available", provider, input: input, oauth: oauth)
         let result = try JSONDecoder().decode(Result.self, from: data)
         if result.error == "credentials" {
             throw SetupError(oauth ? "请重新登录 Pi 模型服务。" : "认证失败，请检查 API 密钥。")

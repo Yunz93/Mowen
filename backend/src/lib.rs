@@ -63,6 +63,7 @@ impl Drop for Run {
 
 struct Backend {
     reply_in_english: bool,
+    openai_routes: HashMap<String, String>,
     file: PathBuf,
     library: Library,
     persisted: bool,
@@ -114,6 +115,7 @@ impl Backend {
             .map_err(|_| "无法启动后端。")?;
         Ok(Self {
             reply_in_english: false,
+            openai_routes: HashMap::new(),
             file,
             library,
             persisted,

@@ -24,4 +24,16 @@ final class BrowserLoginTests: XCTestCase {
             XCTAssertNil(try event(url).browserLogin(for: "openai"), url)
         }
     }
+
+    @MainActor
+    func testLoginErrorsShowOnlySafeMessages() throws {
+        func message(_ code: String) throws -> String {
+            let data = try JSONEncoder().encode(["error": code])
+            return try XCTUnwrap(JSONDecoder().decode(PiCatalogView.LoginEvent.self, from: data).failureMessage)
+        }
+        XCTAssertTrue(try message("token_403").contains("403"))
+        XCTAssertNotEqual(try message("token_proxy"), try message("token_tls"))
+        XCTAssertNotEqual(try message("code_expired"), try message("token_network"))
+        XCTAssertFalse(try message("unexpected response secret").contains("secret"))
+    }
 }

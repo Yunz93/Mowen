@@ -37,7 +37,7 @@ final class LocalPiTests: XCTestCase {
         XCTAssertFalse(String(describing: index).contains("fake-"))
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.installer.agent.appendingPathComponent("auth.json").path))
         var keys = [String: String]()
-        let sync = LocalPiSync(source, store: store, readKey: { keys[$0] ?? "" }, saveKey: { keys[$1] = $0 })
+        let sync = LocalPiSync(source, store: store, readKey: { keys[$0] ?? "" }, saveKey: { value, account, _ in keys[account] = value })
         let catalog = PiCatalog(providers: [
             .init(id: "openai-codex", name: "Codex", oauth: true, apiKey: false, signed: false),
             .init(id: "deepseek", name: "DeepSeek", oauth: false, apiKey: true, signed: false)
@@ -188,7 +188,7 @@ final class LocalPiTests: XCTestCase {
         try write(#"{"mcpServers":{"server":{"command":"first"}}}"#, "mcp.json")
         let index = try source.scan()
         var keys: [String: String] = [:]
-        let sync = LocalPiSync(source, store: store, readKey: { keys[$0] ?? "" }, saveKey: { keys[$1] = $0 })
+        let sync = LocalPiSync(source, store: store, readKey: { keys[$0] ?? "" }, saveKey: { value, account, _ in keys[account] = value })
         let credential = try XCTUnwrap(index.items.first { $0.kind == .credential })
         _ = try await sync.apply(credential, catalog: nil)
         XCTAssertEqual(keys, ["https://api.openai.com/v1/chat/completions": "demo-token"])

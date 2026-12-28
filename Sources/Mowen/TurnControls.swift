@@ -165,8 +165,7 @@ struct QueueBar: View {
         }
         .font(.callout).buttonStyle(.plain).foregroundStyle(palette.ink)
         .padding(13).frame(width: compact ? 294 : 360)
-        .background { WindowBackdrop(surface: .sheet) }
-        .inkOutline(WindowCorners.popover).presentationCornerRadius(WindowCorners.popover)
+        .windowSurface(.sheet)
     }
 
     private var resumeButton: some View {

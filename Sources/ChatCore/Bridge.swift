@@ -28,6 +28,7 @@ struct Command: Encodable {
     var origin: String?
     var updated: Date?
     var turns: [[String]]?
+    var routes: [String: String]?
 }
 
 package struct ToolRequest: Decodable, Equatable, Identifiable {
@@ -82,6 +83,14 @@ final class Bridge {
     }
 
     func call(_ command: Command) throws -> Response {
+        if command.key == "oauth" {
+            let routing = try execute(Command(op: "openairoutes", routes: OpenAINetwork.routes()))
+            if routing.fatal != nil || routing.error != nil { return routing }
+        }
+        return try execute(command)
+    }
+
+    private func execute(_ command: Command) throws -> Response {
         let data = try JSONEncoder().encode(command)
         let reply = String(decoding: data, as: UTF8.self).withCString { mowen_call(handle, $0) }
         guard let reply else { throw CocoaError(.coderReadCorrupt) }

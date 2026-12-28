@@ -142,17 +142,35 @@ async function models() {
     await runtime.dispose();
 }
 
+// The SDK can include raw response bodies and codes in its errors. Forward
+// only a fixed category and never replay a single-use authorization code.
+function loginFailure(error) {
+    const reason = String(error?.message ?? "");
+    const code = error?.cause?.code ?? error?.code;
+    if (code === "EADDRINUSE" || reason.startsWith("Port 1455 is in use")) return "callback_busy";
+    if (/state mismatch|missing oauth state|paste the full callback|pasted callback URL|missing authorization code/i.test(reason)) return "callback_invalid";
+    if (error?.name === "CredentialSynchronizationError") return "login_sync";
+    if (["EACCES","EPERM","ENOSPC","EROFS","ELOCKED"].includes(code)) return "login_storage";
+    const http = reason.match(/^OpenAI (?:Codex token exchange|OAuth token request) failed \((\d{3})\)/);
+    if (http) {
+        if (http[1] === "400" && /invalid_grant|expired_authorization_code/i.test(reason)) return "code_expired";
+        if (["400","401","403","407","429"].includes(http[1])) return "token_" + http[1];
+        return http[1].startsWith("5") ? "token_server" : "token_exchange";
+    }
+    if (/token (exchange|request) response missing fields|failed to extract accountId/i.test(reason)) return "token_invalid";
+    if (/CERT|TLS|SSL|SELF_SIGNED/i.test(code ?? "")) return "token_tls";
+    if (["ENOTFOUND","EAI_AGAIN"].includes(code)) return "token_dns";
+    if (["ETIMEDOUT","UND_ERR_CONNECT_TIMEOUT","UND_ERR_HEADERS_TIMEOUT"].includes(code) || error?.name === "TimeoutError") return "token_timeout";
+    if (/fetch failed/i.test(reason)) return process.env.HTTPS_PROXY ? "token_proxy" : "token_network";
+    if (/token (request|exchange) failed/i.test(reason)) return "token_exchange";
+    return "login_failed";
+}
+
 try {
     await (op === "install" ? install() : models());
     process.stdout.write("",()=>process.exit(0));
 } catch (error) {
-    // Token exchange errors can include the server response. Only emit fixed codes.
-    if (op === "login") {
-        const reason = String(error?.message ?? "");
-        if (error?.code === "EADDRINUSE" || reason.startsWith("Port 1455 is in use")) send({error:"callback_busy"});
-        else if (/state mismatch|missing oauth state|paste the full callback|pasted callback URL/i.test(reason)) send({error:"callback_invalid"});
-        else if (/token (request|exchange) failed|fetch failed/i.test(reason)) send({error:"token_exchange"});
-    }
+    if (op === "login") send({error:loginFailure(error)});
     process.exitCode = 1;
     process.stdout.write("",()=>process.exit(1));
 }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.6
+
+- Choose macOS Keychain, local encryption with a separate master password, or session-only storage for each API key. Unlock saved models from Model Configuration or when sending a message.
+- When Keychain is unavailable, switch storage without losing the key you entered. Retry a failed save without repeating a successful verification for the same key and model.
+- Use the Mac’s manual HTTPS proxy and system trust settings for OpenAI Codex sign-in and requests. Distinguish browser callback failures from token exchange and storage errors.
+- Fix visible corners around dialogs in the main window and Mini.
+
 ## 1.3.5
 
 - Recognize both official DeepSeek chat endpoints and reuse each endpoint’s saved key. Keep the original Flash model ID when the provider still lists it.

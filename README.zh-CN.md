@@ -45,7 +45,7 @@
 
 需要回看或恢复文件时，请在**任务开始前**开启检查点。之后可以按轮对比已保存的版本，逐个文件确认恢复。
 
-## 在 macOS 14 及以上版本安装 v1.3.5
+## 在 macOS 14 及以上版本安装 v1.3.6
 
 应用和磁盘映像均已使用 Developer ID 签名，**未经 Apple 公证**。如果系统报告恶意软件、应用已损坏，或自动将墨问移入废纸篓，请停止安装并[核对 Apple 的提示说明](https://support.apple.com/zh-cn/102445)。
 
@@ -131,7 +131,7 @@ curl -fsSL https://raw.githubusercontent.com/Yunz93/Mowen/main/install.sh | bash
 
 **审批针对模型发起的工具调用。** 插件、本地 MCP 服务器和终端命令可使用当前账户的权限。仅安装可信代码。提交前应核对完整的改动清单，包括未跟踪文件。
 
-API 密钥保存在 macOS 钥匙串。Pi 在应用专用的 Agent 目录管理 OAuth 凭据。墨问将对话、附件和工具结果保存在 `~/Library/Application Support/MowenChat/`，应用层不额外加密。请求可能把历史消息、附件和工具输出发给当前服务商。切换服务商或分享日志前，请检查相关内容。
+API 密钥默认保存在系统钥匙串。也可用独立主密码在本地加密保存，或仅在本次运行期间使用。Pi 在应用专用的 Agent 目录管理 OAuth 凭据。墨问将对话、附件和工具结果保存在 `~/Library/Application Support/MowenChat/`，应用层不额外加密。请求可能把历史消息、附件和工具输出发给当前服务商。切换服务商或分享日志前，请检查相关内容。
 
 历史记录保存到 `chats.sqlite`，草稿保存在 `drafts.plist`。首次迁移后保留原 `chats.json` 作为备份。文件变化记录和已开启的检查点位于 `Changes/`。这些文件可能包含私有内容，请妥善保管。
 

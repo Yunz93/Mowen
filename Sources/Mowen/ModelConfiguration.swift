@@ -13,16 +13,22 @@ struct ModelConfiguration: View {
     @State private var provider = ""
     @State private var loaded = false
     @State private var notice: String?
+    @State private var unlockPrompt: KeyStoragePrompt?
+    @State private var lockedKeys = false
 
     private var chat: Conversation { store.library.current }
     private var group: VerifiedModels.Group? { groups.first { $0.id == provider } }
-    private var access: VerifiedModels { VerifiedModels(store.installer) }
+    private var access: VerifiedModels { VerifiedModels(store) }
 
     private func reload() {
+        lockedKeys = store.vault.hasLockedKeys
         groups = access.groups(current: chat.service)
         if group == nil { provider = groups.first?.id ?? "" }
         notice = !groups.isEmpty && !groups.contains { $0.selection(for: chat.service) != nil }
             ? "当前模型尚未验证或授权已失效。请选择可用模型或重新连接。" : nil
+        if lockedKeys && !chat.service.oauth && store.vault.storage(for: chat.service.account) == .encrypted {
+            notice = nil
+        }
         if !chat.service.supportedProvider { notice = "此服务商已停用，请切换模型后继续。" }
         loaded = true
     }
@@ -47,11 +53,19 @@ struct ModelConfiguration: View {
                         if chat.service.levels.count > 1 { thinkingControl }
                         if store.fastAvailable { fastControl }
                     }
-                } else if loaded {
+                } else if loaded && !lockedKeys {
                     Label(tr("还没有已验证的模型"), systemImage: "link.badge.plus")
                         .foregroundStyle(palette.muted).frame(maxWidth: .infinity, minHeight: 56)
                 }
                 if let notice { Text(tr(notice)).font(.callout).foregroundStyle(palette.muted) }
+                if lockedKeys {
+                    Button {
+                        unlockPrompt = KeyStoragePrompt(initial: .encrypted, unlockOnly: true)
+                    } label: {
+                        Label(tr("解锁本地密钥"), systemImage: "lock.open")
+                            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    }.buttonStyle(.plain).foregroundStyle(palette.accent)
+                }
                 InkRule()
                 Button {
                     more(group?.selection(for: chat.service) ?? group?.services.first)
@@ -67,6 +81,9 @@ struct ModelConfiguration: View {
         .padding(InkLayout.panelInset(compact))
         .frame(width: compact ? ChatLayout.compactWidth : 454)
         .onAppear(perform: reload)
+        .inkSheet(item: $unlockPrompt) { prompt in
+            KeyStorageDialog(vault: store.vault, compact: compact, prompt: prompt) { _ in reload() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in reload() }
     }
 

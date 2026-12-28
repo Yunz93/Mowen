@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import CFNetwork
 import XCTest
 @testable import ChatCore
 
@@ -97,12 +98,34 @@ final class PiAgentTests: XCTestCase {
     }
 
     #if os(macOS)
+    func testOpenAIRoutesRespectProxyExceptionsAndRejectCredentials() throws {
+        var settings: [String: Any] = [
+            kCFNetworkProxiesHTTPSEnable as String: 1,
+            kCFNetworkProxiesHTTPSProxy as String: "127.0.0.1",
+            kCFNetworkProxiesHTTPSPort as String: 1082,
+            kCFNetworkProxiesExceptionsList as String: ["chatgpt.com"]
+        ]
+        let routes = OpenAINetwork.routes(settings as CFDictionary)
+        XCTAssertEqual(routes["auth.openai.com"], "http://127.0.0.1:1082")
+        XCTAssertNil(routes["chatgpt.com"])
+        settings[kCFNetworkProxiesHTTPSProxy as String] = "user:secret@localhost"
+        XCTAssertTrue(OpenAINetwork.routes(settings as CFDictionary).isEmpty)
+        XCTAssertTrue(OpenAINetwork.routes([:] as CFDictionary).isEmpty)
+    }
+
     func testEmbeddedCatalogAndPackages() async throws {
         guard let base = ProcessInfo.processInfo.environment["MOWEN_PI_RUNTIME"] else { throw XCTSkip("Requires embedded Pi") }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("Application Support")
         defer { try? FileManager.default.removeItem(at: dir) }
         let installer = PiRuntime(parent: dir, runtime: URL(fileURLWithPath: base))
         XCTAssertTrue(installer.ready)
+        let login = try installer.process("login", "openai-codex")
+        XCTAssertEqual(login.environment?["NODE_USE_SYSTEM_CA"], "1")
+        XCTAssertEqual(login.environment?["HTTPS_PROXY"], OpenAINetwork.routes()[OpenAINetwork.auth])
+        XCTAssertNil(login.environment?["NODE_TLS_REJECT_UNAUTHORIZED"])
+        XCTAssertNil(try installer.process("available", "openai").environment?["HTTPS_PROXY"])
+        XCTAssertEqual(try installer.process("available", "openai-codex", oauth: true).environment?["NODE_USE_SYSTEM_CA"], "1")
+        XCTAssertNil(try installer.process("install", "npm:test").environment?["HTTPS_PROXY"])
         let catalog = try await installer.catalog()
         XCTAssertEqual(Set(catalog.providers.map(\.id)), Set(ModelProviders.names.keys))
         XCTAssertTrue(catalog.providers.contains { $0.id == "openai-codex" && $0.oauth })

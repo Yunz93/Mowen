@@ -45,7 +45,7 @@ You ask Pi to fix a sign-in issue. Halfway through, you remember that the public
 
 Turn on checkpoints **before** a task if you want to compare saved versions by turn. Review and confirm each file before restoring it.
 
-## Install v1.3.5 on macOS 14 or later
+## Install v1.3.6 on macOS 14 or later
 
 The app and disk image are signed with Developer ID but **have not been notarized by Apple**. If macOS reports malware or damage, or automatically moves Mowen to the Trash, stop and [check the warning](https://support.apple.com/en-us/102445).
 
@@ -131,7 +131,7 @@ Full access lasts only for this chat in the current app session. Select it again
 
 **Approvals apply to model tool calls.** Extensions, local MCP servers and terminal commands can run with your account's permissions. Only install code you trust. Check the full change list before committing, including untracked files.
 
-API keys are stored in macOS Keychain. Pi manages OAuth credentials in the app's agent directory. Mowen stores chats, attachments and tool results in local files under `~/Library/Application Support/MowenChat/` without app-level encryption. Requests can send conversation history, attachments and tool output to the selected provider. Review that context before switching providers or sharing logs.
+API keys use macOS Keychain by default. You can also encrypt them locally with a separate master password or keep them in memory until you quit Mowen. Pi manages OAuth credentials in the app's agent directory. Mowen stores chats, attachments and tool results in local files under `~/Library/Application Support/MowenChat/` without app-level encryption. Requests can send conversation history, attachments and tool output to the selected provider. Review that context before switching providers or sharing logs.
 
 Chat history is stored in `chats.sqlite` and drafts in `drafts.plist`. The first migration keeps the original `chats.json` as a backup. File change reports and any enabled checkpoints live under `Changes/`. These files can contain private data. Protect backups accordingly.
 

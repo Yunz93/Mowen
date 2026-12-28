@@ -89,10 +89,10 @@ struct GlassPlate: View {
 }
 
 extension View {
-    // Both sizes share a titled NSWindow. Fill up to AppKit's corner mask so
-    // a second curve or glass highlight can't show through at the edges.
-    func windowSurface(mini: Bool) -> some View {
-        background { WindowBackdrop(surface: mini ? .mini : .main) }
+    // AppKit masks the window, sheet or popover. Fill its entire bounds so a
+    // second curve can't expose the system backing around the corners.
+    func windowSurface(_ surface: WindowBackdrop.Surface) -> some View {
+        background { WindowBackdrop(surface: surface) }
             .clipped()
             .contentShape(Rectangle())
     }

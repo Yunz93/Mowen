@@ -83,6 +83,8 @@ const WORKER: &str = concat!(
     "\n",
     include_str!("tool-trace.mjs"),
     "\n",
+    include_str!("openai-network.mjs"),
+    "\n",
     include_str!("pi-agent.mjs")
 );
 
@@ -171,6 +173,7 @@ pub fn select_runtime(path: PathBuf) -> bool {
 struct WorkerScope {
     project: Value,
     executable: bool,
+    openai_routes: Value,
     manifests: [Option<(u64, u64, i64, i64)>; 2],
 }
 
@@ -193,6 +196,7 @@ impl WorkerScope {
         }
         Ok(Self {
             project: request["projectID"].clone(),
+            openai_routes: request["openaiRoutes"].clone(),
             executable,
             manifests,
         })
@@ -223,7 +227,11 @@ impl Worker {
         };
         let agent = root.join("Agent");
         std::fs::create_dir_all(&agent).map_err(|_| "无法创建 Pi 资源目录。")?;
-        let mut child = Command::new(runtime.join("bin/node"))
+        let mut command = Command::new(runtime.join("bin/node"));
+        if !scope.openai_routes.is_null() {
+            command.arg("--use-system-ca");
+        }
+        let mut child = command
             .args(["--input-type=module", "--eval", WORKER])
             .arg(&runtime)
             .arg(root)

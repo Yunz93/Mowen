@@ -11,7 +11,23 @@ enum Keychain {
     }
 
     static func contains(_ endpoint: String) -> Bool {
-        !endpoint.isEmpty && SecItemCopyMatching(query(endpoint) as CFDictionary, nil) == errSecSuccess
+        (try? check(endpoint)) == true
+    }
+
+    // Generic passwords in older installations use the file-based default
+    // keychain. SecItemAdd can block in macOS account setup if it is absent.
+    static func requireDefault() throws {
+        var item: SecKeychain?
+        let status = SecKeychainCopyDefault(&item)
+        guard status == errSecSuccess else { throw failure(status, operation: .check) }
+    }
+
+    static func check(_ endpoint: String) throws -> Bool {
+        guard !endpoint.isEmpty else { return false }
+        let status = SecItemCopyMatching(query(endpoint) as CFDictionary, nil)
+        if status == errSecItemNotFound { return false }
+        guard status == errSecSuccess else { throw failure(status, operation: .read) }
+        return true
     }
 
     static func read(_ endpoint: String) throws -> String {
@@ -20,28 +36,60 @@ enum Keychain {
         var result: CFTypeRef?
         let status = SecItemCopyMatching(parameters as CFDictionary, &result)
         if status == errSecItemNotFound { return "" }
-        guard status == errSecSuccess, let data = result as? Data,
-              let value = String(data: data, encoding: .utf8) else {
-            throw SetupError("无法读取密钥，请解锁登录钥匙串并允许墨问访问。")
+        guard status == errSecSuccess else { throw failure(status, operation: .read) }
+        guard let data = result as? Data, let value = String(data: data, encoding: .utf8) else {
+            throw failure(errSecDecode, operation: .read)
         }
         return value
     }
 
-    static func save(_ key: String, for endpoint: String) throws {
+    static func save(_ key: String, for endpoint: String, replacing: Bool) throws {
         let parameters = query(endpoint)
         let values = [kSecValueData as String: Data(key.utf8)]
-        var status = SecItemUpdate(parameters as CFDictionary, values as CFDictionary)
-        if status == errSecItemNotFound {
+        // The caller already read this account. Never probe a new account with an
+        // update, or overwrite a concurrent insert after a duplicate error.
+        let status: OSStatus
+        if replacing {
+            status = SecItemUpdate(parameters as CFDictionary, values as CFDictionary)
+        } else {
+            try requireDefault()
             let item = parameters.merging(values) { _, new in new }
             status = SecItemAdd(item as CFDictionary, nil)
         }
-        guard status == errSecSuccess else { throw SetupError("无法保存密钥，请解锁登录钥匙串并允许墨问访问。") }
+        guard status == errSecSuccess else { throw failure(status, operation: .save) }
     }
 
     static func remove(_ endpoint: String) throws {
         let status = SecItemDelete(query(endpoint) as CFDictionary)
         if status != errSecSuccess && status != errSecItemNotFound {
-            throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+            throw failure(status, operation: .remove)
+        }
+    }
+
+    enum Operation { case check, read, save, remove }
+
+    static func failure(_ status: OSStatus, operation: Operation) -> SetupError {
+        let reason: String
+        switch status {
+        case errSecUserCanceled: reason = tr("已取消钥匙串授权。")
+        case errSecInteractionNotAllowed, errSecInteractionRequired:
+            reason = tr("请解锁 Mac 并在前台重试。")
+        case errSecAuthFailed: reason = tr("钥匙串授权失败，请重试并允许访问。")
+        case errSecNoDefaultKeychain, errSecNoSuchKeychain, errSecInvalidKeychain:
+            reason = tr("请在「钥匙串访问」中检查默认钥匙串。")
+        case errSecNotAvailable: reason = tr("钥匙串暂不可用，请稍后重试。")
+        case errSecReadOnly: reason = tr("当前钥匙串只读，请检查默认钥匙串。")
+        case errSecDuplicateItem, errSecItemNotFound: reason = tr("条目已变化，请重新加载。")
+        case errSecMissingEntitlement: reason = tr("应用缺少钥匙串权限，请检查安装来源。")
+        case errSecDecode: reason = tr("无法解析钥匙串条目。")
+        default: reason = tr("请在「钥匙串访问」中检查此条目。")
+        }
+        let code = String(status)
+        switch operation {
+        case .check: return SetupError(tr("无法访问默认钥匙串（%@）。%@", code, reason), keychainStatus: status)
+        case .read: return SetupError(tr("读取密钥失败（%@）。%@", code, reason), keychainStatus: status)
+        case .save: return SetupError(tr("保存密钥失败（%@）。%@", code, reason), keychainStatus: status)
+        case .remove: return SetupError(tr("删除密钥失败（%@）。%@", code, reason), keychainStatus: status)
         }
     }
 }

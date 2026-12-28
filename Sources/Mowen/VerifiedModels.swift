@@ -13,6 +13,7 @@ private extension Service {
 
 // The chat history contains defaults and previous selections, not proof of access.
 // A receipt belongs to one credential, one transport and one model.
+@MainActor
 struct VerifiedModels {
     struct Account: Hashable {
         let name: String
@@ -50,12 +51,33 @@ struct VerifiedModels {
 
     private let file: URL
     private let agent: URL
+    private let vault: APIKeyVault?
+    private let storage: KeyStorage?
     private let readKey: (String) throws -> String
 
     init(_ runtime: PiRuntime, readKey: @escaping (String) throws -> String = Keychain.read) {
         agent = runtime.agent
         file = runtime.parent.appendingPathComponent("verified-models.json")
         self.readKey = readKey
+        vault = nil
+        storage = nil
+    }
+
+    init(_ store: ChatStore, storage: KeyStorage? = nil) {
+        agent = store.installer.agent
+        file = store.installer.parent.appendingPathComponent("verified-models.json")
+        vault = store.vault
+        self.storage = storage
+        self.readKey = { [vault = store.vault] in try vault.token($0, in: storage) }
+    }
+
+    private func temporary(_ service: Service) -> Bool {
+        !service.oauth && (storage ?? vault?.storage(for: service.account)) == .session
+    }
+
+    private func sessionRecords(_ account: String) -> [Receipt] {
+        guard let data = vault?.sessionReceipts[account] else { return [] }
+        return (try? JSONDecoder().decode([Receipt].self, from: data)) ?? []
     }
 
     // A newer Pi version may have saved a thinking level we don't understand.
@@ -81,7 +103,11 @@ struct VerifiedModels {
         catch { throw SetupError("无法读取模型验证记录，已保留原文件。") }
     }
 
-    private var receipts: [Receipt] { (try? read().receipts) ?? [] }
+    private var receipts: [Receipt] {
+        let saved = ((try? read().receipts) ?? []).filter { !temporary($0.service) }
+        guard let vault else { return saved }
+        return saved + vault.session.keys.flatMap { sessionRecords($0) }
+    }
 
     private func update(_ change: (inout [Receipt]) -> Void) throws {
         var (values, unknown) = try read()
@@ -124,36 +150,60 @@ struct VerifiedModels {
     }
 
     func record(_ service: Service, name: String, verifiedWith fingerprint: Data, newKey: String = "",
-                replace: (String, String) throws -> Void = { account, key in
-                    if key.isEmpty { try Keychain.remove(account) }
-                    else { try Keychain.save(key, for: account) }
-                }) throws {
+                replace custom: ((String, String, Bool) throws -> Void)? = nil) throws {
+        let target = storage ?? vault?.storage(for: service.account) ?? .keychain
+        func replace(_ account: String, _ value: String, _ replacing: Bool) throws {
+            if let custom { try custom(account, value, replacing) }
+            else if let vault { try vault.replace(account, with: value, in: target, replacing: replacing) }
+            else if value.isEmpty { try Keychain.remove(account) }
+            else { try Keychain.save(value, for: account, replacing: replacing) }
+        }
         guard !service.oauth && !newKey.isEmpty else {
             return try persist(service, name: name, verifiedWith: fingerprint)
         }
         guard try self.fingerprint(service, key: newKey) == fingerprint else { throw SetupError("凭据已变化，请重新验证。") }
         let previous = try readKey(service.account)
-        if previous != newKey { try replace(service.account, newKey) }
+        if previous != newKey { try replace(service.account, newKey, !previous.isEmpty) }
         do {
             try persist(service, name: name, verifiedWith: fingerprint)
         } catch {
             // Do not roll back a concurrent edit from another window.
-            if previous != newKey, try readKey(service.account) == newKey { try replace(service.account, previous) }
+            if previous != newKey, try readKey(service.account) == newKey { try replace(service.account, previous, true) }
             throw error
         }
     }
 
     private func persist(_ service: Service, name: String, verifiedWith fingerprint: Data) throws {
         guard try self.fingerprint(service) == fingerprint else { throw SetupError("凭据已变化，请重新验证。") }
-        try update { values in
+        let receipt = Receipt(service: service, providerName: name, fingerprint: fingerprint)
+        func add(to values: inout [Receipt]) {
             values.removeAll {
                 Account($0.service) == Account(service) && ($0.fingerprint != fingerprint || $0.service.model == service.model)
             }
-            values.append(Receipt(service: service, providerName: name, fingerprint: fingerprint))
+            values.append(receipt)
+        }
+        if temporary(service), let vault {
+            var rows = sessionRecords(service.account)
+            add(to: &rows)
+            vault.sessionReceipts[service.account] = try JSONEncoder().encode(rows)
+        } else {
+            var previous: [Receipt] = []
+            try update { previous = $0; add(to: &$0) }
+            do {
+                if !service.oauth, let storage { try vault?.activate(storage, account: service.account) }
+            } catch {
+                // Removing the encrypted copy failed. Keep its verification usable.
+                try update { $0 = previous }
+                throw error
+            }
         }
     }
 
     func forget(account: String, oauth: Bool) throws {
+        if !oauth, (storage ?? vault?.storage(for: account)) == .session {
+            vault?.sessionReceipts[account] = nil
+            return
+        }
         try update { $0.removeAll { $0.service.account == account && $0.service.oauth == oauth } }
     }
 
@@ -164,7 +214,12 @@ struct VerifiedModels {
         case "认证失败，请检查 API 密钥。", "请重新登录 Pi 模型服务。", "鉴权失败，请检查密钥或重新登录。":
             try? forget(account: service.account, oauth: service.oauth)
         case "没有模型访问权限。":
-            try? update { $0.removeAll { $0.service.sameModel(as: service) } }
+            if temporary(service) {
+                let kept = sessionRecords(service.account).filter { !$0.service.sameModel(as: service) }
+                vault?.sessionReceipts[service.account] = try? JSONEncoder().encode(kept)
+            } else {
+                try? update { $0.removeAll { $0.service.sameModel(as: service) } }
+            }
         default: break
         }
     }
@@ -191,8 +246,9 @@ struct VerifiedModels {
     }
 
     func credential(for service: Service) throws -> String {
-        guard service.supportedProvider,
-              let receipt = try read().receipts.first(where: { $0.service.sameModel(as: service) }) else { return "" }
+        guard service.supportedProvider else { return "" }
+        let records = try temporary(service) ? sessionRecords(service.account) : read().receipts
+        guard let receipt = records.first(where: { $0.service.sameModel(as: service) }) else { return "" }
         let token = try service.oauth ? "oauth" : readKey(service.account)
         return try fingerprint(service, key: token) == receipt.fingerprint ? token : ""
     }

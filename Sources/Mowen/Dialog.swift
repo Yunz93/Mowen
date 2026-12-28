@@ -119,73 +119,19 @@ extension View {
             }
         }
     }
-}
 
-enum WindowCorners {
-    static let sheet: CGFloat = 20
-    static let popover: CGFloat = 14
-}
-
-// A sheet can keep an AppKit window fill even with a clear presentation background.
-private struct SheetBacking: NSViewRepresentable {
-    final class Anchor: NSView {
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            // AppKit attaches the parent after creating the sheet's content view.
-            DispatchQueue.main.async { [weak self] in
-                guard let window = self?.window, window.sheetParent != nil else { return }
-                window.isOpaque = false
-                window.backgroundColor = .clear
-                window.invalidateShadow()
-            }
-        }
-    }
-
-    func makeNSView(context: Context) -> Anchor { Anchor() }
-    func updateNSView(_ nsView: Anchor, context: Context) {}
-}
-
-private struct WindowRim: View {
-    @Environment(\.inkPalette) private var palette
-    let radius: CGFloat
-
-    var body: some View {
-        if palette.glass {
-            GlassRim(radius: radius)
-        } else {
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(.primary.opacity(0.12), lineWidth: 0.5)
-        }
-    }
-}
-
-extension View {
-    func inkOutline(_ radius: CGFloat) -> some View {
-        let outline = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        return clipShape(outline)
-            .overlay {
-                if radius > 0 {
-                    WindowRim(radius: radius).allowsHitTesting(false)
-                }
-            }
-            .contentShape(outline)
-    }
-
-    private func sheetOutline() -> some View {
-        background { WindowBackdrop(surface: .sheet) }
-            .inkOutline(WindowCorners.sheet)
-            .background(SheetBacking().frame(width: 0, height: 0))
+    func sheetSurface() -> some View {
+        windowSurface(.sheet)
             .presentationBackground(.clear)
-            .presentationCornerRadius(WindowCorners.sheet)
     }
 
     func inkSheet<Content: View>(isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil,
                                  @ViewBuilder content: @escaping () -> Content) -> some View {
-        sheet(isPresented: isPresented, onDismiss: onDismiss) { content().sheetOutline() }
+        sheet(isPresented: isPresented, onDismiss: onDismiss) { content().sheetSurface() }
     }
 
     func inkSheet<Item: Identifiable, Content: View>(item: Binding<Item?>, onDismiss: (() -> Void)? = nil,
                                                      @ViewBuilder content: @escaping (Item) -> Content) -> some View {
-        sheet(item: item, onDismiss: onDismiss) { content($0).sheetOutline() }
+        sheet(item: item, onDismiss: onDismiss) { content($0).sheetSurface() }
     }
 }

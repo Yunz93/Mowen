@@ -143,28 +143,36 @@ final class WindowCornerTests: XCTestCase {
     }
 
     @MainActor
-    func testOutlinesClearAllFourCornersWithoutCuttingEdges() throws {
-        for radius in [WindowCorners.sheet, WindowCorners.popover] {
-            let view = Color.white.frame(width: 350, height: 390).inkOutline(radius)
-            let image = try XCTUnwrap(ImageRenderer(content: view).cgImage)
-            let pixels = NSBitmapImageRep(cgImage: image)
-            let right = image.width - 1, bottom = image.height - 1
+    func testTransparentSheetContentHasCanvasBehindAllFourCorners() throws {
+        for scheme in [ColorScheme.light, .dark] {
+            let palette = Palette(scheme, accent: .clay, glass: true, reduceTransparency: true)
+            let view = Color.clear.frame(width: 326, height: 163)
+                .sheetSurface()
+                .environment(\.inkPalette, palette)
+            let pixels = NSBitmapImageRep(cgImage: try XCTUnwrap(ImageRenderer(content: view).cgImage))
+            let right = pixels.pixelsWide - 1, bottom = pixels.pixelsHigh - 1
+            let center = try XCTUnwrap(pixels.colorAt(x: right / 2, y: bottom / 2))
+            XCTAssertEqual(center.alphaComponent, 1)
             for (x, y) in [(0, 0), (0, bottom), (right, 0), (right, bottom)] {
-                XCTAssertEqual(try XCTUnwrap(pixels.colorAt(x: x, y: y)).alphaComponent, 0)
-            }
-            for (x, y) in [(0, bottom / 2), (right / 2, 0), (right / 2, bottom), (right, bottom / 2)] {
-                XCTAssertEqual(try XCTUnwrap(pixels.colorAt(x: x, y: y)).alphaComponent, 1)
+                XCTAssertEqual(pixels.colorAt(x: x, y: y), center)
             }
         }
     }
 
     @MainActor
-    func testMiniFillsNativeMaskWithoutAnExtraRim() throws {
+    func testWindowSurfacesFillNativeMasksWithoutAnExtraRim() throws {
+        for surface in [WindowBackdrop.Surface.main, .mini, .sheet] {
+            try checkCorners(of: surface)
+        }
+    }
+
+    @MainActor
+    private func checkCorners(of surface: WindowBackdrop.Surface) throws {
         // Before AppKit clips the window, SwiftUI must fill each corner uniformly.
         for scheme in [ColorScheme.light, .dark] {
             for glass in [true, false] {
                 let view = Color.black.frame(width: 350, height: 390)
-                    .windowSurface(mini: true)
+                    .windowSurface(surface)
                     .environment(\.inkPalette, Palette(scheme, accent: .clay, glass: glass))
                 let renderer = ImageRenderer(content: view)
                 renderer.scale = 2

@@ -110,9 +110,12 @@ struct ChatWindow: View {
     @AppStorage("didSeeConnectionGuide") private var seenGuide = false
     @State private var connectionSource: Service?
     @State private var connected = false
-    private var access: VerifiedModels { VerifiedModels(store.installer) }
+    private var access: VerifiedModels { VerifiedModels(store) }
     private func credential() throws -> String {
-        try access.credential(for: chat.service)
+        let service = chat.service
+        if !service.oauth, store.vault.storage(for: service.account) == .encrypted, !store.vault.unlocked { return "" }
+        do { return try access.credential(for: service) }
+        catch let error as SetupError where error.keychainStatus != nil { return "" }
     }
     @State private var pending: (chat: UUID, retry: Bool, suggestion: String?)?
     @FocusState private var typing: Bool
@@ -243,7 +246,7 @@ struct ChatWindow: View {
             }
         }
         .windowViewport(windowChange, layout: layout)
-        .windowSurface(mini: mini)
+        .windowSurface(mini ? .mini : .main)
         .ignoresSafeArea(.container, edges: .top)
         .background(WindowAnchor(desktop: desktop).frame(width: 0, height: 0))
         // A click can precede window attachment when reopening a closed scene.

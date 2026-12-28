@@ -49,14 +49,16 @@ struct PiSyncState: Codable {
 final class LocalPiSync {
     let source: LocalPi
     let store: ChatStore
-    let readKey: (String) throws -> String
-    let saveKey: (String, String) throws -> Void
+    let storage: KeyStorage?
+    let readKey: ((String) throws -> String)?
+    let saveKey: ((String, String, Bool) throws -> Void)?
     private var runtime: PiRuntime { store.installer }
     private var conflict: SetupError { SetupError("墨问中已有不同内容，已保留。") }
     private var invalid: SetupError { SetupError("来源已变动或格式不受支持。") }
 
-    init(_ source: LocalPi, store: ChatStore, readKey: @escaping (String) throws -> String = Keychain.read,
-         saveKey: @escaping (String, String) throws -> Void = Keychain.save) {
+    init(_ source: LocalPi, store: ChatStore, storage: KeyStorage? = nil,
+         readKey: ((String) throws -> String)? = nil, saveKey: ((String, String, Bool) throws -> Void)? = nil) {
+        self.storage = storage
         self.source = source
         self.store = store
         self.readKey = readKey
@@ -170,9 +172,22 @@ final class LocalPiSync {
                       token.range(of: #"^[A-Z_][A-Z0-9_]*$"#, options: .regularExpression) == nil else {
                     throw SetupError("仅支持直接保存的密钥，已跳过命令或环境变量。")
                 }
-                let current = try readKey(account)
+                let vault = store.vault
+                let target = storage ?? vault.storage(for: account)
+                if target == .keychain && vault.contains(account) { throw conflict }
+                let current = try readKey?(account) ?? vault.token(account, in: target)
+                if target == .session {
+                    guard current.isEmpty || current == token else { throw conflict }
+                    guard current != token else { return false }
+                    vault.session[account] = token
+                    return true
+                }
                 guard try shouldWrite(current.isEmpty ? nil : Data(current.utf8), Data(token.utf8)) else { return false }
-                try saveKey(token, account)
+                if let saveKey { try saveKey(token, account, !current.isEmpty) }
+                else {
+                    try vault.replace(account, with: token, in: target, replacing: !current.isEmpty)
+                    try vault.activate(target, account: account)
+                }
             }
         case .mcp:
             guard var server = (try source.json(item.path)["mcpServers"] as? [String: LocalPi.Object])?[item.key],

@@ -2,13 +2,26 @@
 use super::*;
 
 impl Backend {
+    pub(super) fn apply_openai_routes(&self, body: &mut Value) {
+        let catalog = &body["catalog"];
+        if catalog["oauth"] == true
+            && matches!(
+                catalog["provider"].as_str(),
+                Some("openai" | "openai-codex")
+            )
+        {
+            body["openaiRoutes"] = json!(self.openai_routes);
+        }
+    }
+
     // The probe never borrows a chat or touches the durable library.
     pub(super) fn verify(&mut self, id: Uuid, service: Service, key: String) -> Result<Value> {
         service.validate()?;
         if key.is_empty() || !key.bytes().all(|b| b.is_ascii_graphic()) {
             return Err("请检查 API 密钥，不能包含空格或换行。");
         }
-        let body = json!({"endpoint":service.endpoint,"model":service.model,"probe":true,"catalog":service.catalog});
+        let mut body = json!({"endpoint":service.endpoint,"model":service.model,"probe":true,"catalog":service.catalog});
+        self.apply_openai_routes(&mut body);
         let (tx, rx) = mpsc::channel(16);
         let task = self.runtime.spawn(transport::run(
             transport::Slot::default(),
@@ -129,6 +142,7 @@ impl Backend {
             chat.updated = model::now();
         }
         let mut body = transport::body(chat, compact);
+        self.apply_openai_routes(&mut body);
         if self.full_access.contains(&id) {
             body["policy"] = json!("unrestricted");
         }
