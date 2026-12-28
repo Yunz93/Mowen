@@ -55,6 +55,7 @@ iconutil -c icns "$icons" -o "$resources/Mowen.icns"
 chmod -R a+rX "$app"
 plutil -lint "$app/Contents/Info.plist"
 if [[ -n "${MOWEN_SIGN_IDENTITY:-}" ]]; then
+    bash scripts/sign-pi-macos.sh "$resources/Pi"
     codesign --force --options runtime --timestamp --sign "$MOWEN_SIGN_IDENTITY" "$app"
 else
     codesign --force --sign - "$app"

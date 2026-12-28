@@ -11,6 +11,7 @@ path = [
   "docs/*.md",
   "docs/images/*",
   "Resources/Info.plist",
+  "Resources/Node.entitlements",
   "Resources/安装说明.txt",
   "Sources/ChatCore/Brand/*.png",
   "Sources/ChatCore/Pi/package.json",

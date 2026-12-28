@@ -60,6 +60,9 @@ EOF
 if [[ "$mode" == --test ]]; then
     codesign --force --sign - "$bundle"
 else
+    if [[ "$mode" == --engine ]]; then
+        bash scripts/sign-pi-macos.sh "$bundle/Contents/Resources/Pi"
+    fi
     codesign --force --timestamp --sign "$MOWEN_SIGN_IDENTITY" "$bundle"
     codesign --verify --strict -R="$team and identifier \"com.yunz93.mowen.pi\"" "$bundle"
 fi

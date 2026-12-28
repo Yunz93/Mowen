@@ -44,10 +44,7 @@ if [[ "$mode" != test ]]; then
 fi
 if [[ "$mode" == notarize ]]; then
     ditto -c -k --keepParent "$app" "$stage/Mowen.zip"
-    xcrun notarytool submit "$stage/Mowen.zip" --keychain-profile "$MOWEN_NOTARY_PROFILE" --wait
-    xcrun stapler staple "$app"
-    xcrun stapler validate "$app"
-    spctl --assess --type execute --verbose "$app"
+    bash scripts/notarize-macos.sh "$stage/Mowen.zip" "$app"
 fi
 # Finalize the filesystem first so the LZMA encoder only sees the finished image.
 hdiutil create -quiet -volname "墨问" -srcfolder "$stage/image" -format UDRO "$stage/source.dmg"
@@ -57,10 +54,7 @@ if [[ "$mode" != test ]]; then
     codesign --verify --strict "$dmg"
 fi
 if [[ "$mode" == notarize ]]; then
-    xcrun notarytool submit "$dmg" --keychain-profile "$MOWEN_NOTARY_PROFILE" --wait
-    xcrun stapler staple "$dmg"
-    xcrun stapler validate "$dmg"
-    spctl --assess --type open --context context:primary-signature --verbose "$dmg"
+    bash scripts/notarize-macos.sh "$dmg" "$dmg"
 fi
 hdiutil verify "$dmg"
 bash scripts/check-image.sh "$dmg"

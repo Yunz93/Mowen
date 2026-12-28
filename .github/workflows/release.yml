@@ -1,18 +1,30 @@
 name: Notarized macOS image
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 发布为 GitHub 最新正式版（默认仅打包验证）
+        type: boolean
+        required: true
+        default: false
+concurrency:
+  group: mowen-macos-release
+  cancel-in-progress: false
 permissions:
   contents: read
 jobs:
   package:
-    if: github.ref == 'refs/heads/main'
+    if: github.repository == 'Yunz93/Mowen' && github.ref == 'refs/heads/main'
     runs-on: macos-26
     environment: release
+    outputs:
+      version: ${{ steps.assets.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - run: |
+          bash scripts/test-notarize-macos.sh
           rustup default stable
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           cargo test --release --locked --manifest-path backend/Cargo.toml
@@ -27,6 +39,11 @@ jobs:
           ISSUER_ID: ${{ secrets.MOWEN_ASC_ISSUER_ID }}
         run: |
           set -euo pipefail
+          : "${CERT_BASE64:?缺少 MOWEN_P12_BASE64}"
+          : "${CERT_PASSWORD:?缺少 MOWEN_P12_PASSWORD}"
+          : "${API_KEY_BASE64:?缺少 MOWEN_ASC_KEY_BASE64}"
+          : "${KEY_ID:?缺少 MOWEN_ASC_KEY_ID}"
+          : "${ISSUER_ID:?缺少 MOWEN_ASC_ISSUER_ID}"
           umask 077
           cd "$RUNNER_TEMP"
           kc="$RUNNER_TEMP/mowen.keychain-db"
@@ -39,14 +56,43 @@ jobs:
           printf '%s' "$CERT_BASE64" | base64 -D > developer.p12
           security import developer.p12 -k "$kc" -P "$CERT_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$kc" >/dev/null
+          identity=$(security find-identity -v -p codesigning "$kc" |
+            awk '/"Developer ID Application: .*\(NJJXASUWWK\)"/ {print $2}')
+          [[ "$identity" =~ ^[0-9A-Fa-f]{40}$ ]] || { echo "需要唯一有效的墨问 Developer ID Application 证书"; exit 1; }
+          echo "MOWEN_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
           printf '%s' "$API_KEY_BASE64" | base64 -D > AuthKey.p8
           xcrun notarytool store-credentials mowen-notary --key AuthKey.p8 --key-id "$KEY_ID" --issuer "$ISSUER_ID"
           rm -f AuthKey.p8 developer.p12
       - name: Sign, notarize and verify
         env:
-          MOWEN_SIGN_IDENTITY: ${{ secrets.MOWEN_SIGN_IDENTITY }}
           MOWEN_NOTARY_PROFILE: mowen-notary
-        run: bash scripts/package-macos.sh
+        run: |
+          bash scripts/package-macos.sh
+          export MOWEN_PI_RUNTIME="$PWD/dist/Mowen.app/Contents/Resources/Pi"
+          "$MOWEN_PI_RUNTIME/bin/node" --test backend/fixtures/{catalog,oauth,tool-policy}.test.mjs
+          swift test --skip-build --filter 'testEmbeddedCatalogAndPackages|testReopeningOAuthModelReadsPiSessionWithoutAKey'
+          cargo test --release --locked --manifest-path backend/Cargo.toml -- --ignored
+      - name: Prepare verified release assets
+        id: assets
+        run: |
+          set -euo pipefail
+          version=$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          cd dist
+          mkdir release
+          dmg="Mowen-$version-universal.dmg"
+          zip="Mowen-$version-universal.zip"
+          mv Mowen-universal.dmg "release/$dmg"
+          mv "$zip" "$zip.sha256" Mowen-Pi-*-api1-universal.zip Mowen-Pi-api1.json release/
+          cd release
+          shasum -a 256 "$dmg" > "$dmg.sha256"
+          shasum -a 256 -c "$dmg.sha256" "$zip.sha256"
+          engine=$(plutil -extract version raw Mowen-Pi-api1.json)
+          [[ "$engine" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          digest=$(plutil -extract sha256 raw Mowen-Pi-api1.json)
+          [[ $(shasum -a 256 "Mowen-Pi-$engine-api1-universal.zip" | cut -d' ' -f1) == "$digest" ]] || exit 1
+          [[ $(find . -type f | wc -l) -eq 6 ]] || exit 1
       - if: always()
         run: |
           security default-keychain -d user -s "$HOME/Library/Keychains/login.keychain-db"
@@ -55,8 +101,35 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Mowen-macOS-notarized
-          path: |
-            dist/Mowen-universal.dmg*
-            dist/Mowen-*-universal.zip*
-            dist/Mowen-Pi-api*.json
+          path: dist/release/
           if-no-files-found: error
+  publish:
+    if: inputs.publish
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Mowen-macOS-notarized
+          path: release
+      - name: Publish a new signed release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" == "$GITHUB_SHA" ]] || exit 1
+          latest=$(gh release view --json tagName --jq .tagName)
+          [[ "$latest" != "v$VERSION" && "$(printf '%s\n' "$latest" "v$VERSION" | sort -V | tail -1)" == "v$VERSION" ]] || exit 1
+          gh api "repos/$GH_REPO/git/matching-refs/tags/v$VERSION" --jq '.[].ref' > refs.txt
+          if grep -Fxq "refs/tags/v$VERSION" refs.txt; then exit 1; fi
+          test -s "release/Mowen-$VERSION-universal.dmg"
+          test -s "release/Mowen-$VERSION-universal.zip"
+          (cd release && sha256sum -c ./*.sha256)
+          gh release create "v$VERSION" release/* --target "$GITHUB_SHA" --latest --generate-notes \
+            --title "Mowen $VERSION · 墨问" \
+            --notes "Developer ID signed and notarized by Apple. macOS 14+ · Apple silicon and Intel.
+          已完成 Developer ID 签名和 Apple 公证。打开 DMG，将墨问拖入应用程序。"

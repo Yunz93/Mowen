@@ -61,16 +61,21 @@ bash scripts/package-macos.sh
 
 脚本先为两种架构分别编译 Rust 和 Swift，合并可执行文件，启用 Hardened Runtime 和时间戳签名。先公证应用并装订票据，再创建、签名、公证 DMG 并装订票据。通过 Gatekeeper 检查、磁盘校验和只读挂载检查后输出 `dist/Mowen-universal.dmg` 与同名 `.sha256` 文件。不要分发中间产物或复用上次构建留下的旧文件。
 
-也可在合入 main 后手动运行 `Notarized macOS image`。工作流仅上传 Actions 构件，不创建 Release。为 release 环境限制受信任的 main 分支，设置以下 GitHub Secrets。
+### GitHub Actions 正式发布
+
+在 [Notarized macOS image](https://github.com/Yunz93/Mowen/actions/workflows/release.yml) 选择 main。默认只生成经过验证的安装包和更新包。显式勾选 `publish` 才会从同一批产物发布 GitHub Latest。发布前先更新 Info.plist 的两个版本字段和更新记录，确保版本高于最新正式版、标签尚未使用。普通推送和 PR 只跑无密钥 CI。
+
+云端使用 [release 环境](https://github.com/Yunz93/Mowen/settings/environments)，仅允许 main。使用专用 Developer ID Application 证书及 App Store Connect 团队密钥。不要上传日常签名身份。把以下五项作为该环境的 Secrets 单独配置，禁止写入代码、构件或日志。
 
 | 名称 | 内容 |
 | --- | --- |
-| MOWEN_SIGN_IDENTITY | 完整 Developer ID Application 签名身份 |
-| MOWEN_P12_BASE64 | 含证书和私钥的 p12 的 Base64 |
-| MOWEN_P12_PASSWORD | p12 密码 |
-| MOWEN_ASC_KEY_BASE64 | App Store Connect 团队密钥 p8 的 Base64 |
-| MOWEN_ASC_KEY_ID | 密钥 ID |
-| MOWEN_ASC_ISSUER_ID | 团队签发者 ID |
+| MOWEN_P12_BASE64 | 含专用证书及对应私钥的加密 P12 文件的 Base64 |
+| MOWEN_P12_PASSWORD | 上述 P12 的独立随机口令 |
+| MOWEN_ASC_KEY_BASE64 | 公证用团队 API 密钥 P8 文件的 Base64 |
+| MOWEN_ASC_KEY_ID | Key ID |
+| MOWEN_ASC_ISSUER_ID | Issuer ID |
+
+工作流从临时钥匙串中选择本团队唯一有效的 Developer ID Application 身份。先签名内置 Pi 原生模块和 Node，再签名应用。Node 只申请 JIT 权限。应用及 DMG 分别要求 Apple 返回 Accepted、装订有效并通过 Gatekeeper。签名或公证失败即停止。独立的发布任务只读取已验证产物，不接触签名密钥。用 `bash scripts/test-notarize-macos.sh` 在不访问 Apple 的情况下检查失败分支。
 
 ## 干净 Mac 验收清单
 
