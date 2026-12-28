@@ -36,4 +36,22 @@ final class BrowserLoginTests: XCTestCase {
         XCTAssertNotEqual(try message("code_expired"), try message("token_network"))
         XCTAssertFalse(try message("unexpected response secret").contains("secret"))
     }
+
+    @MainActor
+    func testCodexDeviceRetryUsesTheReportedMethodAndOnlyForRecoverableErrors() throws {
+        func event(_ json: String) throws -> PiCatalogView.LoginEvent {
+            try JSONDecoder().decode(PiCatalogView.LoginEvent.self, from: Data(json.utf8))
+        }
+        let choices = try event(#"{"choices":["Device","Browser"],"methods":["device_code","browser"]}"#)
+        XCTAssertEqual(choices.deviceIndex, 0)
+        XCTAssertNil(try event(#"{"choices":["Browser"],"methods":["browser","device_code"]}"#).deviceIndex)
+        for code in ["token_403","token_web_403","token_region_403","token_denied_403","token_workspace_403"] {
+            let failure = try event(#"{"error":"\#(code)"}"#)
+            XCTAssertTrue(try XCTUnwrap(failure.failureMessage).contains("403"))
+            XCTAssertEqual(failure.canRetryWithDevice(provider: "openai-codex", usedDevice: false),
+                           code == "token_403" || code == "token_web_403")
+            XCTAssertFalse(failure.canRetryWithDevice(provider: "openai", usedDevice: false))
+            XCTAssertFalse(failure.canRetryWithDevice(provider: "openai-codex", usedDevice: true))
+        }
+    }
 }

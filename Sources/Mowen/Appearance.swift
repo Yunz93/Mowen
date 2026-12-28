@@ -33,7 +33,7 @@ private extension Color {
     }
 }
 
-struct Palette {
+struct Palette: Equatable {
     let canvas, sidebar, paper, ink, muted, rule, accent, fill, bubble, warning, selection: Color
     let glass: Bool
     let dark: Bool

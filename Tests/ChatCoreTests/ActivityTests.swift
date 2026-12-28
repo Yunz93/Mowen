@@ -100,3 +100,33 @@ final class ActivityTests: XCTestCase {
         XCTAssertEqual(rows[0].cost, 1)
     }
 }
+
+extension ActivityTests {
+    func testModelSharesCombineCurrenciesButKeepProviderAndBillingRows() {
+        let rows = [("a", "USD", 35), ("b", "CNY", 40), ("a", "CNY", 25)].map { provider, currency, count in
+            ModelUsage(provider: provider, model: "same", input: UInt64(count - 10), output: 7, cache: 3,
+                       tokens: UInt64(count), requests: 1, unpriced: 0, cost: 1, currency: currency)
+        }
+        let report = UsageBreakdown(rows)
+        XCTAssertEqual(report.total, 100)
+        XCTAssertEqual(report.counts, [.input: 70, .output: 21, .cache: 9, .other: 0])
+        XCTAssertEqual(report.models.map(\.tokens), [60, 40])
+        XCTAssertEqual(report.models.first?.rows, [rows[0], rows[2]])
+        XCTAssertEqual(report.share(60), 0.6, accuracy: 0.00001)
+        XCTAssertEqual(ModelUsage.estimates(rows), ModelUsage.estimates(report.models.flatMap(\.rows)))
+    }
+
+    func testUnclassifiedAndEmptyUsage() {
+        XCTAssertTrue(UsageBreakdown([]).models.isEmpty)
+        XCTAssertEqual(UsageBreakdown([]).share(0), 0)
+        let partial = ModelUsage(provider: "a", model: "mini", input: 4, output: 1, cache: 2,
+                                 tokens: 10, requests: 1, unpriced: 1, cost: 0)
+        var overlapping = partial
+        overlapping.input = 9
+        let report = UsageBreakdown([partial, overlapping])
+        XCTAssertEqual(report.counts, [.input: 4, .output: 1, .cache: 2, .other: 13])
+        XCTAssertEqual(report.total, 20)
+        XCTAssertEqual(report.counts.values.reduce(0, +), report.total)
+        XCTAssertEqual(report.models.map(\.tokens).reduce(0, +), report.total)
+    }
+}

@@ -5,6 +5,10 @@ import CMowen
 import ChatCore
 
 extension Palette {
+    // macOS WebKit and xterm both paint a backing. Composite the local terminal
+    // as one layer so the window material shows through without black gutters.
+    var terminalOpacity: Double { glass ? 0.88 : 1 }
+
     var terminalTheme: [String: String] {
         func hex(_ color: Color) -> String {
             let rgb = color.resolve(in: EnvironmentValues())
@@ -88,8 +92,8 @@ final class TerminalSession: NSObject, ObservableObject, WKNavigationDelegate {
         self.palette = palette
         view.underPageBackgroundColor = NSColor(palette.canvas)
         guard pageReady else { return }
-        view.callAsyncJavaScript("window.applyTheme(theme, dark)",
-                                 arguments: ["theme": palette.terminalTheme, "dark": palette.dark],
+        view.callAsyncJavaScript("window.applyTheme(theme, dark, glass)",
+                                 arguments: ["theme": palette.terminalTheme, "dark": palette.dark, "glass": palette.glass],
                                  in: nil, in: .page, completionHandler: nil)
     }
 
@@ -185,13 +189,18 @@ final class TerminalTabs: ObservableObject {
 
 struct TerminalPanel: View {
     @ObservedObject var tabs: TerminalTabs
+    @Environment(\.inkPalette) private var palette
 
     var body: some View {
         VStack(spacing: 0) {
             if let session = tabs.sessions.first(where: { $0.number == tabs.selected }) {
                 InspectorTerminal(session: session, tabs: tabs).id(session.number)
             } else {
-                Button(tr("新建终端"), action: tabs.add).padding()
+                Button(action: tabs.add) {
+                    Label(tr("新建终端"), systemImage: "plus")
+                        .padding(.horizontal, 12).frame(height: 32)
+                }.buttonStyle(.plain).foregroundStyle(palette.accent).glassToolbar()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
     }
@@ -203,31 +212,36 @@ struct InspectorTerminal: View {
     @State private var closing = false
     @Environment(\.inkPalette) private var palette
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 5) {
+        InspectorWorkspace {
+            HStack(spacing: 3) {
                 InkChoice(title: tr("终端"), selection: $tabs.selected, options: tabs.sessions.map(\.number),
                           compact: true, symbol: "terminal", summary: "zsh · \(session.number)") { number in
                     "zsh · \(number)  " + (tabs.sessions.first { $0.number == number }?.status ?? "")
                 }.fixedSize().help(tr("切换终端"))
-                IconControl(symbol: "plus", title: tr("新建终端"), size: 24, action: tabs.add)
-                Spacer()
+                IconControl(symbol: "plus", title: tr("新建终端"), size: 28, action: tabs.add)
+                Spacer(minLength: 0)
                 if !session.status.isEmpty {
-                    Text(session.status).font(.caption)
-                    if session.state != .opening { Button(tr("重启")) { session.start() } }
+                    Text(session.status).font(.caption).lineLimit(1).help(session.status)
+                    if session.state != .opening {
+                        IconControl(symbol: "arrow.clockwise", title: tr("重启"), size: 28) { session.start() }
+                            .foregroundStyle(palette.accent)
+                    }
                 } else {
-                    IconControl(symbol: "stop.circle", title: tr("中断（Ctrl C）"), size: 26) { session.write("\u{03}") }
-                    IconControl(symbol: "clear", title: tr("清屏"), size: 26, action: session.clear)
+                    IconControl(symbol: "stop.circle", title: tr("中断（Ctrl C）"), size: 28) { session.write("\u{03}") }
+                    IconControl(symbol: "clear", title: tr("清屏"), size: 28, action: session.clear)
                 }
-                IconControl(symbol: "xmark", title: tr("关闭终端"), size: 24) {
+                IconControl(symbol: "xmark", title: tr("关闭终端"), size: 28) {
                     if case .exited = session.state { tabs.close(session) } else { closing = true }
                 }
                 .inkConfirmation(tr("关闭终端"), isPresented: $closing, symbol: "terminal",
                                  confirm: tr("关闭终端"), destructive: true, message: tr("此终端内正在运行的命令可能会中断。")) {
                     tabs.close(session)
                 }
-            }.foregroundStyle(palette.muted).inspectorBar()
+            }
+        } content: {
             WebSurface(view: session.view)
-                .onChange(of: palette.brand, initial: true) { session.updateTheme(palette) }
+                .opacity(palette.terminalOpacity)
+                .onChange(of: palette, initial: true) { session.updateTheme(palette) }
         }
     }
 }

@@ -82,4 +82,31 @@ final class AgentSkillTests: XCTestCase {
         XCTAssertTrue(try runtime.agentSkills(home: home).isEmpty)
         XCTAssertThrowsError(try runtime.skillReference(XCTUnwrap(skills.first)))
     }
+
+    func testUpdateUsesOwningPackageAndKeepsPriorCopyOnFailure() async throws {
+        let home = try home()
+        let runtime = PiRuntime(parent: home)
+        let folder = home.appendingPathComponent("external/my-folder")
+        let original = try install(folder, name: "plan")
+        try await runtime.add(local: original)
+        let first = try XCTUnwrap(runtime.agentSkills(home: home).first)
+        let package = try XCTUnwrap(first.resource)
+        XCTAssertEqual(package.name, "my-folder")
+        try install(folder, name: "plan", summary: "Revised")
+        try await runtime.refresh(package, requiredSkill: first.name)
+        let second = try XCTUnwrap(runtime.agentSkills(home: home).first)
+        XCTAssertEqual(second.summary, "Revised")
+        XCTAssertThrowsError(try runtime.skillReference(first))
+        let next = try XCTUnwrap(second.resource)
+        XCTAssertNotEqual(package.id, next.id)
+        try install(folder, name: "unrelated")
+        do { try await runtime.refresh(next, requiredSkill: second.name); XCTFail("Replaced with a different skill") } catch {}
+        XCTAssertEqual(try runtime.resources(), [next])
+        XCTAssertTrue(try runtime.skillReference(second).text.contains("Revised"))
+        try install(home.appendingPathComponent(".agents/skills/plan"), name: "plan")
+        XCTAssertNil(try XCTUnwrap(runtime.agentSkills(home: home).first).resource)
+        try runtime.toggle(next)
+        do { try await runtime.refresh(next); XCTFail("Stale update re-enabled the skill") } catch {}
+        XCTAssertFalse(try XCTUnwrap(runtime.resources().first).enabled)
+    }
 }

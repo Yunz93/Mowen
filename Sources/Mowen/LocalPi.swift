@@ -73,10 +73,11 @@ struct LocalPi: Sendable {
         hash(try JSONSerialization.data(withJSONObject: server, options: [.sortedKeys]))
     }
 
-    func scan() throws -> Index {
+    func scan(skillSource: String? = nil) throws -> Index {
         var result = Index()
         var seen = Set<String>()
         func add(_ item: Item) {
+            if let skillSource, item.kind != .skill || identity(item) != skillSource { return }
             if seen.insert(item.id).inserted { result.items.append(item) }
         }
         func read(_ path: String) -> Object {
@@ -84,43 +85,45 @@ struct LocalPi: Sendable {
             do { return try json(path) } catch { result.skipped += 1; return [:] }
         }
         let settings = read("settings.json")
-        let custom = read("models.json")["providers"] as? [String: Object] ?? [:]
-        if let preference = PiPreference(settings: settings),
-           custom[preference.provider].map({ PiPreference.compatible(preference.provider, $0) != nil }) ?? true {
-            add(Item(kind: .models, name: preference.provider, path: "settings.json", detail: preference.model))
-        }
-        for key in custom.keys.sorted() {
-            guard let provider = custom[key], let service = PiPreference.compatible(key, provider) else {
-                result.skipped += 1; continue
+        if skillSource == nil {
+            let custom = read("models.json")["providers"] as? [String: Object] ?? [:]
+            if let preference = PiPreference(settings: settings),
+               custom[preference.provider].map({ PiPreference.compatible(preference.provider, $0) != nil }) ?? true {
+                add(Item(kind: .models, name: preference.provider, path: "settings.json", detail: preference.model))
             }
-            add(Item(kind: .models, name: key, path: "models.json", key: key, detail: service.endpoint))
-            if provider["apiKey"] is String {
-                add(Item(kind: .credential, name: key, path: "models.json", key: key, detail: service.endpoint))
-            }
-        }
-        let auth = read("auth.json")
-        for key in auth.keys.sorted() {
-            if let provider = custom[key] {
-                if let service = PiPreference.compatible(key, provider), provider["apiKey"] == nil,
-                   (auth[key] as? Object)?["type"] as? String == "api_key" {
+            for key in custom.keys.sorted() {
+                guard let provider = custom[key], let service = PiPreference.compatible(key, provider) else {
+                    result.skipped += 1; continue
+                }
+                add(Item(kind: .models, name: key, path: "models.json", key: key, detail: service.endpoint))
+                if provider["apiKey"] is String {
                     add(Item(kind: .credential, name: key, path: "models.json", key: key, detail: service.endpoint))
-                } else { result.skipped += 1 }
-                continue
+                }
             }
-            guard ModelProviders.supports(key), let entry = auth[key] as? Object, let type = entry["type"] as? String,
-                  ["api_key", "oauth"].contains(type) else {
-                result.skipped += 1; continue
+            let auth = read("auth.json")
+            for key in auth.keys.sorted() {
+                if let provider = custom[key] {
+                    if let service = PiPreference.compatible(key, provider), provider["apiKey"] == nil,
+                       (auth[key] as? Object)?["type"] as? String == "api_key" {
+                        add(Item(kind: .credential, name: key, path: "models.json", key: key, detail: service.endpoint))
+                    } else { result.skipped += 1 }
+                    continue
+                }
+                guard ModelProviders.supports(key), let entry = auth[key] as? Object, let type = entry["type"] as? String,
+                      ["api_key", "oauth"].contains(type) else {
+                    result.skipped += 1; continue
+                }
+                add(Item(kind: .credential, name: key, path: "auth.json", key: key,
+                         detail: type == "oauth" ? "OAuth" : tr("API 密钥")))
             }
-            add(Item(kind: .credential, name: key, path: "auth.json", key: key,
-                     detail: type == "oauth" ? "OAuth" : tr("API 密钥")))
-        }
-        let servers = read("mcp.json")["mcpServers"] as? [String: Object]
-        if exists("mcp.json"), servers == nil { result.skipped += 1 }
-        for (name, server) in (servers ?? [:]).sorted(by: { $0.key < $1.key }) {
-            let label = (server["command"] as? String).map { ($0 as NSString).lastPathComponent }
-                ?? (server["url"] as? String).flatMap { URL(string: $0)?.host }
-            add(Item(kind: .mcp, name: name, path: "mcp.json", key: name, detail: label ?? "",
-                     revision: try Self.revision(server)))
+            let servers = read("mcp.json")["mcpServers"] as? [String: Object]
+            if exists("mcp.json"), servers == nil { result.skipped += 1 }
+            for (name, server) in (servers ?? [:]).sorted(by: { $0.key < $1.key }) {
+                let label = (server["command"] as? String).map { ($0 as NSString).lastPathComponent }
+                    ?? (server["url"] as? String).flatMap { URL(string: $0)?.host }
+                add(Item(kind: .mcp, name: name, path: "mcp.json", key: name, detail: label ?? "",
+                         revision: try Self.revision(server)))
+            }
         }
         func collect(_ path: String, kind: Kind, depth: Int = 0) throws {
             try Task.checkCancellation()
@@ -152,6 +155,7 @@ struct LocalPi: Sendable {
             do { try collect(path, kind: kind) } catch { result.skipped += 1 }
         }
         for (folder, kind) in [("skills", Kind.skill), ("extensions", .plugin), ("prompts", .prompt), ("sessions", .history)] {
+            if skillSource != nil && kind != .skill { continue }
             if exists(folder) {
                 do { for path in try children(folder) { inspect(path, kind: kind) } }
                 catch { result.skipped += 1 }
@@ -173,6 +177,7 @@ struct LocalPi: Sendable {
                 add(Item(kind: .plugin, name: name, path: path, detail: manifest["version"] as? String ?? ""))
             }
             for (folder, kind) in [("skills", Kind.skill), ("prompts", .prompt)] where filters?[folder] == nil {
+                if skillSource != nil && kind != .skill { continue }
                 for sub in pi[folder] as? [String] ?? [folder] {
                     let file = path + "/" + sub
                     if exists(file), let clean = relative(file), clean.hasPrefix(path + "/") { inspect(clean, kind: kind) }

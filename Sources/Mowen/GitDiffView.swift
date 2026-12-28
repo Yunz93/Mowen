@@ -114,6 +114,7 @@ struct SplitDiff: View {
                 heading(tr("修改前"), count: diff.removed, left: true)
                 heading(tr("修改后"), count: diff.added, left: false)
             }.frame(height: large ? 38 : 30)
+                .overlay { rule }
             InkRule()
             // Both sides of a row share a single vertical scroll position, even when text wraps.
             ScrollView {
@@ -128,12 +129,12 @@ struct SplitDiff: View {
                                     Button(hunk.staged ? tr("取消暂存片段") : tr("暂存片段")) { updateIndex(hunk) }
                                         .buttonStyle(.link).font(.caption).padding(.trailing, 6)
                                 }
-                            }.background(palette.ink.opacity(0.045))
+                            }.background(palette.ink.opacity(0.045), in: Rectangle())
                         case .context(let left, let right): pair(left, right, changed: false)
                         case .change(let left, let right): pair(left, right, changed: true)
                         case .notice(let message):
                             Text(message).font(.callout).foregroundStyle(palette.muted)
-                                .frame(maxWidth: .infinity).padding(10).background(palette.paper)
+                                .frame(maxWidth: .infinity).padding(10).background(palette.paper, in: Rectangle())
                         }
                     }
                 }
@@ -156,7 +157,6 @@ struct SplitDiff: View {
             }
         }
         .padding(.horizontal, 11).frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay(alignment: .trailing) { if left { rule } }
     }
 
     private var rule: some View { Rectangle().fill(palette.rule).frame(width: 1).allowsHitTesting(false) }
@@ -196,7 +196,9 @@ struct SplitDiff: View {
         }
         .padding(.horizontal, 5).padding(.vertical, 4)
         .frame(maxWidth: .infinity, minHeight: rowHeight, maxHeight: .infinity, alignment: .topLeading)
-        .background(line == nil ? palette.ink.opacity(0.03) : (tint?.opacity(palette.dark ? 0.16 : 0.095) ?? .clear))
+        // Only the outer panel rounds its corners. Adjacent rows form a continuous block.
+        .background(line == nil ? palette.ink.opacity(0.03) : (tint?.opacity(palette.dark ? 0.16 : 0.095) ?? .clear),
+                    in: Rectangle())
     }
 }
 

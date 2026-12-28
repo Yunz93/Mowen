@@ -11,11 +11,28 @@ import {join} from "node:path";
 // Exercise the pinned SDK and its real loopback server. No account or external requests.
 const runtime = process.env.MOWEN_PI_RUNTIME;
 const mock = `globalThis.fetch = async (url, init) => {
+    if (String(url) === "https://auth.openai.com/api/accounts/deviceauth/usercode") {
+        if (process.env.RESULT === "disabled") return new Response("test-access",{status:403});
+        return Response.json({device_auth_id:"test-device",user_code:"ABC-123",interval:1});
+    }
+    if (String(url) === "https://auth.openai.com/api/accounts/deviceauth/token") {
+        if (JSON.parse(init.body).user_code !== "ABC-123") throw Error("Missing device code");
+        if (!globalThis.polled) {
+            globalThis.polled = true;
+            return new Response("",{status:403}); // Still waiting for user confirmation.
+        }
+        return Response.json({authorization_code:"test-code",code_verifier:"device-verifier"});
+    }
     if (String(url) === "https://auth.openai.com/oauth/token") {
-        if (init.body.get("redirect_uri") !== "http://localhost:1455/auth/callback" ||
+        const redirect = process.env.RESULT === "device" ? "https://auth.openai.com/deviceauth/callback" : "http://localhost:1455/auth/callback";
+        if (init.body.get("redirect_uri") !== redirect ||
             init.body.get("code") !== "test-code" || !init.body.get("code_verifier")) throw Error("Invalid Codex exchange");
         if (process.env.RESULT === "expired") return new Response('{"error":"invalid_grant","detail":"test-code"}',{status:400});
         if (process.env.RESULT === "denied") return new Response("test-access",{status:403});
+        if (process.env.RESULT === "region") return Response.json({error:{code:"unsupported_country_region_territory",message:"test-access"}},{status:403});
+        if (process.env.RESULT === "web") return new Response("<!doctype html><html>test-access</html>",{status:403});
+        if (process.env.RESULT === "blocked") return Response.json({error:"access_denied",detail:"test-access"},{status:403});
+        if (process.env.RESULT === "workspace") return Response.json({error:{code:"workspace_disabled"}},{status:403});
         if (process.env.RESULT === "tls") throw new TypeError("fetch failed",{cause:{code:"CERT_HAS_EXPIRED"}});
         const claims = {"https://api.openai.com/auth":{chatgpt_account_id:"test-account"}};
         return Response.json({access_token:"test-access."+Buffer.from(JSON.stringify(claims)).toString("base64url")+".test",
@@ -82,7 +99,7 @@ test("OpenAI browser login persists its installation ID and credential across Pi
     assert.equal((await busy.exit)[0], 1);
     const response = await fetch(callback);
     assert.equal(response.status, 200);
-    await response.text();
+    assert.match(await response.text(), /Authorization callback received/);
     assert.equal((await login.next()).done, true);
     assert.equal((await login.exit)[0], 0);
     const catalog = start("catalog");
@@ -117,9 +134,10 @@ test("OpenAI browser login persists its installation ID and credential across Pi
     assert.equal((await codex.next()).error,"callback_invalid");
     assert.equal((await codex.exit)[0],1);
 
-    // Codex sends a success page before exchanging the code. Only "done"
+    // Codex answers the browser before exchanging the code. Only "done"
     // after persistence means the client is signed in.
-    for (const [result, expected] of [["ok",null],["expired","code_expired"],["denied","token_403"],["tls","token_tls"]]) {
+    for (const [result, expected] of [["ok",null],["expired","code_expired"],["denied","token_403"],["tls","token_tls"],
+        ["region","token_region_403"],["web","token_web_403"],["blocked","token_denied_403"],["workspace","token_workspace_403"]]) {
         const flow = start("login","openai-codex",result);
         assert.match((await flow.next()).choices[0], /browser/i);
         flow.child.stdin.write(JSON.stringify({index:0})+"\n");
@@ -131,13 +149,30 @@ test("OpenAI browser login persists its installation ID and credential across Pi
         back.searchParams.set("code","test-code");
         const page = await fetch(back);
         assert.equal(page.status,200);
-        await page.text();
+        const html = await page.text();
+        assert.match(html,/Authorization callback received/);
+        assert.doesNotMatch(html,/Authentication successful|Signed in to|test-code/);
         assert.deepEqual(await flow.next(), expected ? {error:expected} : {done:true});
         assert.equal((await flow.exit)[0], expected ? 1 : 0);
     }
     const previous = start("catalog");
     assert.equal((await previous.next()).providers.find(p => p.id === "openai-codex").signed, true);
     assert.equal((await previous.exit)[0], 0);
+
+    for (const result of ["disabled","device"]) {
+        const retry = start("login","openai-codex",result);
+        const choice = await retry.next();
+        assert.deepEqual(choice.methods, ["browser","device_code"]);
+        retry.child.stdin.write(JSON.stringify({index:choice.methods.indexOf("device_code")})+"\n");
+        if (result === "disabled") {
+            assert.deepEqual(await retry.next(), {error:"device_unavailable"});
+            assert.equal((await retry.exit)[0], 1);
+        } else {
+            assert.deepEqual(await retry.next(), {url:"https://auth.openai.com/codex/device",code:"ABC-123"});
+            assert.deepEqual(await retry.next(), {done:true});
+            assert.equal((await retry.exit)[0], 0);
+        }
+    }
 
     const logout = start("logout");
     assert.equal((await logout.next()).done, true);

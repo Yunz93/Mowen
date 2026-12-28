@@ -657,9 +657,7 @@ struct ChatWindow: View {
                    failure: store.failures[chat.id], retry: { submit(retry: true) },
                    fork: store.fork, suggest: { submit(suggestion: $0) }, seed: insertStarter, addImage: { importing = true },
                    following: $following.transcriptFollow(for: chat.id) { store.library.selected },
-                   resizeFollowID: resizeFollowID,
-                   changes: chat.project.map { TurnReport.folder(store.installer, project: $0) },
-                   workspaceBusy: workspaceBusy)
+                   resizeFollowID: resizeFollowID)
             .id(chat.id)
     }
 

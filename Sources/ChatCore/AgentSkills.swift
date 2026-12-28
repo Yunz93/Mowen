@@ -7,12 +7,13 @@ package struct AgentSkill: Identifiable, Sendable {
     package let summary: String
     package let source: String
     package let file: URL
+    package let resource: PiResource?
     package var id: String { name.lowercased() }
 
     fileprivate let root: URL
     fileprivate let localDirectory: URL?
 
-    fileprivate init?(file: URL, root: URL, source: String, localDirectory: URL? = nil) {
+    fileprivate init?(file: URL, root: URL, source: String, localDirectory: URL? = nil, resource: PiResource? = nil) {
         guard let prefix = try? Self.prefix(file, root: root) else { return nil }
         let header = Self.header(prefix)
         guard let name = header["name"], !name.isEmpty, name.count <= 128,
@@ -20,6 +21,7 @@ package struct AgentSkill: Identifiable, Sendable {
         self.file = file
         self.root = root
         self.localDirectory = localDirectory
+        self.resource = resource
         self.source = source
         self.name = name
         self.summary = summary
@@ -79,9 +81,9 @@ package extension PiRuntime {
         let roots = paths.map { home.appendingPathComponent($0, isDirectory: true).resolvingSymlinksInPath() }
         var seen = Set<String>()
         var skills: [String: AgentSkill] = [:]
-        func include(_ file: URL, root: URL, source: String, directory: URL? = nil) {
+        func include(_ file: URL, root: URL, source: String, directory: URL? = nil, resource: PiResource? = nil) {
             guard seen.insert(file.path).inserted,
-                  let skill = AgentSkill(file: file, root: root, source: source, localDirectory: directory),
+                  let skill = AgentSkill(file: file, root: root, source: source, localDirectory: directory, resource: resource),
                   skills[skill.id] == nil else { return }
             skills[skill.id] = skill
         }
@@ -103,24 +105,36 @@ package extension PiRuntime {
         }
         let managed = parent.appendingPathComponent("Resources").resolvingSymlinksInPath()
         // A broken package index cannot enable a package or hide local installations.
-        for file in (try? managedSkillFiles(project)) ?? [] {
+        for (file, item) in (try? managedSkillFiles(project)) ?? [] {
             try Task.checkCancellation()
-            include(file, root: managed, source: "Pi")
+            include(file, root: managed, source: "Pi", resource: item)
         }
         return skills.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
-    private func managedSkillFiles(_ project: UUID?) throws -> [URL] {
+    private func managedSkillFiles(_ project: UUID?) throws -> [(URL, PiResource)] {
+        try resources().filter { $0.scope.allows(project) && $0.hasSkills }.flatMap { item in
+            skillFiles(in: item).map { ($0, item) }
+        }
+    }
+
+    internal func skillFiles(in item: PiResource) -> [URL] {
         let root = parent.appendingPathComponent("Resources").resolvingSymlinksInPath()
-        return try resources().filter { $0.scope.allows(project) && $0.hasSkills }.flatMap { item -> [URL] in
-            let base = root.appendingPathComponent(item.id.uuidString).resolvingSymlinksInPath()
-            guard base.deletingLastPathComponent().path == root.path else { return [] }
-            let path = item.relativePath ?? (item.npm ? "node_modules/" + item.name : "")
-            let folder = base.appendingPathComponent(path).resolvingSymlinksInPath()
-            guard folder.path == base.path || folder.path.hasPrefix(base.path + "/") else { return [] }
-            return WorkspaceFiles.paths(at: folder, query: "SKILL.md").filter {
-                !$0.hasDirectoryPath && $0.lastPathComponent == "SKILL.md"
-            }
+        let base = root.appendingPathComponent(item.id.uuidString).resolvingSymlinksInPath()
+        guard item.hasSkills, base.deletingLastPathComponent().path == root.path else { return [] }
+        let path = item.relativePath ?? (item.npm ? "node_modules/" + item.name : "")
+        let folder = base.appendingPathComponent(path).resolvingSymlinksInPath()
+        guard folder.path == base.path || folder.path.hasPrefix(base.path + "/") else { return [] }
+        return WorkspaceFiles.paths(at: folder, query: "SKILL.md").filter {
+            !$0.hasDirectoryPath && $0.lastPathComponent == "SKILL.md"
+        }
+    }
+
+    internal func containsSkill(_ name: String, in item: PiResource) -> Bool {
+        let base = parent.appendingPathComponent("Resources/" + item.id.uuidString)
+        return skillFiles(in: item).contains { file in
+            guard let bytes = try? WorkspaceFiles.data(file, root: base, limit: 128 * 1024) else { return false }
+            return AgentSkill.validDocument(bytes) && AgentSkill.header(bytes)["name"] == name
         }
     }
 
@@ -131,7 +145,8 @@ package extension PiRuntime {
                 throw SetupError("技能已停用或更新。")
             }
         } else {
-            guard try managedSkillFiles(project).contains(skill.file) else { throw SetupError("技能已停用或更新。") }
+            guard try managedSkillFiles(project).contains(where: { $0.0 == skill.file && $0.1.id == skill.resource?.id })
+            else { throw SetupError("技能已停用或更新。") }
         }
         let bytes = try WorkspaceFiles.data(skill.file, root: skill.root, limit: 128 * 1024)
         guard AgentSkill.header(bytes)["name"] == skill.name else { throw SetupError("技能已停用或更新。") }

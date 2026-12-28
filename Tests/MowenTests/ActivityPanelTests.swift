@@ -22,7 +22,7 @@ final class ActivityPanelTests: XCTestCase {
                            input: 900001, output: 100004, cache: 123, tokens: 1000128,
                            requests: 3, unpriced: 1, cost: 1.23456, currency: code)
             }
-            let report = NSHostingController(rootView: UsageReport(rows: rows))
+            let report = NSHostingController(rootView: UsageReport(rows: rows, compact: compact))
             let proposal = CGSize(width: width - 40, height: height - 110)
             XCTAssertLessThanOrEqual(report.sizeThatFits(in: proposal).width, proposal.width + 1)
             let center = ActivityCenter(store: store, compact: compact, close: {})
@@ -75,6 +75,25 @@ extension ActivityPanelTests {
             let size = NSHostingView(rootView: row.frame(width: 290)).fittingSize
             XCTAssertGreaterThanOrEqual(size.height, MiniLayout.menuSize)
             XCTAssertEqual(size.width, 290, accuracy: 1)
+        }
+    }
+}
+
+extension ActivityPanelTests {
+    @MainActor
+    func testUsageChartFitsMiniAndKeepsSmallSharesVisible() {
+        XCTAssertTrue(tokenPercent(0.000001).hasPrefix("<"))
+        XCTAssertTrue(tokenPercent(0.999999).hasPrefix(">"))
+        XCTAssertFalse(tokenPercent(1).hasPrefix(">"))
+        let row = ModelUsage(provider: "openai", model: "example", input: 1_234_567_891,
+                             output: 0, cache: 0, tokens: 1_234_567_891, requests: 1, unpriced: 0, cost: 0)
+        var partial = row
+        partial.tokens += 1
+        for sample in [row, partial] {
+            let view = UsageChart(usage: UsageBreakdown([sample]), compact: true)
+            let fit = NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: 286, height: 160))
+            XCTAssertLessThanOrEqual(fit.width, 287)
+            XCTAssertLessThanOrEqual(fit.height, 140)
         }
     }
 }

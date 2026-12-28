@@ -33,7 +33,15 @@ struct ToolSummary: View {
         command == "[REDACTED]" ? tr("已隐藏可能包含凭据的命令") : command
     }
 
-    private func stepRow(_ step: ToolStep, preview: Bool) -> some View {
+    var summaryTitle: String {
+        let seconds = steps.reduce(0.0) { $0 + Double($1.ms) } / 1000
+        let duration = seconds.formatted(.number.precision(.fractionLength(0...(seconds < 1 ? 3 : 1))))
+        return steps.count == 1
+            ? tr("1 个步骤 · 共 %@ 秒", duration)
+            : tr("%@ 个步骤 · 共 %@ 秒", String(steps.count), duration)
+    }
+
+    private func stepRow(_ step: ToolStep) -> some View {
         let blocked = step.blocked == true
         return HStack(alignment: .firstTextBaseline, spacing: 7) {
             Image(systemName: blocked ? "nosign" : step.failed ? "exclamationmark.circle" : "checkmark")
@@ -43,40 +51,33 @@ struct ToolSummary: View {
                 if let command = step.command {
                     Text(verbatim: Self.commandText(command))
                         .font(.inkCode(compact ? 11 : 12)).foregroundStyle(palette.ink)
-                        .lineLimit(preview ? 1 : nil)
+                        .lineLimit(nil)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                 } else {
                     Text(verbatim: Self.toolName(step.name))
                 }
-                if !preview || step.failed {
-                    HStack(spacing: 6) {
-                        if blocked { Text(tr("未执行")).fontWeight(.medium) }
-                        else if step.failed { Text(tr("失败")).fontWeight(.medium) }
-                        if let approval = step.approval { Text(tr(approval)) }
-                        if !blocked { Text(Self.elapsed(Double(step.ms))).monospacedDigit().fixedSize() }
-                    }.font(.caption)
-                }
+                HStack(spacing: 6) {
+                    if blocked { Text(tr("未执行")).fontWeight(.medium) }
+                    else if step.failed { Text(tr("失败")).fontWeight(.medium) }
+                    if let approval = step.approval { Text(tr(approval)) }
+                    if !blocked { Text(Self.elapsed(Double(step.ms))).monospacedDigit().fixedSize() }
+                }.font(.caption)
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
     var body: some View {
-        let elapsed = Self.elapsed(steps.reduce(0.0) { $0 + Double($1.ms) })
         DisclosureGroup(isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 9) {
                 ForEach(steps.indices, id: \.self) { i in
-                    stepRow(steps[i], preview: false)
+                    stepRow(steps[i])
                 }
             }.padding(.vertical, 5)
         } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(tr("%@ 个工具步骤 · 共%@", String(steps.count), elapsed))
-                if !expanded, let last = steps.last(where: { $0.command != nil }) {
-                    stepRow(last, preview: true)
-                }
-            }
-            .contentShape(Rectangle()).onTapGesture { expanded.toggle() }
+            Text(verbatim: summaryTitle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle()).onTapGesture { expanded.toggle() }
         }
         .font(.callout).foregroundStyle(palette.muted)
     }

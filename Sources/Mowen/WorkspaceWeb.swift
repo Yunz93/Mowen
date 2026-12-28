@@ -4,9 +4,13 @@ import SwiftUI
 import WebKit
 
 struct WebSurface: NSViewRepresentable {
+    @Environment(\.inkPalette) private var palette
     let view: WKWebView
     func makeNSView(context: Context) -> WKWebView { view }
-    func updateNSView(_ nsView: WKWebView, context: Context) {}
+    func updateNSView(_ nsView: WKWebView, context: Context) {
+        let name: NSAppearance.Name = palette.dark ? .darkAqua : .aqua
+        if nsView.appearance?.name != name { nsView.appearance = NSAppearance(named: name) }
+    }
 }
 
 @MainActor
@@ -14,6 +18,7 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate {
     let view: WKWebView
     @Published private(set) var address = ""
     @Published private(set) var loading = false
+    @Published private(set) var hasPage = false
     private var editing = false
     private var active: WKNavigation?
 
@@ -78,6 +83,10 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate {
         } else { decisionHandler(.allow) }
     }
 
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if active === navigation { hasPage = true }
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard active === navigation else { return }
         active = nil
@@ -104,8 +113,10 @@ struct InspectorBrowser: View {
     @ObservedObject var session: BrowserSession
     @Environment(\.inkPalette) private var palette
 
+    @FocusState private var editingAddress: Bool
+
     var body: some View {
-        VStack(spacing: 0) {
+        InspectorWorkspace {
             HStack(spacing: 2) {
                 IconControl(symbol: "chevron.left", title: tr("后退"), size: 26) { session.view.goBack() }
                     .disabled(!session.back)
@@ -118,22 +129,61 @@ struct InspectorBrowser: View {
                         if session.failure != nil { session.navigate() } else { session.view.reload() }
                     }.disabled(session.current == nil)
                 }
-                TextField(tr("输入网址或 localhost:端口"),
-                          text: Binding(get: { session.address }, set: { session.edit($0) }))
-                    .inkField().onSubmit(session.navigate).onExitCommand(perform: session.revert)
+                addressField
                 IconControl(symbol: "arrow.up.right.square", title: tr("用默认浏览器打开"), size: 28) {
                     if let url = session.current { NSWorkspace.shared.open(url) }
                 }.disabled(session.current == nil)
-            }.inspectorBar()
-            if let failure = session.failure {
-                Text(failure).font(.callout).foregroundStyle(.red).padding(10)
             }
-            if session.current != nil {
-                WebSurface(view: session.view)
-            } else {
-                ContentUnavailableView(tr("预览网页"), systemImage: "globe", description: Text(tr("输入网址，按回车打开。")))
-                    .foregroundStyle(palette.muted)
+        } content: {
+            VStack(spacing: 0) {
+                if let failure = session.failure {
+                    Label(failure, systemImage: "exclamationmark.circle")
+                        .font(.callout).foregroundStyle(palette.warning)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                        .background(palette.warning.opacity(0.08))
+                }
+                ZStack {
+                    if session.current != nil {
+                        WebSurface(view: session.view)
+                            .onChange(of: palette, initial: true) {
+                                session.view.underPageBackgroundColor = NSColor(palette.canvas)
+                            }
+                            .opacity(session.hasPage ? 1 : 0)
+                            .allowsHitTesting(session.hasPage)
+                    }
+                    if !session.hasPage {
+                        if session.loading {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Button { editingAddress = true } label: {
+                                VStack(spacing: 7) {
+                                    Image(systemName: "globe").font(.system(size: 24, weight: .medium))
+                                        .foregroundStyle(palette.accent)
+                                        .frame(width: 48, height: 48)
+                                        .background(palette.accent.opacity(0.1), in: Circle())
+                                        .padding(.bottom, 4)
+                                    Text(tr("预览网页")).font(.inkTitle(15)).foregroundStyle(palette.ink)
+                                    Text(tr("输入网址，按回车打开。")).font(.callout).foregroundStyle(palette.muted)
+                                }.contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .background(palette.canvas.opacity(palette.glass ? 0.81 : 1))
         }
+    }
+
+    private var addressField: some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return TextField(tr("输入网址或 localhost:端口"),
+                         text: Binding(get: { session.address }, set: { session.edit($0) }))
+            .textFieldStyle(.plain).font(.callout).foregroundStyle(palette.ink)
+            .focused($editingAddress)
+            .onSubmit(session.navigate).onExitCommand(perform: session.revert)
+            .padding(.horizontal, 10).frame(height: 28)
+            .background(palette.canvas.opacity(palette.glass ? 0.62 : 1), in: shape)
+            .overlay(shape.strokeBorder(editingAddress ? palette.accent.opacity(0.7) : palette.ink.opacity(0.09)))
+            .padding(.horizontal, 2)
     }
 }

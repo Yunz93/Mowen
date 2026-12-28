@@ -9,6 +9,7 @@ struct LocalPiView: View {
     let store: ChatStore
     let compact: Bool
     let close: () -> Void
+    var skillSource: String? = nil
     @State var source = LocalPi.standard
     @AppStorage("MowenPiImportFolder") private var lastFolder = ""
     @AppStorage("MowenPiImportSelection") private var lastSelection = Data()
@@ -83,7 +84,8 @@ struct LocalPiView: View {
             if work != nil {
                 ProgressView(value: Double(progress), total: Double(max(1, selected.count)))
             }
-            Text(status.isEmpty ? tr("仅复制到墨问，保留冲突项。历史仅同步当前分支的文字问答。") : status)
+            Text(status.isEmpty ? (skillSource == nil ? tr("仅复制到墨问，保留冲突项。历史仅同步当前分支的文字问答。") :
+                tr("只同步所选技能，保留本地 Pi 原文件。")) : status)
                 .font(.caption).foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
             HStack {
                 if store.busy { Text(tr("请等待任务结束。")).font(.caption) }
@@ -168,11 +170,14 @@ struct LocalPiView: View {
         }
         initial = false
         let input = source
-        let task = Task.detached(priority: .userInitiated) { try input.scan() }
+        let task = Task.detached(priority: .userInitiated) { [skillSource] in try input.scan(skillSource: skillSource) }
         let result = await withTaskCancellationHandler(operation: { try? await task.value }, onCancel: { task.cancel() })
         guard !Task.isCancelled else { return }
         index = result ?? .init()
-        if let choices = try? JSONDecoder().decode(Set<String>.self, from: lastSelection) {
+        if skillSource != nil {
+            selected = Set(index.items.map(\.id))
+            expanded = [.skill]
+        } else if let choices = try? JSONDecoder().decode(Set<String>.self, from: lastSelection) {
             selected = Set(index.items.filter { choices.contains(input.identity($0)) }.map(\.id))
         }
         if index.skipped > 0 { status = tr("已跳过 %@ 项不兼容或无法读取的内容。", String(index.skipped)) }
@@ -184,8 +189,10 @@ struct LocalPiView: View {
         let items = retry ?? selection
         retryKeys = []
         let importer = LocalPiSync(source, store: store, storage: storage)
-        lastFolder = source.root == LocalPi.standard.root ? "" : source.root.path
-        lastSelection = (try? JSONEncoder().encode(selection.map(source.identity))) ?? Data()
+        if skillSource == nil {
+            lastFolder = source.root == LocalPi.standard.root ? "" : source.root.path
+            lastSelection = (try? JSONEncoder().encode(selection.map(source.identity))) ?? Data()
+        }
         progress = 0
         if retry == nil { reports = [:] }
         work = Task {

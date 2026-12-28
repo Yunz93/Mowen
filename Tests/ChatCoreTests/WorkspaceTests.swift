@@ -213,7 +213,7 @@ final class WorkspaceTests: XCTestCase {
         }
         let remote = try scratch()
         _ = try fixtureGit(["init", "--quiet", "--bare", remote.path])
-        _ = try fixtureGit(["remote", "add", "origin", remote.path])
+        try git.setOrigin(remote.path, expected: XCTUnwrap(git.summary()).origin)
         let file = root.appendingPathComponent("行程 [1].md")
         try Data("day one\n".utf8).write(to: file)
         let status = try XCTUnwrap(git.summary())

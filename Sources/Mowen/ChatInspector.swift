@@ -2,6 +2,40 @@
 import SwiftUI
 import ChatCore
 
+/// Keep WebKit views mounted while the window changes its material.
+struct InspectorWorkspace<Tools: View, Content: View>: View {
+    @Environment(\.inkPalette) private var palette
+    @ViewBuilder let tools: () -> Tools
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        let radius = InkLayout.panelRadius
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        VStack(spacing: 10) {
+            tools()
+                .foregroundStyle(palette.muted)
+                .padding(.horizontal, 6)
+                .frame(maxWidth: .infinity, minHeight: 40)
+                .background {
+                    if palette.glass {
+                        GlassPlate(radius: 18)
+                    } else {
+                        shape.fill(palette.paper).overlay(shape.strokeBorder(palette.rule))
+                    }
+                }
+            content()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipShape(shape)
+                .overlay {
+                    if palette.glass { GlassRim(radius: radius) }
+                    else { shape.strokeBorder(palette.rule).allowsHitTesting(false) }
+                }
+        }
+        .padding(10)
+        .tint(palette.accent)
+    }
+}
+
 enum InspectorTab: String, CaseIterable {
     case files = "文件", git = "Git", terminal = "终端", browser = "浏览器", resources = "资源"
 
@@ -239,7 +273,7 @@ struct ChatInspector: View {
         case .git: InspectorGit(git: WorkspaceGit(root: root), revision: revision, review: context.review, insert: insert)
         case .terminal: TerminalPanel(tabs: sessions.terminal(chat.id, root: root))
         case .resources:
-            InspectorResources(root: root, draft: context.rules, installer: store.installer, prompts: store.prompts,
+            InspectorResources(root: root, draft: context.rules, store: store, prompts: store.prompts,
                                project: chat.project, projects: store.library.projects,
                                panelPresented: panelPresented, chatOnly: chat.mode == .chat,
                                manage: manage, attach: attach, insert: insert)

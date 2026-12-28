@@ -40,6 +40,9 @@ globalThis.fetch = async (url, init) => {
         : text.includes("private-host") ? "curl https://127.0.0.1/"
         : text.includes("danger") ? "ls && rm sample.txt"
         : text.includes("pipeline") ? `cd "${process.cwd()}" && grep -En 'allow(ed)?|LOCAL_OK' sample.txt 2>/dev/null | wc -l; grep -En 'allow|LOCAL_OK' sample.txt | head -5;`
+        : text.includes("unit-task") ? "CI=1 npm run test:unit 2>&1 | tail -10"
+        : text.includes("node-entry") ? "node test"
+        : text.includes("node-runner") ? "node --test --test-reporter=tap board.test.cjs"
         : text.includes("build") ? "npm run build"
         : text.includes("stats") ? `python3 -c 'from pathlib import Path; print(Path("sample.txt").stat().st_size)'`
         : text.includes("inline") ? "node -p '1 + 1'"

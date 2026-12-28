@@ -59,6 +59,7 @@ export function sandboxLaunch(directory, temp, agent, command, readOnly = false)
             ...variables, PI_ROOT:piRoot, AGENT_ROOT:physical(agent), PROFILE:profile(readOnly) + ancestors, SCRIPT:command,
             ...(readOnly ? {GIT_CONFIG_COUNT:"2", GIT_CONFIG_KEY_0:"core.fsmonitor", GIT_CONFIG_VALUE_0:"false",
                 GIT_CONFIG_KEY_1:"core.hooksPath", GIT_CONFIG_VALUE_1:"/dev/null", GIT_PAGER:"cat"} : {}),
+            npm_config_offline:"true", npm_config_yes:"false", npm_config_update_notifier:"false",
             GIT_OPTIONAL_LOCKS:"0", GIT_TERMINAL_PROMPT:"0"}
     };
 }

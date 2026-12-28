@@ -38,6 +38,17 @@ final class DialogTests: XCTestCase {
     }
 
     @MainActor
+    func testRemoteEditorFitsLongRepositoryAndURL() {
+        let component = String(repeating: "project-name-", count: 40)
+        let git = WorkspaceGit(root: URL(fileURLWithPath: "/tmp/" + component))
+        let address = "https://example.invalid/" + component
+        let origin = GitOrigin(config: "remote.origin.url\n" + address + "\0", push: address)
+        let host = NSHostingView(rootView: GitOriginEditor(git: git, origin: origin))
+        XCTAssertEqual(host.fittingSize.width, 454, accuracy: 1)
+        XCTAssertLessThanOrEqual(host.fittingSize.height, 450)
+    }
+
+    @MainActor
     func testLongGitDetailsStayInsideShortWindow() {
         func measure(_ text: String) -> CGSize {
             let root = URL(fileURLWithPath: "/tmp/五子棋")

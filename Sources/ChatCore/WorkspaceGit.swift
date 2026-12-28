@@ -48,7 +48,8 @@ package struct GitChange: Identifiable, Equatable, Sendable {
 package struct GitSummary: Equatable, Sendable {
     package let branch: String
     package var displayBranch: String { branch.isEmpty ? tr("分离的 HEAD") : branch }
-    package let remote: String
+    package let origin: GitOrigin
+    package var remote: String { origin.address }
     package let changes: [GitChange]
     fileprivate let head: String
     fileprivate let indexDiff: String
@@ -140,20 +141,27 @@ package struct WorkspaceGit: Sendable {
             }
         }
         let branch = try run(["branch", "--show-current"]).trimmingCharacters(in: .newlines)
-        let raw = (try? run(["remote", "get-url", "origin"]))?.trimmingCharacters(in: .newlines) ?? ""
-        var remote = raw
-        if raw.contains("://"), var url = URLComponents(string: raw) {
-            url.user = nil
-            url.password = nil
-            url.query = nil
-            url.fragment = nil
-            remote = url.string ?? ""
-        }
         let head = try run(["rev-parse", "--verify", "--quiet", "HEAD"], accepting: [0, 1])
         let indexDiff = try run(["diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "-z"])
         let stamps = try changes.map { try WorktreeStamp(root.appendingPathComponent($0.path)) }
-        return GitSummary(branch: branch, remote: remote,
+        return GitSummary(branch: branch, origin: try origin(),
                           changes: changes, head: head, indexDiff: indexDiff, stamps: stamps)
+    }
+
+    // Edit the configured URL, but confirm pushes against Git's resolved destinations.
+    private func origin() throws -> GitOrigin {
+        let config = try run(["config", "--null", "--get-regexp", #"^remote\.origin\.(url|pushurl)$"#], accepting: [0, 1])
+        let push = config.isEmpty ? "" : try run(["remote", "get-url", "--push", "--all", "origin"])
+        return GitOrigin(config: config, push: push)
+    }
+
+    package func setOrigin(_ input: String, expected: GitOrigin) throws {
+        let url = try GitOrigin.validate(input)
+        let exists = try run(["remote"]).split(separator: "\n").contains("origin")
+        guard FileManager.default.fileExists(atPath: root.appendingPathComponent(".git").path),
+              try origin() == expected else { throw SetupError("远端配置已变化，请关闭窗口并刷新后重试。") }
+        guard !expected.multiple else { throw SetupError("origin 配置了多个地址，请在终端修改。") }
+        _ = try run(["remote", exists ? "set-url" : "add", "origin", url])
     }
 
     package func diff(_ change: GitChange) throws -> [GitDiff] {

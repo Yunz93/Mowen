@@ -43,6 +43,7 @@ bash scripts/bundle-notices.sh "$resources"
 cp -R Sources/Mowen/TerminalKit "$resources/"
 cp -R Sources/ChatCore/Localization/*.lproj "$resources/"
 bash scripts/prepare-pi.sh "$resources/Pi" "${1:-}"
+"$resources/Pi/bin/node" scripts/pi-login-page.mjs "$resources/Pi"
 cp Sources/ChatCore/Brand/*.png "$resources/Brand/"
 defaultIcon="$resources/Brand/IconClayLight.png"
 for size in 16 32 128 256 512; do

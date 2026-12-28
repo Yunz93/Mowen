@@ -19,6 +19,44 @@ final class TerminalThemeTests: XCTestCase {
         }
     }
 
+    func testGlassChangesOnlyTheSurfaceAndRestoresOpaqueContrastWhenReduced() throws {
+        for scheme in [ColorScheme.light, .dark] {
+            for accent in InkAccent.allCases {
+                let solid = Palette(scheme, accent: accent, glass: false)
+                let glass = Palette(scheme, accent: accent, glass: true)
+                let reduced = Palette(scheme, accent: accent, glass: true, reduceTransparency: true)
+                XCTAssertEqual(solid, reduced)
+                XCTAssertNotEqual(solid, glass)
+                let canvas = try XCTUnwrap(solid.terminalTheme["background"])
+                XCTAssertLessThan(glass.terminalOpacity, 1)
+                XCTAssertEqual(reduced.terminalOpacity, 1)
+                XCTAssertEqual(glass.terminalTheme["background"], canvas)
+                XCTAssertEqual(glass.terminalTheme["cursorAccent"], canvas)
+                for key in ["cursor", "foreground", "selectionBackground", "green", "blue"] {
+                    XCTAssertEqual(glass.terminalTheme[key], solid.terminalTheme[key])
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testBrowserFitsNarrowInspectorWhileEditingOrShowingAnError() {
+        let session = BrowserSession()
+        session.edit("file:///not-allowed")
+        session.navigate()
+        XCTAssertNotNil(session.failure)
+        for glass in [true, false] {
+            let palette = Palette(.dark, accent: .ocean, glass: glass)
+            let panel = InspectorBrowser(session: session).environment(\.inkPalette, palette)
+            let controller = NSHostingController(rootView: panel)
+            let size = controller.sizeThatFits(in: CGSize(width: 340, height: 360))
+            XCTAssertLessThanOrEqual(size.width, 340)
+            XCTAssertLessThanOrEqual(size.height, 360)
+            XCTAssertEqual(session.address, "file:///not-allowed")
+            XCTAssertFalse(session.hasPage)
+        }
+    }
+
     func testCursorAndSelectionFollowAllAccents() throws {
         for scheme in [ColorScheme.light, .dark] {
             let themes = InkAccent.allCases.map { Palette(scheme, accent: $0, glass: false).terminalTheme }

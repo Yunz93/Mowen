@@ -50,7 +50,7 @@ package struct PackageInfo: Codable, Identifiable {
     }
 }
 
-package struct PiResource: Codable, Identifiable {
+package struct PiResource: Codable, Identifiable, Equatable, Sendable {
     package let id: UUID
     package let name: String
     package let version: String
@@ -128,7 +128,8 @@ extension PiRuntime {
     }
 
     // Immutable copies: a failed install never changes the index used by the agent.
-    package func add(local: URL? = nil, npm: PackageInfo? = nil, git: String? = nil, replacing old: PiResource? = nil) async throws {
+    package func add(local: URL? = nil, npm: PackageInfo? = nil, git: String? = nil,
+                     replacing old: PiResource? = nil, requiredSkill: String? = nil) async throws {
         let fm = FileManager.default
         let id = UUID()
         let base = parent.appendingPathComponent("Resources").appendingPathComponent(id.uuidString)
@@ -141,12 +142,13 @@ extension PiRuntime {
             guard skill || ["js","ts"].contains(local.pathExtension) else {
                 throw SetupError("请选择 SKILL.md 或单文件 JS / TS 插件。")
             }
-            let contents = try Data(contentsOf: local)
-            guard !contents.isEmpty, contents.count <= 2_000_000, let text = String(data: contents, encoding: .utf8) else {
+            let contents = try skill ? WorkspaceFiles.data(local, root: local.deletingLastPathComponent(), limit: 128 * 1024)
+                                     : Data(contentsOf: local)
+            guard !contents.isEmpty, contents.count <= 2_000_000, String(data: contents, encoding: .utf8) != nil else {
                 throw SetupError("请检查资源编码与大小。")
             }
             let name = skill ? local.deletingLastPathComponent().lastPathComponent : local.lastPathComponent
-            if skill && (!text.contains("description:") || !text.contains("name:")) {
+            if skill && !AgentSkill.validDocument(contents) {
                 throw SetupError("技能缺少 name 或 description。")
             }
             guard !["",".","..","/"].contains(name) else { throw SetupError("资源名称无效。") }
@@ -184,10 +186,13 @@ extension PiRuntime {
         }
         // User code must be authorized after installation or a change of executable bytes.
         if item.hasPlugin { item.enabled = false }
+        if let requiredSkill, !containsSkill(requiredSkill, in: item) {
+            throw SetupError("新版缺少所选技能，已保留原版本。")
+        }
         try Task.checkCancellation()
         var list = try resources()
         if let old {
-            guard let i = list.firstIndex(where: { $0.id == old.id }), old.name == item.name else {
+            guard let i = list.firstIndex(of: old), old.name == item.name else {
                 throw SetupError("资源已变动，请重新打开设置。")
             }
             item.projectIDs = list[i].projectIDs
@@ -200,17 +205,18 @@ extension PiRuntime {
         committed = true
     }
 
-    package func refresh(_ item: PiResource) async throws {
+    package func refresh(_ item: PiResource, requiredSkill: String? = nil) async throws {
+        guard item.piSource == nil, try resources().contains(item) else { throw SetupError("资源已变动，请刷新。") }
         if item.git == true {
-            try await add(git: item.source, replacing: item)
+            try await add(git: item.source, replacing: item, requiredSkill: requiredSkill)
         } else if item.npm {
             let info = try await PackageInfo.latest(item.name)
             guard info.version.compare(item.version, options: .numeric) == .orderedDescending else {
                 throw SetupError("已是最新版本。")
             }
-            try await add(npm: info, replacing: item)
+            try await add(npm: info, replacing: item, requiredSkill: requiredSkill)
         } else {
-            try await add(local: URL(fileURLWithPath: item.source), replacing: item)
+            try await add(local: URL(fileURLWithPath: item.source), replacing: item, requiredSkill: requiredSkill)
         }
     }
 }

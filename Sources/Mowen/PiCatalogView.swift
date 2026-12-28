@@ -30,6 +30,7 @@ struct PiCatalogView: View {
     @State private var status = ""
     @State private var task: Task<Void, Never>?
     @State private var login: Process?
+    @State private var offerDeviceLogin = false
     @State private var pipe: Pipe?
     @State private var link: URL?
     @State private var code = ""
@@ -45,7 +46,25 @@ struct PiCatalogView: View {
     struct LoginEvent: Decodable {
         let url, code, prompt, error: String?
         let choices: [String]?
+        let methods: [String]?
         let done: Bool?
+
+        var deviceIndex: Int? {
+            guard let methods, methods.count == choices?.count else { return nil }
+            return methods.firstIndex(of: "device_code")
+        }
+
+        func canRetryWithDevice(provider: String, usedDevice: Bool) -> Bool {
+            provider == "openai-codex" && !usedDevice && (error == "token_403" || error == "token_web_403")
+        }
+
+        func choiceLabel(_ index: Int) -> String {
+            if let methods, methods.indices.contains(index) {
+                if methods[index] == "browser" { return tr("浏览器登录") }
+                if methods[index] == "device_code" { return tr("设备码登录") }
+            }
+            return choices?[index] ?? ""
+        }
 
         var failureMessage: String? {
             guard let error else { return nil }
@@ -55,7 +74,12 @@ struct PiCatalogView: View {
             case "code_expired": return tr("授权码已失效，请重新登录并使用新打开的页面。")
             case "token_400": return tr("授权请求无效（400），请重新登录。")
             case "token_401": return tr("服务商拒绝授权（401），请检查账号后重新登录。")
-            case "token_403": return tr("服务商拒绝访问（403），请检查账号权限和网络。")
+            case "token_403": return tr("换取登录令牌时收到 403，未能确定拒绝原因。")
+            case "token_web_403": return tr("换取令牌时返回了拦截网页（403）。请检查网络或系统代理。")
+            case "token_region_403": return tr("OpenAI 不支持当前请求所在的国家或地区（403）。")
+            case "token_denied_403": return tr("OpenAI 拒绝了授权（403）。请确认账号有权使用该服务。")
+            case "token_workspace_403": return tr("工作区或组织已停用（403）。请联系管理员。")
+            case "device_unavailable": return tr("设备码登录不可用。请检查 ChatGPT 安全设置或工作区权限。")
             case "token_407": return tr("代理要求认证（407），请检查系统代理设置。")
             case "token_429": return tr("登录请求过多（429），请稍后重试。")
             case "token_server": return tr("授权服务暂时异常（5xx），请稍后重试。")
@@ -154,7 +178,11 @@ struct PiCatalogView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if !status.isEmpty { Text(status).font(.callout).lineLimit(2).help(status) }
+            if !status.isEmpty { Text(status).font(.callout).lineLimit(3).help(status) }
+            if offerDeviceLogin && provider == "openai-codex" && method == .oauth {
+                Button(tr("改用设备码登录")) { signIn(provider, retryWithDevice: true) }
+                    .buttonStyle(.link).disabled(store.busy || task != nil)
+            }
         }
         .padding(InkLayout.panelInset(compact))
         .frame(width: compact ? ChatLayout.compactWidth : ChatLayout.panelWidth,
@@ -328,6 +356,7 @@ struct PiCatalogView: View {
 
     private func invalidate() {
         directory.reset()
+        offerDeviceLogin = false
         search = ""
         status = ""
         key = ""
@@ -510,12 +539,15 @@ struct PiCatalogView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if let link { Link(tr("在浏览器中继续登录 ↗"), destination: link) }
-                if !code.isEmpty { Text(tr("设备码 ") + code).textSelection(.enabled) }
+                if !code.isEmpty {
+                    Text(tr("设备码 ") + code).textSelection(.enabled)
+                    Text(tr("仅在官方登录页面输入设备码，请勿分享。")).font(.callout)
+                }
                 if let prompt {
-                    Text(verbatim: prompt.prompt ?? "")
+                    Text(verbatim: prompt.deviceIndex == nil ? prompt.prompt ?? "" : tr("选择 Codex 登录方式"))
                     if let choices = prompt.choices {
                         ForEach(choices.indices, id: \.self) { i in
-                            Button(choices[i]) { respond(["index":i]) }
+                            Button(prompt.choiceLabel(i)) { respond(["index":i]) }
                         }
                     } else {
                         SecureField(tr("粘贴服务商返回的内容"), text: $answer)
@@ -540,7 +572,9 @@ struct PiCatalogView: View {
         if login?.isRunning == true { login?.terminate() }
     }
 
-    private func signIn(_ id: String) {
+    private func signIn(_ id: String, retryWithDevice: Bool = false) {
+        guard task == nil else { return }
+        offerDeviceLogin = false
         status = tr("正在等待服务商授权…")
         task = Task {
             defer {
@@ -556,11 +590,14 @@ struct PiCatalogView: View {
                 try p.run()
                 login = p
                 pipe = input
+                var selectDevice = retryWithDevice
+                var usedDevice = false
                 for try await line in output.fileHandleForReading.bytes.lines {
                     try Task.checkCancellation()
                     let event = try JSONDecoder().decode(LoginEvent.self, from: Data(line.utf8))
                     if let message = event.failureMessage {
                         status = message
+                        offerDeviceLogin = event.canRetryWithDevice(provider: id, usedDevice: usedDevice)
                         return
                     }
                     if event.done == true {
@@ -571,11 +608,18 @@ struct PiCatalogView: View {
                     if let url = event.link {
                         link = url
                         code = event.code ?? ""
+                        usedDevice = !code.isEmpty
                         if let loginURL = event.browserLogin(for: id), !NSWorkspace.shared.open(loginURL) {
                             status = tr("未能打开默认浏览器，请点击登录链接继续。")
                         }
                     }
-                    if event.prompt != nil { prompt = event }
+                    if event.prompt != nil {
+                        if selectDevice, id == "openai-codex", let index = event.deviceIndex {
+                            selectDevice = false
+                            usedDevice = true
+                            respond(["index": index])
+                        } else { prompt = event }
+                    }
                 }
             } catch { if login?.isRunning == true { login?.terminate() } }
             status = Task.isCancelled ? tr("登录已取消。") : tr("登录失败，请重试。")

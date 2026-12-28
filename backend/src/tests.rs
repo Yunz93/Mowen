@@ -1300,7 +1300,7 @@ fn real_pi_trusted_project_and_independent_review() {
     assert!(!folder.join("review.json").exists());
     fs::write(
         folder.join("package.json"),
-        r#"{"scripts":{"build":"cat sample.txt > artifact.txt"}}"#,
+        r#"{"scripts":{"build":"cat sample.txt > artifact.txt","test:unit":"node test.js"}}"#,
     )
     .unwrap();
     let id = app.library.selected;
@@ -1343,6 +1343,29 @@ fn real_pi_trusted_project_and_independent_review() {
         fs::read_to_string(folder.join("artifact.txt")).unwrap(),
         "allowed"
     );
+    fs::write(
+        folder.join("test.js"),
+        r#"require("node:fs").writeFileSync("node-result.txt", "entry")"#,
+    )
+    .unwrap();
+    fs::write(
+        folder.join("board.test.cjs"),
+        r#"require("node:test")("board", () => require("node:fs").appendFileSync("node-result.txt", "-runner"))"#,
+    )
+    .unwrap();
+    assert_eq!(turn(&mut app, "request-bash unit-task"), "项目沙箱");
+    assert_eq!(
+        fs::read_to_string(folder.join("node-result.txt")).unwrap(),
+        "entry"
+    );
+    fs::remove_file(folder.join("node-result.txt")).unwrap();
+    assert_eq!(turn(&mut app, "request-bash node-entry"), "项目沙箱");
+    assert_eq!(turn(&mut app, "request-bash node-runner"), "项目沙箱");
+    assert_eq!(
+        fs::read_to_string(folder.join("node-result.txt")).unwrap(),
+        "entry-runner"
+    );
+    assert!(!folder.join("review.json").exists());
     app.execute(Command::Policy {
         policy: model::ApprovalPolicy::Request,
     })
@@ -1350,6 +1373,7 @@ fn real_pi_trusted_project_and_independent_review() {
     assert_eq!(turn(&mut app, "request-write"), "项目已信任");
     assert_eq!(turn(&mut app, "request-bash pipeline"), "项目沙箱");
     assert_eq!(turn(&mut app, "request-bash build"), "项目沙箱");
+    assert_eq!(turn(&mut app, "request-bash node-entry"), "项目沙箱");
     assert_eq!(turn(&mut app, "request-bash inline"), "manual");
     assert_eq!(turn(&mut app, "request-bash review"), "manual");
     assert_eq!(turn(&mut app, "request-bash external"), "manual");
@@ -1405,7 +1429,9 @@ fn real_pi_trusted_project_and_independent_review() {
     })
     .unwrap();
     assert_eq!(turn(&mut app, "request-bash pipeline"), "项目沙箱");
-    assert_eq!(turn(&mut app, "request-bash build"), "manual");
+    assert_eq!(turn(&mut app, "request-bash build"), "项目沙箱");
+    assert_eq!(turn(&mut app, "request-bash unit-task"), "项目沙箱");
+    assert_eq!(turn(&mut app, "request-bash inline"), "manual");
     assert_eq!(turn(&mut app, "request-bash danger"), "manual");
     app.execute(Command::Policy {
         policy: model::ApprovalPolicy::Always,
@@ -1413,6 +1439,7 @@ fn real_pi_trusted_project_and_independent_review() {
     .unwrap();
     assert_eq!(turn(&mut app, "request-read"), "项目已信任");
     assert_eq!(turn(&mut app, "request-bash"), "manual");
+    assert_eq!(turn(&mut app, "request-bash unit-task"), "manual");
     app.execute(Command::TrustProject {
         id: project,
         trusted: false,
@@ -1423,6 +1450,8 @@ fn real_pi_trusted_project_and_independent_review() {
         policy: model::ApprovalPolicy::Request,
     })
     .unwrap();
+    assert_eq!(turn(&mut app, "request-bash unit-task"), "manual");
+    assert_eq!(turn(&mut app, "request-bash node-entry"), "manual");
     assert_eq!(turn(&mut app, "request-write"), "manual");
     app.execute(Command::Policy {
         policy: model::ApprovalPolicy::Ai,

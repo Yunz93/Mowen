@@ -61,6 +61,7 @@ package struct PiRuntime {
             "npm_config_cache": parent.appendingPathComponent("NpmCache").path,
             "GIT_TERMINAL_PROMPT": "0", "GIT_ALLOW_PROTOCOL": "https"]
         if ["openai-codex", "openai"].contains(value), operation == "login" || (operation == "available" && oauth) {
+            if operation == "login" { p.environment?["MOWEN_LOGIN_LANGUAGE"] = LanguageSettings.shared.resolved.rawValue }
             p.environment?["NODE_USE_SYSTEM_CA"] = "1"
             if let proxy = OpenAINetwork.routes()[OpenAINetwork.auth] {
                 p.environment?["NODE_USE_ENV_PROXY"] = "1"

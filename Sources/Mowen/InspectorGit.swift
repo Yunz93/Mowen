@@ -9,6 +9,7 @@ struct InspectorGit: View {
     let insert: (String) -> Void
     @Environment(\.inkPalette) private var palette
     @State private var pending: WorkspaceGit.Action?
+    @State private var editingOrigin = false
     @State private var needsRefresh = false
     @State private var parent: URL?
     @State private var useParent = false
@@ -38,11 +39,10 @@ struct InspectorGit: View {
                 if let error = review.error { Text(error).font(.callout).foregroundStyle(.red) }
                 ReviewPanel(review: review, insert: insert)
                 if let summary {
-                    Text(summary.remote.isEmpty ? tr("尚未设置 origin") : summary.remote)
-                        .font(.caption).foregroundStyle(palette.muted).textSelection(.enabled)
+                    remoteRow(summary.origin)
                     if summary.changes.isEmpty {
                         Label(tr("工作区干净"), systemImage: "checkmark.circle").foregroundStyle(palette.muted)
-                        if !summary.remote.isEmpty { Button(tr("推送…")) { pending = .push } }
+                        if !summary.origin.pushAddresses.isEmpty { Button(tr("推送…")) { pending = .push } }
                     } else {
                         HStack {
                             Text(tr("未提交 · %@", String(summary.changes.count))).font(.inkTitle(13))
@@ -97,7 +97,7 @@ struct InspectorGit: View {
                         TextField(tr("提交说明"), text: $review.message, axis: .vertical).lineLimit(2...5).inkField()
                         HStack {
                             Button(tr("提交…")) { pending = .commit(review.message, push: false) }.buttonStyle(.borderedProminent)
-                            if !summary.remote.isEmpty {
+                            if !summary.origin.pushAddresses.isEmpty {
                                 Button(tr("提交并推送…")) { pending = .commit(review.message, push: true) }
                             }
                         }.disabled(count == 0 || conflicts || review.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -120,6 +120,14 @@ struct InspectorGit: View {
             refreshIfReady()
         }
         .onChange(of: review.busy || pending != nil) { refreshIfReady() }
+        .inkSheet(isPresented: $editingOrigin, onDismiss: {
+            needsRefresh = true
+            refreshIfReady()
+        }) {
+            if let summary {
+                GitOriginEditor(git: git, origin: summary.origin)
+            }
+        }
         .inkSheet(isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
             if let action = pending {
                 GitConfirmation(action: action, root: git.root, summary: summary) {
@@ -130,9 +138,36 @@ struct InspectorGit: View {
         }
     }
 
+    private func remoteRow(_ origin: GitOrigin) -> some View {
+        Button { editingOrigin = true } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "network").foregroundStyle(palette.accent)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("origin").font(.inkCode(12))
+                    Text(verbatim: origin.address.isEmpty ? tr("设置远端地址") : origin.address)
+                        .font(.caption).foregroundStyle(origin.address.isEmpty ? palette.accent : palette.muted)
+                        .lineLimit(1).truncationMode(.middle)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: origin.address.isEmpty ? "plus" : "pencil").foregroundStyle(palette.muted)
+            }.padding(10).inkSurface(10).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            if !origin.address.isEmpty {
+                Button(tr("复制远端地址")) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(origin.address, forType: .string)
+                }
+            }
+        }
+        .help(origin.address.isEmpty ? tr("设置远端地址") : origin.address)
+        .accessibilityHint(tr("设置远端地址"))
+    }
+
     // A confirmation must continue to refer to the exact summary the user saw.
     private func refreshIfReady() {
-        guard needsRefresh, !review.busy, pending == nil else { return }
+        guard needsRefresh, !review.busy, pending == nil, !editingOrigin else { return }
         needsRefresh = false
         refresh()
     }
@@ -192,7 +227,11 @@ struct GitConfirmation: View {
                 detail("folder", root.path)
                 if let summary {
                     detail("arrow.triangle.branch", summary.displayBranch)
-                    if prompt.push { detail("network", summary.remote) }
+                    if prompt.push {
+                        ForEach(summary.origin.pushAddresses.indices, id: \.self) { index in
+                            detail("network", summary.origin.pushAddresses[index])
+                        }
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

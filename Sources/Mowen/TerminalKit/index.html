@@ -4,8 +4,10 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'">
 <link rel="stylesheet" href="xterm.css">
 <style>
-html,body{margin:0;height:100%;overflow:hidden}
-#term{box-sizing:border-box;height:100%;padding:10px 6px 6px 14px;opacity:0}
+html,body{margin:0;height:100%;overflow:hidden;background:transparent}
+#term{box-sizing:border-box;height:100%;padding:12px 6px 10px 12px;opacity:0}
+#term .xterm-viewport{background-color:var(--terminal-paper)}
+#term .composition-view{background:var(--terminal-paper);color:var(--terminal-ink)}
 </style>
 <div id="term"></div>
 <script src="xterm.js"></script>

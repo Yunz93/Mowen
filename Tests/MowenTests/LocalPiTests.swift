@@ -269,6 +269,19 @@ final class LocalPiTests: XCTestCase {
         XCTAssertTrue(try store.installer.skillReference(copy).text.hasSuffix("Second"))
     }
 
+    func testSkillOnlyScanMatchesOriginalPathAndSkipsCredentialsAndHistory() throws {
+        let text = "---\nname: plan\ndescription: Plan\n---\nDraft"
+        try write(text, "skills/plan/SKILL.md")
+        try write(text, "skills/other/SKILL.md")
+        try write("bad JSON", "auth.json")
+        try write("invalid", "sessions/invalid.jsonl")
+        let item = LocalPi.Item(kind: .skill, name: "plan", path: "skills/plan/SKILL.md")
+        let index = try source.scan(skillSource: source.identity(item))
+        XCTAssertEqual(index.items.map(\.id), [item.id])
+        XCTAssertEqual(index.skipped, 0)
+        XCTAssertTrue(try source.scan(skillSource: "other").items.isEmpty)
+    }
+
     func testIncompleteHistoryDoesNotBecomeAnAnswerOrLeakIntoTheNextTurn() throws {
         let path = "sessions/stock.jsonl"
         let header = #"{"type":"session","id":"stock"}"#

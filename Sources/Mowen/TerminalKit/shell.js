@@ -8,10 +8,14 @@ const fit = new FitAddon.FitAddon();
 terminal.loadAddon(fit);
 const element = document.getElementById('term');
 terminal.open(element);
-window.applyTheme = (theme, dark) => {
+window.applyTheme = (theme, dark, glass) => {
+    // Keep colored text legible when the native view is translucent.
+    terminal.options.minimumContrastRatio = glass ? 6 : 4.5;
+    document.documentElement.style.backgroundColor = theme.background;
     terminal.options.theme = theme;
     document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
-    document.documentElement.style.backgroundColor = theme.background;
+    element.style.setProperty('--terminal-paper', theme.cursorAccent);
+    element.style.setProperty('--terminal-ink', theme.foreground);
     element.style.opacity = '1';
 };
 const post = data => window.webkit.messageHandlers.shell.postMessage(data);

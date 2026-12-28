@@ -166,17 +166,18 @@ function guard(pi, policy, mode, context) {
         if (localShell() && inspectionCommand(cwd, event.input))
             return approved(context.project ? "项目沙箱" : "低风险读取", false, true);
         let reason = "", outside = !!shell;
-        if (workspacePolicy(policy)) {
+        const trustedShell = shell && context.project && !!context.identity;
+        if (workspacePolicy(policy) || (policy === "risk" && trustedShell)) {
             const classify = () => {
                 if (!shell) {
                     if (event.toolName === "bash") return "ask";
                     return local() ? "review" : "ask";
                 }
                 if (!context.project || !localShell()) return "ask";
-                return projectCommand(cwd,event.input,policy === "ai" && !!context.identity);
+                return projectCommand(cwd,event.input,trustedShell,policy === "ai");
             };
             const action = classify();
-            outside = shell && action === "ask";
+            outside = shell && (action === "ask" || policy === "risk");
             if (action === "inspect") return approved("项目沙箱", false, true);
             if (action === "sandbox") return approved("项目沙箱");
             if (action === "review" && policy === "ai") {

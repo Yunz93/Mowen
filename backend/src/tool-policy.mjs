@@ -124,26 +124,131 @@ export function inspectionCommand(base, {command, cwd}) {
     return commandWords(command)?.every(args => inspection(base, args)) ?? false;
 }
 
-function projectTask([tool, ...args]) {
+// "node test" runs a project entry point; "node --test" uses Node's runner.
+// Neither is a read-only inspection. Never grant arbitrary Node flags, loaders
+// or custom reporters the test shortcut.
+function nodeTest(args) {
+    const [entry, ...rest] = args;
+    if (!entry) return false;
+    const script = /\.[cm]?[jt]s$/i;
+    const validPath = value => !/^[-@~*?\[]/.test(value) && !value.includes(":") &&
+        !value.split("/").some(part => (part.startsWith(".") && part !== ".") || part === "node_modules");
+    if (entry !== "--test") {
+        if (rest.length || !validPath(entry) || /[*?\[\]]/.test(entry)) return false;
+        if (/^(?:\.\/)?tests?\/?$/.test(entry)) return true;
+        return script.test(entry) && (/(?:^|\/)(?:tests?|__tests__)\//.test(entry) ||
+            /(?:^|[/.])(?:tests?|spec)\.[cm]?[jt]s$/i.test(entry));
+    }
+    let files = false;
+    for (let i = 0; i < rest.length; ++i) {
+        const arg = rest[i];
+        if (files || !arg.startsWith("-")) {
+            if (!validPath(arg) || !script.test(arg)) return false;
+            files = true;
+            continue;
+        }
+        if (["--test-only","--experimental-test-coverage"].includes(arg)) continue;
+        const option = /^--test-(reporter|concurrency|timeout|name-pattern|skip-pattern)(?:=(.*))?$/.exec(arg);
+        if (!option) return false;
+        const value = option[2] ?? rest[++i];
+        if (!value || /^[-*?\[]/.test(value)) return false;
+        if (option[1] === "reporter" && !["tap","spec","dot","junit","lcov"].includes(value)) return false;
+        if (["concurrency","timeout"].includes(option[1]) && !/^[1-9]\d*$/.test(value)) return false;
+    }
+    return true;
+}
+
+// Normalize launchers for classification only. A package script can run arbitrary
+// project code, so these categories require both folder trust and OS confinement.
+const taskEnvironment = /^(?:CI=(?:1|true)|NODE_ENV=(?:test|development|production)|NO_COLOR=1|PYTHONDONTWRITEBYTECODE=1)$/;
+const taskName = /^(?:tests?|spec|build|check|verify|validate|lint|type-?check|format|fmt|coverage|compile|unit|e2e|bench)(?:[:._-][a-z0-9]+)*$/i;
+const taskTools = new Set(["vitest","jest","mocha","tsc","vue-tsc","eslint","prettier","stylelint",
+    "pytest","mypy","black","pyright","swiftlint","swiftformat","rustfmt","gofmt"]);
+const packageManagers = new Set(["npm","pnpm","yarn","bun"]);
+
+function routineTarget(name) {
+    return taskName.test(name) && !name.split(/[:._-]/).some(part =>
+        /^(?:clean|delete|reset|remove|release|upload|push|watch|serve|start|deploy|publish|install)$/i.test(part));
+}
+
+function developmentTool(tool, args) {
+    const [verb] = args;
+    if (tool === "node") {
+        return nodeTest(args) || (args.length === 1 &&
+            /^(?:\.\/)?(?:scripts\/|tools\/)?(?:build|check|verify|lint|typecheck|format|compile)\.[cm]?[jt]s$/.test(verb));
+    }
+    if (tool === "vite" || tool === "rollup" || tool === "next") return verb === "build";
+    if (tool === "ruff" || tool === "biome") return ["check","format","lint"].includes(verb);
+    if (tool === "playwright") return verb === "test";
+    return taskTools.has(tool);
+}
+
+function packageTask(tool, args, trusted) {
+    if (!trusted) return ["test","build","lint","typecheck","check"].includes(args[0] === "run" ? args[1] : args[0]);
+    let run = false;
+    for (let i = 0; i < args.length; ++i) {
+        const arg = args[i];
+        if (["--prefix","--cwd","-C","-w","--workspace","--filter","workspace"].includes(arg)) {
+            if (!args[++i] || args[i].startsWith("-")) return false;
+        } else if (["--silent","-s","--workspaces","--if-present","--recursive"].includes(arg) ||
+            /^--(?:filter|workspace|prefix|cwd)=.+/.test(arg)) continue;
+        else if (!run && ["run","run-script"].includes(arg)) run = true;
+        else if (!run && arg === "exec") {
+            if (args[i+1] === "--") ++i;
+            return developmentTool(args[i+1],args.slice(i+2));
+        } else return routineTarget(arg) || (!run && tool !== "npm" && developmentTool(arg,args.slice(i+1)));
+    }
+    return false;
+}
+
+function projectTask([tool, ...args], trusted) {
+    if (trusted) {
+        while (taskEnvironment.test(tool)) tool = args.shift();
+        if (!tool) return false;
+        if (tool === "pnpm" && args[0] === "-r") args.shift();
+        tool = tool.replace(/^(?:\.\/)?(?:node_modules\/\.bin|\.venv\/bin)\//,"");
+    }
     const [verb, operation] = args;
-    if (["mkdir","touch","pytest"].includes(tool)) return true;
-    // Same sandbox as pytest and npm test. Never classify an inline program
-    // or a generic Python module invocation as a routine test.
-    if (["python","python3"].includes(tool) && verb === "-m" &&
-        ["unittest", "pytest", "py_compile"].includes(operation))
-        return args.slice(2).every(arg => !arg.startsWith("@") && !arg.startsWith("~"));
+    if (["mkdir","touch"].includes(tool)) return true;
+    const unsafeOption = /^(?:-(?:e|r|y)$|--(?:eval|require|import|loader|experimental-loader|node-options|package|exec|shell|script-shell|watch|global|yes|registry|config-env|delete|clean)(?:=|$))/;
+    if (args.some(arg => unsafeOption.test(arg) ||
+        (arg.startsWith("@") && !/^@[\w.-]+\/[\w.-]+$/.test(arg)))) return false;
     if (tool === "node" && ["--check","-c"].includes(verb))
         return args.length === 2 && !operation.startsWith("-") && /\.[cm]?js$/i.test(operation);
-    if (["npm","yarn","pnpm","bun"].includes(tool))
-        return ["test","build","lint","typecheck","check"].includes(verb === "run" ? operation : verb);
-    if (["swift","cargo","go"].includes(tool) && ["build","test","check","fmt","clippy"].includes(verb)) return true;
-    return ["node","python","python3","swift","npm","cargo"].includes(tool) && args.length === 1 && verb === "--version";
+    if (["node","python","python3","swift","npm","cargo"].includes(tool) && args.length === 1 && verb === "--version") return true;
+    if (packageManagers.has(tool)) return packageTask(tool,args,trusted);
+    if (["swift","cargo","go"].includes(tool))
+        return ["build","test","check","fmt","clippy"].includes(verb) ||
+            (trusted && (tool === "go" ? verb === "vet" : verb === "bench"));
+    if (tool === "pytest") return true;
+    if (tool === "python" || tool === "python3") {
+        if (verb === "-m") {
+            if (["pytest","unittest","py_compile"].includes(operation))
+                return args.slice(2).every(arg => !arg.startsWith("@") && !arg.startsWith("~"));
+            return trusted && (["compileall","mypy","black"].includes(operation) ||
+                (operation === "ruff" && developmentTool(operation,args.slice(2))));
+        }
+        return trusted && args.length === 1 && /^(?:\.\/)?(?:scripts\/|tools\/)?(?:tests?|build|check|verify|lint|format)\.py$/.test(verb);
+    }
+    if (!trusted) return false;
+    if (tool === "npx") {
+        const index = verb === "--no-install" ? 1 : 0;
+        return developmentTool(args[index], args.slice(index+1));
+    }
+    if (["make","gradle","./gradlew","mvn","./mvnw"].includes(tool))
+        return args.length > 0 && args.every(routineTarget);
+    return developmentTool(tool, args);
 }
 
 // Only a read-only OS grant can run an inline query. Static checks catch
 // visible risks; computed paths and indirect effects are confined at runtime.
 function inlineQuery(base, [tool, flag, source, ...args]) {
     tool = systemTool.exec(tool)?.[1] ?? tool;
+    if (tool === "node" && flag === "-v" && source === undefined) return true;
+    if (tool === "node" && ["--input-type=module", "--input-type=commonjs"].includes(flag)) {
+        flag = source;
+        source = args.shift();
+    }
     const python = (tool === "python" || tool === "python3") && flag === "-c";
     const node = tool === "node" && ["-p","-e","--print","--eval"].includes(flag);
     if (!(python || node) || !source || !args.every(arg => localArgument(base,arg))) return false;
@@ -155,7 +260,7 @@ function inlineQuery(base, [tool, flag, source, ...args]) {
     return !writeCall.test(source) && !writeMode.test(source) && !indirect.test(source);
 }
 
-export function projectCommand(base, {command, cwd}, trustedQueries = false) {
+export function projectCommand(base, {command, cwd}, trustedProject = false, allowInline = trustedProject) {
     if (cwd != null || typeof command !== "string" || !command.trim() || command.length > 16000)
         return "ask";
     const commands = commandWords(command);
@@ -164,7 +269,7 @@ export function projectCommand(base, {command, cwd}, trustedQueries = false) {
     // such as Path("../file") or require("fs").readFileSync(".env").
     if (commands?.some(args => args.slice(1).some(arg =>
         arg.split(/["']/).some(value => !localArgument(base,value))))) return "ask";
-    const plain = command.replace(/['"\\]/g,"");
+    const plain = command.replace(/['"\\]/g,"").replace(/\bnpx\s+--no-install(?=\s)/g,"npx");
     if (privileged.test(plain) || dangerousGit.test(plain) ||
         /(?:^|\s)(?:-delete|-exec(?:dir)?|--in-place|--force|--hard|--output|--upload-file)(?=\s|=|$)|\b(?:install|uninstall|publish|deploy)\b|:\/\/|\$HOME|~\/|\bsed +-[a-z]*i/i.test(plain))
         return "ask";
@@ -173,12 +278,10 @@ export function projectCommand(base, {command, cwd}, trustedQueries = false) {
         if (token.split("/").some(p => p === ".." || sensitive.test(p))) return "ask";
     }
     if (/\b(?:unlink|rmdir|rm|rmtree|remove|delete|chmod|chown|truncate)(?:Sync)?\s*\(/i.test(plain)) return "ask";
-    if (trustedQueries && commands?.every(args => inspection(base,args) || inlineQuery(base,args)))
+    if (trustedProject && allowInline && commands?.every(args => inspection(base,args) || inlineQuery(base,args)))
         return "inspect";
-    // Test discovery runs project code. Limit this shortcut to a trusted
-    // project and an unmodified invocation in the project sandbox.
-    if (trustedQueries && command.trim() === "node --test") return "sandbox";
-    if (commands?.every(args => inspection(base, args) || (projectTask(args) && args.slice(1).every(arg => localArgument(base,arg))))) return "sandbox";
+    if (commands?.every(args => inspection(base, args) ||
+        (projectTask(args, trustedProject) && args.slice(1).every(arg => localArgument(base,arg))))) return "sandbox";
     return "review";
 }
 

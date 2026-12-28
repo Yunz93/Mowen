@@ -27,7 +27,7 @@ struct TurnHistory: View {
                         return tr("第 %@ 轮", String(item.number)) + " · " + item.prompt
                     }
                     ScrollView {
-                        TurnChanges(folder: folder, root: root, reply: turn.id, compact: compact, busy: busy, inHistory: true)
+                        TurnChanges(folder: folder, root: root, reply: turn.id, compact: compact, busy: busy)
                             .font(.callout).frame(maxWidth: .infinity, alignment: .leading)
                     }.id(turn.id).frame(maxHeight: compact ? 230 : 320).fixedSize(horizontal: false, vertical: true)
                 } else {
@@ -42,14 +42,18 @@ struct TurnHistory: View {
             let all = ConversationTurn.history(chat, running: running)
             let directory = folder
             let available = await Task.detached(priority: .utility) {
-                let names = Set((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
-                return all.filter { names.contains($0.id.uuidString.lowercased() + ".json") }
+                Self.recordedTurns(all, in: directory)
             }.value
             if !Task.isCancelled { turns = available }
         }
         .onReceive(NotificationCenter.default.publisher(for: .reportsCleared)) { event in
             if event.object as? URL == folder { turns = [] }
         }
+    }
+
+    nonisolated static func recordedTurns(_ turns: [ConversationTurn], in directory: URL) -> [ConversationTurn] {
+        let names = Set((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
+        return turns.filter { names.contains($0.id.uuidString.lowercased() + ".json") }
     }
 }
 

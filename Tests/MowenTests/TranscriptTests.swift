@@ -295,6 +295,29 @@ extension TranscriptTests {
     }
 
     @MainActor
+    func testCollapsedToolSummaryShowsOnlyCountAndTotalSeconds() {
+        let first = ToolStep(name: "bash", approval: "项目沙箱", ms: 300, failed: false, command: "node test")
+        let last = ToolStep(name: "bash", approval: "手动批准", ms: 1700, failed: true, command: "npm run build")
+        let english = LanguageSettings.shared.resolved == .english
+        let short = 0.3.formatted()
+        XCTAssertEqual(ToolSummary(steps: [first]).summaryTitle,
+                       english ? "1 step · \(short) s total" : "1 个步骤 · 共 \(short) 秒")
+        for compact in [true, false] {
+            let summary = ToolSummary(steps: [first, last], compact: compact)
+            XCTAssertEqual(summary.summaryTitle, english ? "2 steps · 2 s total" : "2 个步骤 · 共 2 秒")
+            let noCommands = [first, last].map { step in
+                var copy = step
+                copy.command = nil
+                return copy
+            }
+            let plain = ToolSummary(steps: noCommands, compact: compact)
+            let proposal = CGSize(width: compact ? 288 : 640, height: 600)
+            XCTAssertEqual(NSHostingController(rootView: summary).sizeThatFits(in: proposal).height,
+                           NSHostingController(rootView: plain).sizeThatFits(in: proposal).height, accuracy: 0.5)
+        }
+    }
+
+    @MainActor
     func testCommandPanelsHandleLongPipelinesAndHiddenArguments() {
         let command = "cd 'project files' && grep -En 'error|warning' Build.log | head -5\n" + String(repeating: "a", count: 1800)
         XCTAssertEqual(ToolSummary.commandText(command), command)

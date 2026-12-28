@@ -37,7 +37,15 @@ final class TurnHistoryTests: XCTestCase {
         {"kind":"modified","path":"Sources/App/ContentView.swift","original":"let width = 300","result":"let width = 320"}]}
         """
         let path = dir.appendingPathComponent(chat.messages[9].id.uuidString.lowercased() + ".json")
+        let turns = ConversationTurn.history(chat, running: false)
+        XCTAssertTrue(TurnHistory.recordedTurns(turns, in: dir).isEmpty)
         try Data(report.utf8).write(to: path)
+        XCTAssertEqual(TurnHistory.recordedTurns(turns, in: dir).map(\.number), [5])
+        let latest = dir.appendingPathComponent(chat.messages[15].id.uuidString.lowercased() + ".json")
+        try Data(report.utf8).write(to: latest)
+        XCTAssertEqual(TurnHistory.recordedTurns(turns, in: dir).map(\.number), [8, 5])
+        let running = ConversationTurn.history(chat, running: true)
+        XCTAssertEqual(TurnHistory.recordedTurns(running, in: dir).map(\.number), [5])
         let change = try XCTUnwrap(TurnReport.read(path).changes.first)
         for compact in [true, false] {
             let palette = Palette(compact ? .dark : .light, accent: .clay, glass: false)

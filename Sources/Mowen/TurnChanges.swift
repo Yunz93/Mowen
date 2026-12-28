@@ -9,66 +9,34 @@ struct TurnChanges: View {
     let reply: UUID
     let compact: Bool
     let busy: Bool
-    var inHistory = false
     @State private var comparison: TurnReport.Change?
     @State private var report: TurnReport?
     @State private var pending: TurnReport.Change?
     @State private var restored: Set<String> = []
     @State private var issue: String?
 
-    @State private var available = false
-    @State private var expanded = false
     @State private var limit = 30
     private var file: URL { folder.appendingPathComponent(reply.uuidString.lowercased() + ".json") }
 
     var body: some View {
         Group {
-            if inHistory {
-                if let report { details(report) }
-                else if let issue { Text(issue).foregroundStyle(.red) }
-                else { ProgressView().controlSize(.small) }
-            } else if available {
-                DisclosureGroup(isExpanded: $expanded) {
-                    if let report {
-                        details(report)
-                    } else if let issue {
-                        Text(issue).foregroundStyle(.red)
-                    } else {
-                        ProgressView().controlSize(.small)
-                    }
-                } label: {
-                    Text(report.map { tr("本轮文件变化 · %@", String($0.changes.count)) } ?? tr("本轮文件变化"))
-                }
-                .font(.callout)
-                .task(id: expanded) {
-                    guard expanded else { report = nil; return }
-                    let url = file
-                    let value = await Task.detached(priority: .utility) {
-                        try? TurnReport.read(url)
-                    }.value
-                    guard !Task.isCancelled else { return }
-                    report = value
-                    issue = value == nil ? tr("无法读取文件变化记录。") : nil
-                }
-            } else { Color.clear.frame(height: 0) }
+            if let report {
+                details(report)
+            } else if let issue {
+                Text(issue).foregroundStyle(.red)
+            } else {
+                ProgressView().controlSize(.small)
+            }
         }
         .task(id: reply) {
             let url = file
-            if inHistory {
-                let value = await Task.detached(priority: .utility) { try? TurnReport.read(url) }.value
-                guard !Task.isCancelled else { return }
-                report = value
-                issue = value == nil ? tr("无法读取文件变化记录。") : nil
-                return
-            }
-            let found = await Task.detached(priority: .utility) {
-                FileManager.default.fileExists(atPath: url.path)
-            }.value
-            if !Task.isCancelled { available = found }
+            let value = await Task.detached(priority: .utility) { try? TurnReport.read(url) }.value
+            guard !Task.isCancelled else { return }
+            report = value
+            issue = value == nil ? tr("无法读取文件变化记录。") : nil
         }
         .onReceive(NotificationCenter.default.publisher(for: .reportsCleared)) { event in
             guard event.object as? URL == folder else { return }
-            available = false
             report = nil
             pending = nil
             comparison = nil

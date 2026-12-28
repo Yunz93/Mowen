@@ -126,7 +126,10 @@ async function models() {
                 if (e.type === "auth_url") send({url:e.url});
             },
             async prompt(p) {
-                send({prompt:p.message,choices:p.options?.map(o=>o.label)});
+                const codexMethods = value === "openai-codex" && p.type === "select" &&
+                    p.options.some(o=>o.id === "device_code") && p.options.some(o=>o.id === "browser");
+                send({prompt:p.message,choices:p.options?.map(o=>o.label),
+                    methods:codexMethods ? p.options.map(o=>o.id) : undefined});
                 const line = await lines.next();
                 if (line.done || p.signal?.aborted) throw Error("cancelled");
                 const reply = JSON.parse(line.value);
@@ -142,6 +145,23 @@ async function models() {
     await runtime.dispose();
 }
 
+// A 403 may contain a structured OAuth error or an HTML access check.
+// Never pass through provider-controlled messages, URLs or arbitrary codes.
+function forbiddenReason(body) {
+    if (/^\s*<(?:!doctype html|html\b)/i.test(body)) return "token_web_403";
+    try {
+        const data = JSON.parse(body);
+        const code = data?.error?.code ?? data?.code ?? data?.error;
+        switch (code) {
+            case "unsupported_country_region_territory": return "token_region_403";
+            case "access_denied": return "token_denied_403";
+            case "workspace_disabled":
+            case "organization_deactivated": return "token_workspace_403";
+        }
+    } catch { /* Unrecognized response. */ }
+    return "token_403";
+}
+
 // The SDK can include raw response bodies and codes in its errors. Forward
 // only a fixed category and never replay a single-use authorization code.
 function loginFailure(error) {
@@ -151,10 +171,13 @@ function loginFailure(error) {
     if (/state mismatch|missing oauth state|paste the full callback|pasted callback URL|missing authorization code/i.test(reason)) return "callback_invalid";
     if (error?.name === "CredentialSynchronizationError") return "login_sync";
     if (["EACCES","EPERM","ENOSPC","EROFS","ELOCKED"].includes(code)) return "login_storage";
-    const http = reason.match(/^OpenAI (?:Codex token exchange|OAuth token request) failed \((\d{3})\)/);
+    if (reason.startsWith("OpenAI Codex device code login is not enabled") ||
+        reason.startsWith("OpenAI Codex device code request failed with status 403")) return "device_unavailable";
+    const http = reason.match(/^OpenAI (?:Codex token exchange|OAuth token request) failed \((\d{3})\):\s*/);
     if (http) {
         if (http[1] === "400" && /invalid_grant|expired_authorization_code/i.test(reason)) return "code_expired";
-        if (["400","401","403","407","429"].includes(http[1])) return "token_" + http[1];
+        if (http[1] === "403") return forbiddenReason(reason.slice(http[0].length));
+        if (["400","401","407","429"].includes(http[1])) return "token_" + http[1];
         return http[1].startsWith("5") ? "token_server" : "token_exchange";
     }
     if (/token (exchange|request) response missing fields|failed to extract accountId/i.test(reason)) return "token_invalid";

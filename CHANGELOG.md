@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.7
+
+- See input, output and cached tokens in a chart, with each model’s share of usage across a conversation, a project or all conversations.
+- Run common tests, builds, linters and formatters in the trusted project sandbox with fewer prompts. Network and file access limits still apply.
+- Set or change the Git origin from the sidebar, check the push destination and review split diffs without gaps along highlighted lines.
+- Update supported skills from their original source and review which skills share the same package before updating.
+- Retry Codex sign-in with a device code and see clearer feedback when the browser returns but authorization fails.
+- Match the terminal and browser to the window theme. Collapsed steps show only the count and elapsed time. Open the conversation menu to review file changes by turn.
+
 ## 1.3.6
 
 - Choose macOS Keychain, local encryption with a separate master password, or session-only storage for each API key. Unlock saved models from Model Configuration or when sending a message.

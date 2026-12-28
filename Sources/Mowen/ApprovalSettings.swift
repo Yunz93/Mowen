@@ -22,13 +22,13 @@ struct ApprovalSettings: View {
     private func explanation(_ item: ApprovalPolicy) -> String {
         switch item {
         case .request: return tr("公开网页检索每轮询问一次，其他联网操作单独询问。")
-        case .ai: return tr("自动检索公开网页。其他操作由 AI 审核，风险或不确定时询问。")
+        case .ai: return tr("常规开发任务在沙箱内运行。其他操作由 AI 审核，有风险或存疑时询问。")
         case .unrestricted:
             if !canGrant { return tr("当前工具模式不支持完全访问。") }
             if policy == item { return tr("仅此对话有效。点击恢复「%@」。", chat.policy.label) }
             return tr("允许访问外部文件和网络，风险较高。")
         case .always: return tr("已信任的文件操作除外，其余先询问。")
-        case .risk: return tr("自动读取会话文件、执行沙箱查询和检索公开网页。")
+        case .risk: return tr("自动读取文件、检索公开网页，在已信任项目内运行常规开发任务。")
         case .disabled: return tr("停用工具，包括已信任的文件操作。")
         }
     }
@@ -62,7 +62,7 @@ struct ApprovalSettings: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: compact ? 7 : 12) {
                     if let project {
-                        Label((chat.worktree?.initialBranch ?? project.name) + (project.trusted ? tr(" · 已信任普通文件操作") : tr(" · 未信任文件夹")),
+                        Label((chat.worktree?.initialBranch ?? project.name) + (project.trusted ? tr(" · 已信任文件夹") : tr(" · 未信任文件夹")),
                               systemImage: project.trusted ? "checkmark.shield" : "folder")
                             .lineLimit(1).truncationMode(.middle).help(chat.workspace ?? project.directory)
                             .font(.callout).foregroundStyle(palette.muted)

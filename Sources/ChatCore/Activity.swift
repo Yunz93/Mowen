@@ -56,6 +56,51 @@ package struct ModelUsage: Codable, Equatable {
     }
 }
 
+package struct UsageBreakdown {
+    package enum Part: CaseIterable { case input, output, cache, other }
+
+    package struct Model: Identifiable {
+        package struct ID: Hashable { package let provider, model: String }
+        package let id: ID
+        package let rows: [ModelUsage]
+        package let tokens: UInt64
+    }
+
+    package let total: UInt64
+    package let models: [Model]
+    package let counts: [Part: UInt64]
+
+    package init(_ rows: [ModelUsage]) {
+        var parts = [Part: UInt64]()
+        for row in rows {
+            // Provider totals are authoritative. Never draw an overlapping breakdown.
+            guard row.input <= row.tokens, row.output <= row.tokens - row.input,
+                  row.cache <= row.tokens - row.input - row.output else {
+                parts[.other, default: 0] += row.tokens
+                continue
+            }
+            parts[.input, default: 0] += row.input
+            parts[.output, default: 0] += row.output
+            parts[.cache, default: 0] += row.cache
+            parts[.other, default: 0] += row.tokens - row.input - row.output - row.cache
+        }
+        counts = parts
+        total = parts.values.reduce(0, +)
+        // Split by currency for billing only; a model has one bar across all its rows.
+        let groups = Dictionary(grouping: rows) { Model.ID(provider: $0.provider, model: $0.model) }
+        models = groups.map { key, values in
+            Model(id: key, rows: values, tokens: values.reduce(0) { $0 + $1.tokens })
+        }.sorted {
+            if $0.tokens != $1.tokens { return $0.tokens > $1.tokens }
+            return ($0.id.provider, $0.id.model) < ($1.id.provider, $1.id.model)
+        }
+    }
+
+    package func share(_ tokens: UInt64) -> Double {
+        total == 0 ? 0 : Double(tokens) / Double(total)
+    }
+}
+
 package enum ActivityState: Int {
     case approval, running, queued, failed, interrupted, finished
 

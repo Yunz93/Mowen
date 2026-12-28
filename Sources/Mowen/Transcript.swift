@@ -25,8 +25,6 @@ struct Transcript: View {
     let addImage: () -> Void
     @Binding var following: Bool
     let resizeFollowID: UUID
-    var changes: URL? = nil
-    var workspaceBusy = false
     @State private var pageSize = 60
     @AppStorage(MessageFontSize.key) private var fontSize = MessageFontSize.automatic
 
@@ -54,10 +52,6 @@ struct Transcript: View {
                                        retry: last && !running ? retry : nil,
                                        fork: { fork(message.id) }, suggest: suggest, fontSize: fontSize)
                                 .padding(.top, message.role == .user ? (compact ? 22 : 26) : (compact ? 12 : 14))
-                            if message.role == .assistant, let changes, let path = chat.workspace, !last || !running {
-                                TurnChanges(folder: changes, root: URL(fileURLWithPath: path, isDirectory: true),
-                                            reply: message.id, compact: compact, busy: workspaceBusy)
-                            }
                         }
                         Color.clear.frame(height: compact ? 14 : 20).id("end")
                     }

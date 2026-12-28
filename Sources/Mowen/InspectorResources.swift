@@ -34,7 +34,8 @@ struct InspectorResources: View {
     let root: URL
     @Bindable var draft: RulesDraft
     @State private var discard = false
-    let installer: PiRuntime
+    let store: ChatStore
+    private var installer: PiRuntime { store.installer }
     let prompts: PromptLibrary
     var project: UUID? = nil
     var projects: [LocalProject] = []
@@ -95,7 +96,8 @@ struct InspectorResources: View {
                     }
                 }
             } else if draft.category == "技能" {
-                AgentSkillsList(project: project, installer: installer, chatOnly: chatOnly, panelPresented: panelPresented, attach: attach)
+                AgentSkillsList(project: project, store: store, chatOnly: chatOnly, panelPresented: panelPresented,
+                                attach: attach, changed: reload)
             } else {
                 HStack {
                     Text(tr("Pi 引擎") + " " + installer.activeVersion).font(.inkTitle(13))
@@ -158,18 +160,26 @@ struct InspectorResources: View {
     }
 }
 
-private struct AgentSkillsList: View {
+struct AgentSkillsList: View {
     let project: UUID?
-    let installer: PiRuntime
+    let store: ChatStore
+    private var installer: PiRuntime { store.installer }
     let chatOnly: Bool
     let panelPresented: Bool
     let attach: (Attachment) -> Void
+    let changed: () -> Void
     @Environment(\.inkPalette) private var palette
     @State private var query = ""
     @State private var skills: [AgentSkill] = []
     @State private var loading = true
     @State private var refresh = UUID()
     @State private var error: String?
+    @State private var pending: AgentSkill?
+    @State private var syncing: AgentSkill?
+    @State private var tool: SkillUpdateTool?
+    @State private var sharedUpdates = false
+    @State private var updating: String?
+    @State private var status = ""
 
     var body: some View {
         HStack(spacing: 8) {
@@ -178,11 +188,22 @@ private struct AgentSkillsList: View {
             if !query.isEmpty {
                 IconControl(symbol: "xmark.circle.fill", title: tr("清除"), size: 20) { query = "" }
             }
-            IconControl(symbol: "arrow.clockwise", title: tr("刷新"), size: 24) { refresh = UUID() }
+            IconControl(symbol: "arrow.clockwise", title: tr("刷新"), size: 24) { status = ""; refresh = UUID() }
+                .disabled(updating != nil)
         }
         .padding(.horizontal, 10).padding(.vertical, 5).inkSurface()
 
-        if let error { Text(error).font(.callout).foregroundStyle(.red) }
+        if let tool {
+            Button { sharedUpdates = true } label: {
+                Label(tr("本机技能更新"), systemImage: "arrow.triangle.2.circlepath")
+            }
+            .buttonStyle(.link).disabled(updating != nil)
+            .inkSheet(isPresented: $sharedUpdates) {
+                SharedSkillUpdates(tool: tool, changed: reloadSkills)
+            }
+        }
+        if let error { Text(error).font(.callout).foregroundStyle(palette.warning) }
+        if !status.isEmpty { Text(status).font(.callout).foregroundStyle(palette.muted) }
         let matches = skills.filter {
             query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) ||
                 $0.summary.localizedCaseInsensitiveContains(query)
@@ -205,18 +226,62 @@ private struct AgentSkillsList: View {
         Text(chatOnly ? tr("纯聊天不加载技能、插件或 MCP。") : tr("引用只会将 SKILL.md 添加到草稿。发送前可移除。"))
             .font(.caption).foregroundStyle(palette.muted)
             .onChange(of: panelPresented) { if !panelPresented { refresh = UUID() } }
-            .onChange(of: project) { skills = []; refresh = UUID() }
+            .onChange(of: project) { skills = []; pending = nil; syncing = nil; status = ""; refresh = UUID() }
             .task(id: refresh) { await load() }
+            .inkSheet(item: $syncing, onDismiss: reloadSkills) { skill in
+                if let source = skill.resource?.piSource {
+                    LocalPiView(store: store, compact: false, close: { syncing = nil }, skillSource: source)
+                }
+            }
+            .inkSheet(item: $pending) { skill in
+                if let item = skill.resource {
+                    ActionDialog(title: tr("更新技能"), symbol: "arrow.triangle.2.circlepath", confirm: tr("更新"),
+                                 action: { pending = nil; update(skill, item) }) {
+                        Text(verbatim: skill.name).font(.headline)
+                        DialogDetail(item.source)
+                        if item.git == true || item.npm {
+                            Text(tr("将更新整个资源包「%@」，影响使用该包的所有会话。包中的插件会停用，需要重新启用。", item.name))
+                        } else {
+                            Text(tr("将从原路径重新读取 SKILL.md，不修改源文件。"))
+                        }
+                    }
+                }
+            }
+    }
+
+    private func reloadSkills() {
+        refresh = UUID()
+        changed()
+    }
+
+    private func update(_ skill: AgentSkill, _ item: PiResource) {
+        guard updating == nil else { return }
+        updating = skill.id
+        error = nil
+        status = tr("正在更新技能…")
+        Task {
+            defer { updating = nil }
+            do {
+                try await installer.refresh(item, requiredSkill: skill.name)
+                status = tr("已更新技能「%@」。", skill.name)
+                reloadSkills()
+            } catch {
+                status = ""
+                self.error = (error as? SetupError)?.errorDescription ?? tr("操作失败，请检查来源、文件和网络。")
+            }
+        }
     }
 
     private func load() async {
         error = nil
         loading = true
-        let lookup = Task.detached(priority: .userInitiated) { [project] in try installer.agentSkills(project: project) }
+        let lookup = Task.detached(priority: .userInitiated) { [project, installer] in
+            (try installer.agentSkills(project: project), SkillUpdateTool())
+        }
         do {
             let result = try await withTaskCancellationHandler { try await lookup.value } onCancel: { lookup.cancel() }
             guard !Task.isCancelled else { return }
-            skills = result
+            (skills, tool) = result
         } catch {
             guard !Task.isCancelled else { return }
             self.error = tr("无法读取资源清单。")
@@ -230,6 +295,13 @@ private struct AgentSkillsList: View {
                 Image(systemName: "sparkles").foregroundStyle(palette.accent)
                 Text(verbatim: skill.name).font(.inkTitle(13)).lineLimit(1).help(skill.name)
                 Spacer(minLength: 0)
+                if updating == skill.id {
+                    ProgressView().controlSize(.small)
+                } else if let resource = skill.resource {
+                    Button(resource.piSource == nil ? tr("更新") : tr("同步")) {
+                        if resource.piSource == nil { pending = skill } else { syncing = skill }
+                    }.buttonStyle(.link).foregroundStyle(palette.accent).disabled(updating != nil)
+                }
                 IconControl(symbol: "folder", title: tr("在访达中显示"), size: 24) {
                     NSWorkspace.shared.activateFileViewerSelecting([skill.file])
                 }
@@ -241,7 +313,10 @@ private struct AgentSkillsList: View {
                 }.disabled(chatOnly)
             }
             Text(verbatim: skill.summary).font(.callout).lineLimit(2).help(skill.summary)
-            Text(verbatim: skill.source).font(.caption).foregroundStyle(palette.muted).help(skill.file.path)
+            let source = skill.resource.map { item in
+                item.piSource == nil ? "Pi · " + item.name + " · " + tr(item.version) : tr("从本地 Pi 同步")
+            } ?? skill.source
+            Text(verbatim: source).font(.caption).foregroundStyle(palette.muted).lineLimit(1).help(skill.file.path)
         }
         .padding(.vertical, 9)
     }

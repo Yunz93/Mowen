@@ -31,7 +31,7 @@ struct ProjectSetup: View {
                 Toggle(isOn: $trusted) {
                     Text(tr("信任此文件夹")).font(.inkTitle(13)).frame(maxWidth: .infinity, alignment: .leading)
                 }.toggleStyle(.switch).controlSize(.small).tint(palette.accent).disabled(folder == nil)
-                Text(tr("项目内所有对话可直接读写和检索普通文件。仍遵守只读和禁用工具设置。"))
+                Text(tr("项目内所有对话可直接读写普通文件，常规开发任务可在沙箱中自动运行。仍遵守工具设置。"))
                     .font(.system(size: 12)).foregroundStyle(palette.muted)
             }
             InkRule()
@@ -122,8 +122,8 @@ struct ProjectHeading: View {
                 }) {
                     Text(verbatim: project.directory).textSelection(.enabled).font(.inkCode(12)).foregroundStyle(palette.muted)
                     Text(project.trusted
-                         ? tr("将停止项目中正在运行的 AI 任务，后续文件操作按各对话策略审核。")
-                         : tr("此项目的所有对话都可直接读写、编辑和检索普通文件。从下一轮开始生效。"))
+                         ? tr("将停止项目中正在运行的 AI 任务。后续文件操作和开发命令按各对话策略审核。")
+                         : tr("从下一轮起，项目内所有对话可直接读写普通文件。测试、构建和格式化等任务可在沙箱内自动运行并修改项目文件。"))
                 }
             }
             .inkSheet(isPresented: $confirmRemoval) {
