@@ -7,6 +7,8 @@ enum Panel: String, Identifiable {
     var id: String { rawValue }
 }
 
+enum ChatWindowRequest { case standard, mini }
+
 @main
 @MainActor
 struct MowenApp: App {
@@ -15,14 +17,14 @@ struct MowenApp: App {
         directory: URL.applicationSupportDirectory.appending(path: "MowenChat")
     )
     @State private var panel: Panel?
-    @State private var miniRequested = false
+    @State private var windowRequest: ChatWindowRequest?
     @Environment(\.openWindow) private var openWindow
     @AppStorage("inkTheme") private var theme = Theme.system
 
     var body: some Scene {
         let language = LanguageSettings.shared.resolved
         Window(tr("墨问"), id: "chat") {
-            ChatWindow(store: store, panel: $panel, miniRequest: $miniRequested)
+            ChatWindow(store: store, panel: $panel, windowRequest: $windowRequest, windowOwner: quitGuard)
                 .environment(\.locale, Locale(identifier: language.rawValue))
                 .onChange(of: language, initial: true) { store.setReplyLanguage(language) }
                 .preferredColorScheme(theme.scheme)
@@ -31,8 +33,12 @@ struct MowenApp: App {
                 }
         }
         .onChange(of: language, initial: true) {
-            quitGuard.miniStatus.install { [openWindow, request = $miniRequested] in
-                request.wrappedValue = true
+            quitGuard.installChatOpener { [openWindow, request = $windowRequest] in
+                request.wrappedValue = .standard
+                openWindow(id: "chat")
+            }
+            quitGuard.miniStatus.install { [openWindow, request = $windowRequest] in
+                request.wrappedValue = .mini
                 openWindow(id: "chat")
             }
         }
@@ -72,7 +78,8 @@ struct Draft: Codable, Equatable, Sendable {
 struct ChatWindow: View {
     let store: ChatStore
     @Binding var panel: Panel?
-    var miniRequest: Binding<Bool> = .constant(false)
+    var windowRequest: Binding<ChatWindowRequest?> = .constant(nil)
+    var windowOwner: QuitGuard?
     var releaseNotice: ReleaseNotice? = .installed
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -249,11 +256,12 @@ struct ChatWindow: View {
         .windowSurface(mini ? .mini : .main)
         .ignoresSafeArea(.container, edges: .top)
         .background(WindowAnchor(desktop: desktop).frame(width: 0, height: 0))
+        .onChange(of: desktop.window, initial: true) { windowOwner?.chatWindow = desktop.window }
         // A click can precede window attachment when reopening a closed scene.
-        .onChange(of: miniRequest.wrappedValue ? desktop.window : nil, initial: true) { _, window in
-            guard let window else { return }
-            miniRequest.wrappedValue = false
-            showMini(window)
+        .onChange(of: desktop.window == nil ? nil : windowRequest.wrappedValue, initial: true) { _, request in
+            guard let request, let window = desktop.window else { return }
+            windowRequest.wrappedValue = nil
+            showWindow(window, as: request)
         }
         .onChange(of: palette.brand, initial: true) { _, brand in
             if let icon = brand.icon { NSApplication.shared.applicationIconImage = icon }
@@ -830,15 +838,16 @@ struct ChatWindow: View {
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { folded.toggle() }
     }
 
-    private func showMini(_ window: NSWindow) {
+    private func showWindow(_ window: NSWindow, as request: ChatWindowRequest) {
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
         guard panel == nil, renaming == nil, deleting == nil, !importing,
               window.attachedSheet == nil else { return }
+        let needsToggle = mini != (request == .mini)
         if windowChange != nil {
             // Layout already describes the destination. Repeated clicks must not toggle it.
-            reverseAfterResize = !mini
-        } else if !mini {
+            reverseAfterResize = needsToggle
+        } else if needsToggle {
             toggleMode()
         }
     }

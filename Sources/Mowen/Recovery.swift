@@ -52,11 +52,43 @@ struct RecoveryState: Codable, Equatable, Sendable {
 @MainActor
 final class QuitGuard: NSObject, NSApplicationDelegate {
     let miniStatus = MiniStatusItem()
+    weak var chatWindow: NSWindow?
+    private var openChat: (() -> Void)?
+
+    func installChatOpener(_ open: @escaping () -> Void) {
+        let initial = openChat == nil
+        openChat = open
+        guard initial else { return }
+        // Let SwiftUI finish restoring the scene before filling an empty launch.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !NSApp.isHidden, self.presentedChat == nil else { return }
+            self.openChat?()
+        }
+    }
+
+    private var presentedChat: NSWindow? {
+        guard let chatWindow, chatWindow.isVisible || chatWindow.isMiniaturized else { return nil }
+        return chatWindow
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        // The menu bar item can count as a visible window even with chat closed.
+        guard let openChat else { return true }
+        sender.unhide(nil)
+        if let window = presentedChat {
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            openChat()
+        }
+        return false
+    }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     static let update = UpdateRestart()
     func applicationWillTerminate(_ notification: Notification) {
+        openChat = nil
         miniStatus.remove()
     }
     static var check: (() -> NSApplication.TerminateReply)?

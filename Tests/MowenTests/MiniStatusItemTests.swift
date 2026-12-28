@@ -6,6 +6,23 @@ import XCTest
 
 final class MiniStatusItemTests: XCTestCase {
     @MainActor
+    func testDockReopenTargetsChatEvenWithOnlyAVisibleStatusItem() {
+        let app = NSApplication.shared
+        let delegate = QuitGuard()
+        XCTAssertTrue(delegate.applicationShouldHandleReopen(app, hasVisibleWindows: false))
+        var requests = 0
+        delegate.installChatOpener { XCTFail("Stale scene action") }
+        delegate.installChatOpener { requests += 1 }
+        for visible in [true, false] {
+            XCTAssertFalse(delegate.applicationShouldHandleReopen(app, hasVisibleWindows: visible))
+        }
+        XCTAssertEqual(requests, 2)
+        XCTAssertNil(delegate.miniStatus.item)
+        delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+        XCTAssertTrue(delegate.applicationShouldHandleReopen(app, hasVisibleWindows: false))
+    }
+
+    @MainActor
     func testMenuBarButtonUsesOneTemplateIconAndDirectAction() throws {
         _ = NSApplication.shared
         let launcher = MiniStatusItem()
@@ -45,7 +62,7 @@ final class MiniStatusItemTests: XCTestCase {
         let pending = PendingClick()
         let request = Binding(get: { pending.value }, set: { pending.value = $0 })
         let host = NSHostingView(rootView: ChatWindow(store: store, panel: .constant(nil),
-                                                      miniRequest: request, releaseNotice: nil))
+                                                      windowRequest: request, releaseNotice: nil))
         let window = NSWindow(contentRect: CGRect(x: 20, y: 20, width: 980, height: 680),
                               styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.alphaValue = 0
@@ -53,14 +70,16 @@ final class MiniStatusItemTests: XCTestCase {
         defer { window.orderOut(nil) }
         window.orderFront(nil)
 
-        for _ in 0..<2 {
-            pending.value = true
+        let standard = window.frame.size
+        for mode in [ChatWindowRequest.mini, .mini, .standard, .standard] {
+            let expected = mode == .mini ? CGSize(width: 400, height: 540) : standard
+            pending.value = mode
             for _ in 0..<100 {
-                if !pending.value && window.frame.width == 400 { break }
+                if pending.value == nil && window.frame.size == expected { break }
                 try await Task.sleep(for: .milliseconds(20))
             }
-            XCTAssertFalse(pending.value)
-            XCTAssertEqual(window.frame.size, CGSize(width: 400, height: 540))
+            XCTAssertNil(pending.value)
+            XCTAssertEqual(window.frame.size, expected)
             XCTAssertEqual(store.library.selected, chat)
         }
     }
@@ -68,5 +87,5 @@ final class MiniStatusItemTests: XCTestCase {
 
 @Observable
 private final class PendingClick {
-    var value = true
+    var value: ChatWindowRequest? = .mini
 }
