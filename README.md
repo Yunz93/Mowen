@@ -45,13 +45,13 @@ You ask Pi to fix a sign-in issue. Halfway through, you remember that the public
 
 Turn on checkpoints **before** a task if you want to compare saved versions by turn. Review and confirm each file before restoring it.
 
-## Install v1.3.8 on macOS 14 or later
+## Install v1.4.0 on macOS 14 or later
 
-**[Download the universal DMG](https://github.com/Yunz93/Mowen/releases/download/v1.3.8/Mowen-1.3.8-universal.dmg)** · [SHA-256](https://github.com/Yunz93/Mowen/releases/download/v1.3.8/Mowen-1.3.8-universal.dmg.sha256) · Apple silicon and Intel
+**[Download the universal DMG](https://github.com/Yunz93/Mowen/releases/download/v1.4.0/Mowen-1.4.0-universal.dmg)** · [SHA-256](https://github.com/Yunz93/Mowen/releases/download/v1.4.0/Mowen-1.4.0-universal.dmg.sha256) · Apple silicon and Intel
 
 The app and DMG are signed with Developer ID and notarized by Apple. Open the DMG, drag Mowen to Applications, then launch it from there. No Terminal command is needed.
 
-Already using Mowen? Go to **Settings → Software Updates** to install 1.3.8.
+Already using Mowen? Go to **Settings → Software Updates** to install 1.4.0.
 
 <details>
 <summary>Install or update from Terminal (optional)</summary>

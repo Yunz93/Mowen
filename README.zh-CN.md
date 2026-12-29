@@ -45,13 +45,13 @@
 
 需要回看或恢复文件时，请在**任务开始前**开启检查点。之后可以按轮对比已保存的版本，逐个文件确认恢复。
 
-## 在 macOS 14 及以上版本安装 v1.3.8
+## 在 macOS 14 及以上版本安装 v1.4.0
 
-**[下载通用版 DMG](https://github.com/Yunz93/Mowen/releases/download/v1.3.8/Mowen-1.3.8-universal.dmg)** · [SHA-256](https://github.com/Yunz93/Mowen/releases/download/v1.3.8/Mowen-1.3.8-universal.dmg.sha256) · Apple 芯片和 Intel
+**[下载通用版 DMG](https://github.com/Yunz93/Mowen/releases/download/v1.4.0/Mowen-1.4.0-universal.dmg)** · [SHA-256](https://github.com/Yunz93/Mowen/releases/download/v1.4.0/Mowen-1.4.0-universal.dmg.sha256) · Apple 芯片和 Intel
 
 应用和 DMG 均已使用 Developer ID 签名并通过 Apple 公证。打开 DMG，将墨问拖入「应用程序」，再从「应用程序」启动。无需运行终端命令。
 
-已安装墨问的用户可在「设置 → 软件更新」升级到 1.3.8。
+已安装墨问的用户可在「设置 → 软件更新」升级到 1.4.0。
 
 <details>
 <summary>通过终端安装或更新（可选）</summary>
