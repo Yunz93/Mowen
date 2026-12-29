@@ -5,26 +5,27 @@ import ChatCore
 struct MessageMarkdown: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.compact == rhs.compact && lhs.fontSize == rhs.fontSize &&
-            lhs.streaming == rhs.streaming && lhs.text == rhs.text
+            lhs.streaming == rhs.streaming && lhs.inTranscript == rhs.inTranscript && lhs.text == rhs.text
     }
     let text: String
     let compact: Bool
     var fontSize = MessageFontSize.automatic
 
     var streaming = false
+    var inTranscript = false
     @State private var rendered: MarkdownSnapshot?
 
     var body: some View {
         if text.utf8.count < 3072 {
             let blocks = ReplyBlock.parse(text)
-            rows(blocks)
+            content(blocks)
                 .onChange(of: streaming ? text : nil, initial: true) {
                     // Keep the last formatted frame while the first background parse runs.
                     chunks.preview = streaming ? blocks : nil
                 }
         } else {
             Group {
-                if let rendered { rows(rendered.blocks) }
+                if let rendered { content(rendered.blocks, final: rendered.prefix == text) }
                 else if let preview = chunks.preview { rows(preview) }
                 else { Text(verbatim: String(text.prefix(800))).textSelection(.enabled) }
             }
@@ -51,6 +52,32 @@ struct MessageMarkdown: View, Equatable {
 
     @State private var chunks = MarkdownBuffer()
 
+    @ViewBuilder private func content(_ blocks: [ReplyBlock], final: Bool = true) -> some View {
+        if inTranscript && !streaming && final && Self.shouldDefer(blocks) {
+            // Keep the parse and any tool disclosures alive when the rich text leaves the viewport.
+            MeasuredHistory { rows(blocks) }
+                .id(HistoryLayout(text: text, fontSize: fontSize, compact: compact))
+        } else {
+            rows(blocks)
+        }
+    }
+
+    // A visibility observer per short text fragment costs more than leaving it mounted.
+    static func shouldDefer(_ blocks: [ReplyBlock]) -> Bool {
+        blocks.count >= 8 || blocks.contains { block in
+            switch block.content {
+            case .code, .table: true
+            default: false
+            }
+        }
+    }
+
+    private struct HistoryLayout: Hashable {
+        let text: String
+        let fontSize: Int
+        let compact: Bool
+    }
+
     private func rows(_ blocks: [ReplyBlock]) -> some View {
         let size = MessageFontSize.points(fontSize, compact: compact)
         return VStack(alignment: .leading, spacing: 0) {
@@ -67,6 +94,47 @@ struct MessageMarkdown: View, Equatable {
         if block.depth > 0 && previous.depth > 0 { return compact ? 3 : 5 }
         if case .heading = block.content { return compact ? 12 : 16 }
         return compact ? 8 : 10
+    }
+}
+
+// Retain exact heights instead of estimating them with a lazy stack. Only
+// crossing the preload boundary or changing the measured size sends an update.
+struct MeasuredHistory<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @State private var distant: CGSize?
+    @State private var placeholder: CGSize?
+
+    static func distantSize(_ size: CGSize, viewport: CGRect?, cached: CGSize?) -> CGSize? {
+        guard let viewport, viewport.height > 0, size.width > 0, size.height > 0,
+              cached == nil || cached?.width == size.width else { return nil }
+        // Different unload and restore thresholds avoid churn when reversing direction.
+        let margin = max(600, viewport.height * 1.5) + (cached == nil ? viewport.height : 0)
+        return viewport.minY > size.height + margin || viewport.maxY < -margin ? size : nil
+    }
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            if let placeholder, !voiceOver {
+                Color.clear.frame(height: placeholder.height)
+            } else {
+                content()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGSize?.self) { proxy in
+            Self.distantSize(proxy.size, viewport: proxy.bounds(of: .scrollView), cached: placeholder)
+        } action: { size in
+            distant = size
+            if size == nil { placeholder = nil }
+        }
+        .task(id: distant) {
+            // Wait for wrapping tables and window resizing to settle before unloading.
+            guard let distant, placeholder == nil else { return }
+            do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+            guard self.distant == distant, !Task.isCancelled else { return }
+            placeholder = distant
+        }
     }
 }
 

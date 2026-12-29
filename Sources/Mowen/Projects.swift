@@ -73,6 +73,7 @@ struct ProjectHeading: View {
     @State private var confirmTrust = false
     @State private var confirmRemoval = false
     @State private var confirmWorktree = false
+    @State private var preferences = false
 
     var body: some View {
         HStack(spacing: 2) {
@@ -86,22 +87,32 @@ struct ProjectHeading: View {
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).help(project.directory + (project.trusted ? tr(" · 已信任") : tr(" · 未信任")))
             if store.creatingWorktree == project.id { ProgressView().controlSize(.small) }
-            Menu {
-                Button(tr("新建独立工作树对话…")) { confirmWorktree = true }
-                    .disabled(store.creatingWorktree != nil)
-                Button(tr("在访达中打开")) { NSWorkspace.shared.open(URL(fileURLWithPath: project.directory)) }
-                Button(project.trusted ? tr("撤销文件夹信任…") : tr("信任此文件夹…")) { confirmTrust = true }
-                Divider()
-                Button(tr("移除项目…")) { confirmRemoval = true }
+            InkMenu {
+                [
+                    .shortcut(tr("项目偏好"), symbol: "slider.horizontal.3") { preferences = true },
+                    .shortcut(tr("在访达中打开"), symbol: "folder") {
+                        NSWorkspace.shared.open(URL(fileURLWithPath: project.directory))
+                    },
+                    .divider,
+                    .init(tr("新建独立工作树对话"), symbol: "arrow.triangle.branch",
+                          disabled: store.creatingWorktree != nil) { confirmWorktree = true },
+                    .init(project.trusted ? tr("撤销文件夹信任") : tr("信任此文件夹"),
+                          symbol: project.trusted ? "xmark.shield" : "checkmark.shield") { confirmTrust = true },
+                    .divider,
+                    .init(tr("移除项目"), symbol: "trash", destructive: true) { confirmRemoval = true }
+                ]
             } label: {
                 Image(systemName: "ellipsis").frame(width: 22, height: 28)
-            }.menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 22)
+            }.buttonStyle(.plain)
                 .accessibilityLabel(tr("项目选项")).help(tr("项目选项"))
             IconControl(symbol: "plus", title: tr("在「%@」中新建对话", String(project.name)), size: 24) {
                 store.projectChat(project.id)
             }
         }.foregroundStyle(palette.ink).padding(.leading, 8).padding(.trailing, 4)
             .frame(height: 34).navigationHighlight()
+            .inkSheet(isPresented: $preferences) {
+                ProjectPreferences(store: store, project: project)
+            }
             .inkSheet(isPresented: $confirmWorktree) {
                 ActionDialog(title: tr("新建独立工作树对话"), symbol: "arrow.triangle.branch",
                              confirm: tr("创建工作树"), action: {

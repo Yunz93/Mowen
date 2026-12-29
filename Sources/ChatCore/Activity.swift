@@ -17,12 +17,16 @@ package struct ModelUsage: Codable, Equatable {
 
     // Only versioned equivalents contribute to the headline. The old Pi USD
     // estimates remain available on their original rows.
-    package static func estimates(_ rows: [ModelUsage]) -> [String] {
-        ["USD", "CNY"].compactMap { code -> String? in
+    package static func estimatedCosts(_ rows: [ModelUsage]) -> [(currency: String, amount: Double)] {
+        ["USD", "CNY"].compactMap { code -> (currency: String, amount: Double)? in
             let total = rows.lazy.filter { $0.currency == code && $0.requests > $0.unpriced }
                 .reduce(0.0) { $0 + $1.cost }
-            return total > 0 ? amount(total, currency: code) : nil
+            return total > 0 ? (code, total) : nil
         }
+    }
+
+    package static func estimates(_ rows: [ModelUsage]) -> [String] {
+        estimatedCosts(rows).map { amount($0.amount, currency: $0.currency) }
     }
 
     package static func equivalent(_ rows: [ModelUsage]) -> String? {
@@ -111,6 +115,15 @@ package enum ActivityState: Int {
         if chat.queued?.isEmpty == false { return .queued }
         guard let last = chat.messages.last else { return nil }
         return last.interrupted || last.role != .assistant ? .interrupted : .finished
+    }
+
+    static func notification(previous: UUID?, pending: UUID?, ended: Bool, failed: Bool,
+                             compacting: Bool, last: Message?) -> ActivityState? {
+        if let pending, pending != previous { return .approval }
+        guard ended else { return nil }
+        if failed { return .failed }
+        guard !compacting, let last, last.role == .assistant, !last.interrupted else { return nil }
+        return .finished
     }
 
     package var title: String {

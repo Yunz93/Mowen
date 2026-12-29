@@ -253,6 +253,16 @@ struct VerifiedModels {
         return try fingerprint(service, key: token) == receipt.fingerprint ? token : ""
     }
 
+    // UI refresh must not request an interactive password read. Sending always
+    // rechecks the actual credential against its receipt in credential(for:).
+    func configured(_ service: Service) -> Bool {
+        guard service.supportedProvider else { return false }
+        guard !service.oauth, let vault, vault.storage(for: service.account) == .keychain else {
+            return allows(service)
+        }
+        return receipts.contains { $0.service.sameModel(as: service) } && Keychain.contains(service.account)
+    }
+
     func allows(_ service: Service) -> Bool {
         (try? credential(for: service).isEmpty) == false
     }

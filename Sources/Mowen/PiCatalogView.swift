@@ -13,6 +13,7 @@ struct PiCatalogView: View {
     let resume: Bool
     let source: Service
     let showPi: () -> Void
+    var advanced: (() -> Void)? = nil
     let finish: (Bool) -> Void
     @State private var choosingPath = true
     @State private var recommendedID = ""
@@ -143,6 +144,9 @@ struct PiCatalogView: View {
                 } else {
                     IconControl(symbol: "xmark", title: tr("关闭")) { finish(false) }.keyboardShortcut(.cancelAction)
                 }
+            }
+            if let advanced, login == nil && !codexLogin && task == nil {
+                Button(tr("高级连接"), action: advanced).buttonStyle(.link)
             }
             if welcome && compact && task == nil && !codexLogin {
                 HStack {

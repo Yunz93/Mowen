@@ -41,6 +41,29 @@ struct DialogHeading: View {
     }
 }
 
+struct PanelActions: View {
+    let confirm: String
+    var enabled = true
+    var defaultAction = false
+    var busy = false
+    var back: (() -> Void)?
+    let action: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if busy { ProgressView().controlSize(.small) }
+            Spacer(minLength: 0)
+            Button(back == nil ? tr("取消") : tr("返回"), action: back ?? { dismiss() })
+                .keyboardShortcut(.cancelAction).buttonStyle(DialogButtonStyle(kind: .cancel))
+            Button(confirm, action: action)
+                .keyboardShortcut(defaultAction ? .defaultAction : nil)
+                .buttonStyle(DialogButtonStyle(kind: enabled ? .primary : .cancel))
+                .disabled(!enabled)
+        }
+    }
+}
+
 struct ActionDialog<Content: View>: View {
     let title: String
     let symbol: String

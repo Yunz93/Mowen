@@ -225,10 +225,12 @@ function config(name) {
 
 async function connect({endpoint, model:id, key, catalog, openaiRoutes}) {
     const url = new URL(endpoint);
-    if (url.protocol !== "https:") fail("model");
+    const custom = !catalog?.oauth && /^mowen-(openai|anthropic):[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.exec(catalog?.provider ?? "");
+    const local = custom && url.protocol === "http:" && ["localhost","127.0.0.1","[::1]"].includes(url.hostname);
+    if ((!local && url.protocol !== "https:") || url.username || url.password || url.search || url.hash) fail("model");
     globalThis.fetch = openAIFetch(runtime, openaiRoutes, nativeFetch);
     const modelRuntime = await ModelRuntime.create({modelsPath:null, refreshOnCreate:false});
-    if (catalog) {
+    if (catalog && !custom) {
         let model = modelRuntime.getModel(catalog.provider, id);
         if (!model && catalog.provider === "deepseek" && !catalog.oauth && id === "deepseek-v4-flash") {
             const flash = modelRuntime.getModel("deepseek", "deepseek-flash");
@@ -242,21 +244,26 @@ async function connect({endpoint, model:id, key, catalog, openaiRoutes}) {
         }
         return {modelRuntime, model};
     }
-    // Preserve the exact HTTPS endpoint selected in earlier versions of Mowen.
-    const target = new URL("/chat/completions", url);
+    // The SDK appends its own path. Pin the actual request to the verified endpoint.
+    const anthropic = custom?.[1] === "anthropic";
+    const suffix = anthropic ? "/v1/messages" : "/chat/completions";
+    if (custom && !url.pathname.endsWith(suffix)) fail("model");
+    const target = new URL(suffix, url);
     globalThis.fetch = (resource, init) => {
         const address = new URL(resource.url ?? resource);
-        if (address.href === target.href) {
-            return nativeFetch(endpoint, { ...init, redirect:"error", signal:AbortSignal.any(
+        if (address.origin === target.origin && address.pathname === target.pathname) {
+            const destination = new URL(endpoint);
+            if (anthropic) destination.search = address.search;
+            return nativeFetch(destination.href, { ...init, redirect:"error", signal:AbortSignal.any(
                 [init?.signal, AbortSignal.timeout(120000)].filter(Boolean)) });
         }
-        return nativeFetch(resource, init);
+        return nativeFetch(resource, custom ? {...init, redirect:"error"} : init);
     };
     modelRuntime.registerProvider(provider, {
-        api:"openai-completions", baseUrl:url.origin,
-        models:[{ id, name:id, input:["text","image"], reasoning:true,
+        api:anthropic ? "anthropic-messages" : "openai-completions", baseUrl:url.origin,
+        models:[{ id, name:id, input:["text","image"], reasoning:!custom,
             contextWindow:128000, maxTokens:8192, cost:zero,
-            compat:{ supportsReasoningEffort:true, supportsStore:false, supportsDeveloperRole:false,
+            compat:anthropic ? undefined : { supportsReasoningEffort:!custom, supportsStore:false, supportsDeveloperRole:false,
                 ...(url.hostname === "api.deepseek.com" ? {thinkingFormat:"deepseek"} : {}) } }]
     });
     await modelRuntime.setRuntimeApiKey(provider, key);
@@ -459,6 +466,7 @@ async function run(request) {
     } else {
         let failure;
         let text = "";
+        let newParagraph = false;
         const steering = new Map();
         const pulse = setInterval(() => {
             if (review.trace.active) send({type:"heartbeat"});
@@ -481,16 +489,23 @@ async function run(request) {
                 }
             }
             if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
-                text += event.assistantMessageEvent.delta;
-                send({type:"delta",text:event.assistantMessageEvent.delta});
+                const delta = event.assistantMessageEvent.delta;
+                if (!delta) return;
+                // Separate consecutive assistant messages even when steering skipped the tools.
+                const chunk = newParagraph && !text.endsWith("\n\n") ? "\n\n" + delta : delta;
+                newParagraph = false;
+                text += chunk;
+                send({type:"delta",text:chunk});
             }
             if (event.type === "message_end" && event.message.role === "assistant") {
+                newParagraph = text.length > 0;
                 const {usage,stopReason,errorMessage} = event.message;
                 if (stopReason === "error") failure = errorMessage || "model";
                 // Only new provider responses, never the replayed branch or session totals.
                 const sample = usage && measureReply(request, usage);
                 if (sample) send(sample);
             }
+            if (event.type === "tool_execution_end") newParagraph = false;
             if (event.type.startsWith("tool_execution_")) review.trace.accept(event);
         });
         try {

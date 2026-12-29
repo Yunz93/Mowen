@@ -61,6 +61,19 @@ struct KeyStoragePrompt: Identifiable {
     var unlockOnly = false
 }
 
+struct AutomaticUnlockRow: View {
+    @Binding var remember: Bool
+    @Environment(\.inkPalette) private var palette
+
+    var body: some View {
+        Toggle(isOn: $remember) {
+            Label(tr("在此 Mac 上自动解锁"), systemImage: "lock.open")
+                .labelStyle(SettingsLabelStyle()).fontWeight(.medium)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }.toggleStyle(.switch).tint(palette.accent).frame(minHeight: 40)
+    }
+}
+
 struct KeyStorageDialog: View {
     let vault: APIKeyVault
     let compact: Bool
@@ -69,10 +82,10 @@ struct KeyStorageDialog: View {
     let resume: Bool
     let apply: (KeyStorage) -> Void
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.inkPalette) private var palette
     @State private var choice: KeyStorage
     @State private var password = ""
     @State private var confirmation = ""
+    @State private var remember = false
     @State private var error = ""
     @State private var unlocking: Task<Void, Never>?
 
@@ -107,7 +120,7 @@ struct KeyStorageDialog: View {
         case .keychain:
             return switchingBack ? tr("保存到系统钥匙串后移除此账号的加密副本。") : tr("由 macOS 管理，重启后仍可使用。")
         case .encrypted:
-            return vault.exists ? tr("本机所有加密密钥共用主密码，每次启动只需解锁一次。")
+            return vault.exists ? tr("本机所有加密密钥共用主密码。")
                 : tr("请设置独立主密码，至少 8 个字符。忘记后无法找回加密密钥。")
         }
     }
@@ -116,35 +129,54 @@ struct KeyStorageDialog: View {
         VStack(alignment: .leading, spacing: compact ? 10 : 14) {
             DialogHeading(title: prompt.failure == nil ? tr("密钥存储") : tr("钥匙串不可用"),
                           symbol: "lock.shield", compact: compact)
-            if let failure = prompt.failure {
-                Text(failure).font(.callout).foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
+            ViewThatFits(in: .vertical) {
+                fields.fixedSize(horizontal: false, vertical: true)
+                ScrollView { fields }.frame(height: compact ? 270 : 370)
             }
-            if !prompt.unlockOnly {
-                InkChoice(title: tr("密钥存储"), selection: $choice,
-                          options: prompt.failure == nil ? KeyStorage.allCases : [.encrypted, .session],
-                          segmented: true, compact: compact) { $0.title }
-            }
-            Text(explanation).font(.callout).foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
-            if needsPassword {
-                SecureField(tr("主密码"), text: $password).inkField()
-                if !vault.exists {
-                    SecureField(tr("确认主密码"), text: $confirmation).inkField()
+            PanelActions(confirm: confirmTitle, enabled: !needsPassword || !password.isEmpty,
+                         defaultAction: true, busy: unlocking != nil, action: submit)
+        }
+        .padding(InkLayout.panelInset(compact))
+        .frame(width: compact ? ChatLayout.compactWidth : ChatLayout.panelWidth)
+        .frame(maxHeight: compact ? 390 : 520)
+        .fixedSize(horizontal: false, vertical: true)
+        .disabled(unlocking != nil)
+        .onChange(of: choice) { password = ""; confirmation = ""; remember = false; error = "" }
+        .onDisappear { unlocking?.cancel(); password = ""; confirmation = "" }
+    }
+
+    private var fields: some View {
+        VStack(alignment: .leading, spacing: compact ? 10 : 14) {
+            if let failure = prompt.failure { PanelNote(text: failure, warning: true) }
+            PanelGroup {
+                VStack(alignment: .leading, spacing: 8) {
+                    if !prompt.unlockOnly {
+                        InkChoice(title: tr("密钥存储"), selection: $choice,
+                                  options: prompt.failure == nil ? KeyStorage.allCases : [.encrypted, .session],
+                                  segmented: true, compact: compact) { $0.title }
+                    }
+                    PanelNote(text: explanation)
+                }.padding(.vertical, compact ? 9 : 12)
+                if needsPassword {
+                    InkRule()
+                    PanelInput(title: tr("主密码"), symbol: "key", prompt: tr("输入主密码"),
+                               compact: compact, secure: true, text: $password)
+                    if !vault.exists {
+                        InkRule()
+                        PanelInput(title: tr("确认主密码"), symbol: "checkmark.shield", prompt: tr("再次输入"),
+                                   compact: compact, secure: true, text: $confirmation)
+                    }
                 }
             }
-            if !error.isEmpty { Text(error).font(.callout).foregroundStyle(palette.warning) }
-            HStack {
-                if unlocking != nil { ProgressView().controlSize(.small) }
-                Spacer()
-                Button(tr("取消")) { dismiss() }.keyboardShortcut(.cancelAction).buttonStyle(DialogButtonStyle(kind: .cancel))
-                Button(confirmTitle) { submit() }
-                    .keyboardShortcut(.defaultAction).buttonStyle(DialogButtonStyle(kind: .primary))
-                    .disabled(needsPassword && password.isEmpty)
+            if choice == .encrypted && (needsPassword || remember) {
+                PanelGroup {
+                    AutomaticUnlockRow(remember: $remember)
+                    PanelNote(text: tr("将解锁密钥保存到系统钥匙串。可在「模型配置」中关闭。"))
+                        .padding(.leading, 28).padding(.bottom, compact ? 9 : 12)
+                }
             }
+            if !error.isEmpty { PanelNote(text: error, warning: true) }
         }
-        .padding(compact ? 16 : 22).frame(width: compact ? ChatLayout.compactWidth : 432, alignment: .leading)
-        .disabled(unlocking != nil)
-        .onChange(of: choice) { password = ""; confirmation = ""; error = "" }
-        .onDisappear { unlocking?.cancel(); password = ""; confirmation = "" }
     }
 
     private func submit() {
@@ -158,6 +190,7 @@ struct KeyStorageDialog: View {
             do {
                 if needsPassword { try await vault.unlock(password) }
                 try Task.checkCancellation()
+                if remember && choice == .encrypted { try vault.rememberUnlock(using: Keychain.rememberUnlock) }
                 dismiss()
                 apply(choice)
             } catch { self.error = error.localizedDescription }

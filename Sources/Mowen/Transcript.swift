@@ -25,7 +25,10 @@ struct Transcript: View {
     let addImage: () -> Void
     @Binding var following: Bool
     let resizeFollowID: UUID
+    var recoveredOffsets: [UUID: [Int]] = [:]
     @State private var pageSize = 60
+    @State private var tracking = ScrollTracking()
+    @State private var actions = TranscriptActions()
     @AppStorage(MessageFontSize.key) private var fontSize = MessageFontSize.automatic
 
     var body: some View {
@@ -37,6 +40,8 @@ struct Transcript: View {
                 welcome
             }
         } else {
+            // Keep callbacks current even when the message itself hasn't changed.
+            let _ = actions.update(retry: retry, fork: fork, suggest: suggest)
             ScrollViewReader { reader in
                 ScrollView {
                     // A lazy stack can move the end offscreen as tall replies replace its estimates.
@@ -47,10 +52,11 @@ struct Transcript: View {
                         }
                         ForEach(chat.messages.suffix(pageSize)) { message in
                             let last = chat.messages.last?.id == message.id
-                            MessageRow(message: message, palette: palette, streaming: last && running,
-                                       compact: compact, failure: last ? failure : nil,
-                                       retry: last && !running ? retry : nil,
-                                       fork: { fork(message.id) }, suggest: suggest, fontSize: fontSize)
+                            TranscriptEntry(message: message, palette: palette, compact: compact,
+                                            fontSize: fontSize, recoveredOffsets: recoveredOffsets[message.id],
+                                            streaming: last && running, failure: last ? failure : nil,
+                                            canRetry: last && !running, actions: actions)
+                                .equatable()
                                 .padding(.top, message.role == .user ? (compact ? 22 : 26) : (compact ? 12 : 14))
                         }
                         Color.clear.frame(height: compact ? 14 : 20).id("end")
@@ -64,8 +70,8 @@ struct Transcript: View {
                         return TranscriptPosition(height: proxy.size.height, viewport: viewport)
                     } action: { position in
                         guard let position else { return }
-                        let previous = lastPosition
-                        lastPosition = position
+                        let previous = tracking.previous
+                        tracking.previous = position
                         // Reflow (including asynchronous Markdown) is not a user scroll.
                         if position.atEnd {
                             if !following { following = true }
@@ -95,7 +101,10 @@ struct Transcript: View {
         }
     }
 
-    @State private var lastPosition: TranscriptPosition?
+    // Coordinates are bookkeeping for the next event, not presentation state.
+    private final class ScrollTracking {
+        var previous: TranscriptPosition?
+    }
 
     private struct TranscriptPosition: Equatable {
         let height: CGFloat
@@ -115,6 +124,41 @@ struct Transcript: View {
                 }
             }.padding(.top, 4)
         }.frame(maxWidth: .infinity)
+    }
+}
+
+final class TranscriptActions: Equatable {
+    static func == (lhs: TranscriptActions, rhs: TranscriptActions) -> Bool { lhs === rhs }
+
+    private(set) var retry: () -> Void = {}
+    private(set) var fork: (UUID) -> Void = { _ in }
+    private(set) var suggest: (String) -> Void = { _ in }
+
+    func update(retry: @escaping () -> Void, fork: @escaping (UUID) -> Void, suggest: @escaping (String) -> Void) {
+        self.retry = retry
+        self.fork = fork
+        self.suggest = suggest
+    }
+}
+
+// Only the tail normally changes on a stream update. Include all visual inputs
+// so edits, recovered step positions and transitions to history still reflow.
+struct TranscriptEntry: View, Equatable {
+    let message: Message
+    let palette: Palette
+    let compact: Bool
+    let fontSize: Int
+    let recoveredOffsets: [Int]?
+    let streaming: Bool
+    let failure: String?
+    let canRetry: Bool
+    let actions: TranscriptActions
+
+    var body: some View {
+        MessageRow(message: message, palette: palette, streaming: streaming, compact: compact,
+                   failure: failure, retry: canRetry ? { actions.retry() } : nil,
+                   fork: { actions.fork(message.id) }, suggest: { actions.suggest($0) },
+                   fontSize: fontSize, recoveredOffsets: recoveredOffsets)
     }
 }
 
@@ -145,6 +189,7 @@ struct MessageRow: View {
     let fork: () -> Void
     let suggest: (String) -> Void
     var fontSize = MessageFontSize.automatic
+    var recoveredOffsets: [Int]? = nil
     @State private var copied = false
     @State private var hovered = false
     @FocusState private var menuFocused: Bool
@@ -185,23 +230,11 @@ struct MessageRow: View {
                         .background(palette.bubble, in: UnevenRoundedRectangle(
                             topLeadingRadius: compact ? 15 : 18, bottomLeadingRadius: compact ? 15 : 18,
                             bottomTrailingRadius: compact ? 7 : 5, topTrailingRadius: compact ? 15 : 18))
-                        .contextMenu { Button(tr("复制消息"), action: copyText) }
+                        .inkContextMenu { [.init(tr("复制消息"), symbol: "doc.on.doc", action: copyText)] }
                 }
             } else {
-                if let steps = message.steps, !steps.isEmpty {
-                    ToolSummary(steps: steps, compact: compact)
-                }
-                if !message.text.isEmpty {
-                    let hasMenu = controls == .hoverMenu || controls == .retryLink
-                    MessageMarkdown(text: message.text, compact: compact, fontSize: fontSize, streaming: streaming).equatable()
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.trailing, hasMenu ? MiniLayout.menuSize + 2 : 0)
-                        .frame(minHeight: hasMenu ? MiniLayout.menuSize : nil, alignment: .topLeading)
-                        .overlay(alignment: .topTrailing) {
-                            if hasMenu { replyMenu }
-                        }
-                        .contentShape(Rectangle())
-                } else if streaming {
+                replyContent
+                if streaming && message.text.isEmpty {
                     ProgressView().controlSize(.small)
                 }
                 if !streaming && (message.interrupted || failure != nil) {
@@ -222,7 +255,32 @@ struct MessageRow: View {
         .padding(.leading, user ? (compact ? 38 : 44) : 0)
         .padding(.trailing, user && compact ? MiniLayout.inset - 2 : 0)
         .frame(maxWidth: .infinity, alignment: user ? .trailing : .leading)
-        .onHover { hovered = $0 }
+        // Crossing gaps between tool groups shouldn't toggle the row toolbar.
+        .contentShape(Rectangle())
+        .onHover { if !user { hovered = $0 } }
+    }
+
+    private var replyContent: some View {
+        let parts = message.replyParts(recovered: recoveredOffsets)
+        let lastText = parts.lastIndex { if case .text = $0 { return true }; return false }
+        return ForEach(parts.indices, id: \.self) { i in
+            switch parts[i] {
+            case .tools(let steps):
+                ToolSummary(steps: steps, compact: compact)
+                    .padding(.vertical, compact ? 2 : 4)
+            case .text(let text):
+                let hasMenu = i == lastText && (controls == .hoverMenu || controls == .retryLink)
+                MessageMarkdown(text: text, compact: compact, fontSize: fontSize,
+                                streaming: streaming && i == parts.count - 1, inTranscript: true).equatable()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, hasMenu ? MiniLayout.menuSize + 2 : 0)
+                    .frame(minHeight: hasMenu ? MiniLayout.menuSize : nil, alignment: .topLeading)
+                    .overlay(alignment: .topTrailing) {
+                        if hasMenu { replyMenu }
+                    }
+                    .contentShape(Rectangle())
+            }
+        }
     }
 
     private var fileLabels: some View {
@@ -235,17 +293,20 @@ struct MessageRow: View {
     }
 
     private var replyMenu: some View {
-        Menu {
-            Button(tr("复制回复"), action: copyText)
-            if !message.interrupted { Button(tr("从这里创建分支"), action: fork) }
-            if let retry { Button(tr("重新生成"), action: retry) }
+        InkMenu(compact: true) {
+            var items: [InkMenuItem] = [.shortcut(tr("复制回复"), symbol: "doc.on.doc", action: copyText)]
+            if !message.interrupted {
+                items.append(.shortcut(tr("从这里创建分支"), symbol: "arrow.triangle.branch", short: tr("创建分支"), action: fork))
+            }
+            if let retry { items.append(.shortcut(tr("重新生成"), symbol: "arrow.clockwise", action: retry)) }
+            return items
         } label: {
             Image(systemName: "ellipsis")
                 .foregroundStyle(palette.muted)
                 .opacity(hovered || menuFocused ? 1 : 0)
                 .frame(width: MiniLayout.menuSize, height: MiniLayout.menuSize).contentShape(Rectangle())
         }
-        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
+        .buttonStyle(.plain)
         .accessibilityLabel(tr("回复操作"))
         .focused($menuFocused)
     }
@@ -271,15 +332,17 @@ struct MessageRow: View {
                 IconControl(symbol: "arrow.clockwise", title: tr("重新生成"), size: 28, action: retry)
             }
             if !message.interrupted {
-                Menu {
-                    Button(tr("从这里创建分支"), action: fork)
-                    Divider()
-                    Button(tr("再短一点")) { suggest(tr("再短一点")) }
-                    Button(tr("换个更轻松的语气")) { suggest(tr("换个更轻松的语气")) }
+                InkMenu {
+                    [
+                        .init(tr("从这里创建分支"), symbol: "arrow.triangle.branch", action: fork),
+                        .divider,
+                        .init(tr("再短一点"), symbol: "text.alignleft") { suggest(tr("再短一点")) },
+                        .init(tr("换个更轻松的语气"), symbol: "face.smiling") { suggest(tr("换个更轻松的语气")) }
+                    ]
                 } label: {
                     Image(systemName: "ellipsis").frame(width: 28, height: 28)
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 28)
+                .buttonStyle(.plain)
                 .accessibilityLabel(tr("更多回复操作"))
             }
         }
@@ -288,7 +351,7 @@ struct MessageRow: View {
 
     private func copyText() {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(message.text, forType: .string)
+        NSPasteboard.general.setString(message.readableText(recovered: recoveredOffsets), forType: .string)
         copied = true
     }
 }

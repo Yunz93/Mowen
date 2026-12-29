@@ -142,8 +142,8 @@ extension ModelDirectoryTests {
         return folder
     }
 
-    private func login(in folder: URL, account: String, refresh: String = "sample-refresh") throws {
-        let data: [String: Any] = ["openai": ["type": "oauth", "accountId": account, "access": "sample-access",
+    private func login(in folder: URL, account: String, refresh: String = "sample-refresh", provider: String = "openai") throws {
+        let data: [String: Any] = [provider: ["type": "oauth", "accountId": account, "access": "sample-access",
                                                "refresh": refresh, "expires": 4_102_444_800_000] as [String: Any]]
         try JSONSerialization.data(withJSONObject: data).write(to: folder.appendingPathComponent("Agent/auth.json"))
     }
@@ -354,6 +354,80 @@ extension ModelDirectoryTests {
         XCTAssertTrue(store.configure(other))
         XCTAssertNil(openAI.selection(for: store.library.current.service))
         XCTAssertEqual(second.selection(for: store.library.current.service), other)
+    }
+
+    @MainActor
+    func testModelChoiceOpensFromSheetAndRechecksAccessOnSelection() async throws {
+        for compact in [false, true] {
+            let folder = try temporaryFolder()
+            let store = ChatStore(directory: folder)
+            defer { store.shutdown() }
+            let vendor = PiCatalog.Vendor(id: "openai-codex", name: "OpenAI Codex", oauth: true, apiKey: false, signed: true)
+            try login(in: folder, account: "original", provider: vendor.id)
+            let access = VerifiedModels(store.installer)
+            for id in ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-5.6-luna"] {
+                let entry = PiCatalog.Entry(id: id, name: id, endpoint: "https://chatgpt.com/backend-api",
+                                            levels: [.minimal, .low, .medium, .high, .xhigh, .max], images: true)
+                let service = Service(vendor: vendor, entry: entry, oauth: true)
+                try access.record(service, name: vendor.name, verifiedWith: XCTUnwrap(access.fingerprint(service)))
+                if id == "gpt-6.3-astra" { XCTAssertTrue(store.configure(service)) }
+            }
+            store.think(.high)
+            store.setFast(true)
+            let panel = ModelConfiguration(store: store, compact: compact, more: { _ in XCTFail() },
+                                           configure: { XCTAssertTrue(store.configure($0)) })
+            let host = NSHostingView(rootView: Color.clear.frame(width: 740, height: 540)
+                .inkSheet(isPresented: .constant(true)) { panel })
+            let parent = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
+                                  styleMask: .titled, backing: .buffered, defer: false)
+            parent.contentView = host
+            parent.alphaValue = 0
+            parent.orderFront(nil)
+            defer { parent.orderOut(nil); parent.contentView = nil }
+            try await Task.sleep(for: .milliseconds(450))
+            let sheet = try XCTUnwrap(parent.attachedSheet)
+            let chat = store.library.selected
+
+            // Send events directly to these test windows without moving the system pointer.
+            func click(_ window: NSWindow, fromTop: CGFloat) throws {
+                let bounds = try XCTUnwrap(window.contentView).bounds
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    let event = NSEvent.mouseEvent(with: type, location: NSPoint(x: bounds.midX, y: bounds.height - fromTop),
+                        modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                        context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
+                    window.sendEvent(try XCTUnwrap(event))
+                }
+            }
+            func openChoices() async throws -> NSWindow {
+                let existing = Set(NSApp.windows.filter(\.isVisible).map(ObjectIdentifier.init))
+                try click(sheet, fromTop: compact ? 104 : 128)
+                let deadline = ContinuousClock.now + .seconds(2)
+                repeat {
+                    try await Task.sleep(for: .milliseconds(50))
+                    if let overlay = NSApp.windows.first(where: {
+                        $0.isVisible && !existing.contains(ObjectIdentifier($0)) && $0.frame.width >= 260
+                    }) {
+                        try await Task.sleep(for: .milliseconds(220))
+                        return overlay
+                    }
+                } while ContinuousClock.now < deadline
+                throw SetupError("未弹出模型列表。")
+            }
+            let first = try await openChoices()
+            XCTAssertEqual(store.library.current.service.model, "gpt-6.3-astra")
+            try click(first, fromTop: 36)
+            try await Task.sleep(for: .milliseconds(350))
+            XCTAssertEqual(store.library.current.service.model, "gpt-5.6-luna")
+            XCTAssertEqual(store.library.current.thinking, .high)
+            XCTAssertFalse(store.library.current.fast)
+            XCTAssertTrue(parent.attachedSheet === sheet)
+            let second = try await openChoices()
+            try login(in: folder, account: "changed", provider: vendor.id)
+            try click(second, fromTop: 36 + (compact ? 30 : 34))
+            try await Task.sleep(for: .milliseconds(350))
+            XCTAssertEqual(store.library.current.service.model, "gpt-5.6-luna")
+            XCTAssertEqual(store.library.selected, chat)
+        }
     }
 
     @MainActor

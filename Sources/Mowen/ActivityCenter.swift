@@ -2,106 +2,49 @@
 import SwiftUI
 import ChatCore
 
+enum UsageScope: Hashable {
+    case all, current, project(UUID)
+
+    func report(in library: Library) -> [ModelUsage] {
+        switch self {
+        case .all: ModelUsage.report(library.chats)
+        case .current: ModelUsage.report([library.current])
+        case .project(let id): ModelUsage.report(library.chats.filter { $0.project == id })
+        }
+    }
+}
+
 struct ActivityCenter: View {
-    let store: ChatStore
+    let library: Library
     let compact: Bool
     let close: () -> Void
-    @Environment(\.inkPalette) private var palette
-    @State private var page = 0
-    @State private var scope = "all"
-    @State private var activeOnly = false
+    @State private var scope: UsageScope
 
-    private struct Row: Identifiable {
-        let chat: Conversation
-        let state: ActivityState
-        var id: UUID { chat.id }
-        var pending: Bool { state != .finished && state != .interrupted }
-    }
-
-    private var chats: [Conversation] {
-        store.library.chats.filter {
-            scope == "all" || (scope == "current" ? $0.id == store.library.selected : $0.project?.uuidString == scope)
-        }
-    }
-
-    private var tasks: [Row] {
-        let approvals = store.approvals
-        let failures = store.failures
-        let compactFailures = store.compactionFailures
-        return chats.compactMap { chat -> Row? in
-            let id = chat.id
-            let state = ActivityState.resolve(chat, approval: approvals[id] != nil, running: store.running(id),
-                                              failed: failures[id] != nil || compactFailures[id] != nil)
-            return state.map { Row(chat: chat, state: $0) }
-        }.sorted {
-            $0.state == $1.state ? $0.chat.updated > $1.chat.updated : $0.state.rawValue < $1.state.rawValue
-        }
+    init(library: Library, compact: Bool, initialScope: UsageScope = .all, close: @escaping () -> Void) {
+        self.library = library
+        self.compact = compact
+        self.close = close
+        _scope = State(initialValue: initialScope)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: compact && page == 1 ? 8 : 12) {
-            PanelHeader(title: tr("任务与用量"), symbol: "chart.bar", compact: compact) {
+        VStack(alignment: .leading, spacing: compact ? 8 : 12) {
+            PanelHeader(title: tr("任务用量"), symbol: "chart.bar", compact: compact) {
+                InkChoice(title: tr("范围"), selection: $scope,
+                          options: [.all, .current] + library.projects.map { .project($0.id) }, compact: compact) { option in
+                    switch option {
+                    case .all: tr("全部会话")
+                    case .current: tr("当前对话")
+                    case .project(let id): library.projects.first { $0.id == id }?.name ?? tr("范围")
+                    }
+                }
+                .frame(maxWidth: compact ? 116 : 210, alignment: .trailing)
                 IconControl(symbol: "xmark", title: tr("关闭"), action: close).keyboardShortcut(.cancelAction)
             }
-            InkChoice(title: tr("视图"), selection: $page, options: [0, 1], segmented: true, compact: compact) {
-                $0 == 0 ? tr("任务") : tr("用量与费用")
-            }
-            HStack {
-                InkChoice(title: tr("范围"), selection: $scope,
-                          options: ["all", "current"] + store.library.projects.map { $0.id.uuidString }, compact: compact) { id in
-                    if id == "all" { return tr("全部会话") }
-                    if id == "current" { return tr("当前对话") }
-                    return store.library.projects.first { $0.id.uuidString == id }?.name ?? id
-                }
-                Spacer(minLength: 4)
-                if page == 0 {
-                    Toggle(tr("仅待处理"), isOn: $activeOnly).toggleStyle(.checkbox)
-                }
-            }
-            if page == 0 { taskList } else { report }
+            UsageReport(rows: scope.report(in: library), compact: compact).id(scope)
         }
         .padding(InkLayout.panelInset(compact))
         .frame(width: compact ? ChatLayout.compactWidth : ChatLayout.panelWidth, height: compact ? 350 : 480)
-    }
-
-    private var taskList: some View {
-        let visible = activeOnly ? tasks.filter(\.pending) : tasks
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                if visible.isEmpty { Text(tr("暂无任务")).foregroundStyle(palette.muted) }
-                ForEach(visible) { row in
-                    InkRule()
-                    HStack {
-                        Button {
-                            store.select(row.id)
-                            close()
-                        } label: {
-                            VStack(alignment: .leading, spacing: 5) {
-                                HStack {
-                                    Text(verbatim: row.chat.title).lineLimit(1).fontWeight(.medium)
-                                    Spacer()
-                                    Text(row.state.title).font(.caption).foregroundStyle(row.pending ? palette.accent : palette.muted)
-                                }
-                                let project = store.library.projects.first { $0.id == row.chat.project }?.name
-                                let count = row.chat.queued?.count ?? 0
-                                HStack {
-                                    Text(verbatim: [project, row.chat.service.model].compactMap { $0 }.joined(separator: " · "))
-                                        .lineLimit(1).truncationMode(.middle)
-                                    if count > 0 { Text(tr("排队 %@", String(count))).fixedSize() }
-                                }.font(.caption).foregroundStyle(palette.muted)
-                            }.contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                        if store.running(row.id) {
-                            IconControl(symbol: "stop.circle", title: tr("停止")) { store.stop(row.id) }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private var report: some View {
-        UsageReport(rows: ModelUsage.report(chats), compact: compact).id(scope)
     }
 }
 
@@ -111,21 +54,24 @@ struct UsageReport: View {
     @Environment(\.inkPalette) private var palette
 
     var body: some View {
-        let amounts = ModelUsage.estimates(rows)
         let usage = UsageBreakdown(rows)
         VStack(alignment: .leading, spacing: compact ? 5 : 8) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    total(usage.total).fixedSize()
-                    Spacer(minLength: 0)
-                    estimates(amounts).fixedSize()
-                }
+            HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
-                    total(usage.total)
-                    estimates(amounts)
+                    Text(tr("累计用量")).font(.caption).foregroundStyle(palette.muted)
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(ModelUsage.millions(usage.total)).font(.inkTitle(compact ? 16 : 19))
+                        Text("MToken").font(.callout).foregroundStyle(palette.muted)
+                    }
+                }
+                Spacer(minLength: 0)
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text(tr("API 等值估算")).font(.caption).foregroundStyle(palette.muted)
+                    UsagePrices(rows: rows).font(.inkTitle(compact ? 16 : 19))
                 }
             }
-            .monospacedDigit()
+            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+            .padding(.vertical, compact ? 2 : 4)
             InkRule()
             ScrollViewReader { proxy in
                 ScrollView {
@@ -138,7 +84,7 @@ struct UsageReport: View {
                             InkRule()
                             Text(tr("模型用量占比")).font(.callout.weight(.semibold)).foregroundStyle(palette.ink)
                             ForEach(usage.models) { model in
-                                UsageLine(model: model, share: usage.share(model.tokens)) {
+                                UsageLine(model: model, share: usage.share(model.tokens), compact: compact) {
                                     proxy.scrollTo(model.id)
                                 }
                                 .id(model.id)
@@ -157,21 +103,21 @@ struct UsageReport: View {
             }
         }
     }
+}
 
-    private func total(_ tokens: UInt64) -> some View {
-        Text(ModelUsage.millions(tokens) + " MToken")
-            .font(.inkTitle(18))
-    }
+private struct UsagePrices: View {
+    let rows: [ModelUsage]
 
-    private func estimates(_ amounts: [String]) -> some View {
-        VStack(alignment: .trailing, spacing: 3) {
-            Text(amounts.isEmpty ? tr("暂无价格") : tr("API 等值估算"))
-                .font(.caption).foregroundStyle(palette.muted)
-            if !compact && !amounts.isEmpty {
-                Text(verbatim: amounts.joined(separator: " · ")).font(.inkTitle(13)).fixedSize(horizontal: false, vertical: true)
-            } else {
-                ForEach(amounts, id: \.self) { amount in
-                    Text(verbatim: amount).font(.inkTitle(13))
+    var body: some View {
+        let costs = ModelUsage.estimatedCosts(rows)
+        if costs.isEmpty {
+            Text(tr("暂无价格"))
+        } else {
+            VStack(alignment: .trailing, spacing: 3) {
+                ForEach(costs, id: \.currency) { cost in
+                    let exact = ModelUsage.amount(cost.amount, currency: cost.currency)
+                    Text(verbatim: cost.currency + " " + UsageFormat.shortNumber(cost.amount, money: true))
+                        .help(exact).accessibilityLabel(exact)
                 }
             }
         }
@@ -181,43 +127,40 @@ struct UsageReport: View {
 private struct UsageLine: View {
     let model: UsageBreakdown.Model
     let share: Double
+    let compact: Bool
     let reveal: () -> Void
     @State private var expanded = false
     @Environment(\.inkPalette) private var palette
 
     var body: some View {
         DisclosureGroup(isExpanded: $expanded) {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(spacing: 8) {
                 ForEach(model.rows, id: \.key) { row in
-                    VStack(alignment: .leading, spacing: 3) {
-                        if model.rows.count > 1 {
-                            Text((row.currency ?? tr("旧版估算")) + " · " + ModelUsage.millions(row.tokens) + " MToken")
-                                .fontWeight(.medium)
-                        }
-                        Text(tr("%@ 次回复", row.requests.formatted()))
-                        Text(tr("输入 %@ · 输出 %@ · 缓存 %@", ModelUsage.millions(row.input),
-                                ModelUsage.millions(row.output), ModelUsage.millions(row.cache)))
-                    }
+                    UsageMetrics(row: row, showCurrency: model.rows.count > 1, compact: compact)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         } label: {
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: compact ? 5 : 7) {
                 HStack(spacing: 6) {
                     Text(verbatim: model.id.model).lineLimit(1).truncationMode(.middle).help(model.id.model)
                     Spacer(minLength: 0)
                     Text(tokenPercent(share)).fixedSize()
-                }.font(.callout.weight(.medium)).foregroundStyle(palette.ink)
+                }.font(.callout.weight(.semibold)).foregroundStyle(palette.ink)
                 GeometryReader { proxy in
                     Capsule().fill(palette.rule)
                         .overlay(alignment: .leading) {
                             Capsule().fill(palette.accent).frame(width: proxy.size.width * share)
                         }
-                }.frame(height: 5).accessibilityHidden(true)
+                }.frame(height: 4).accessibilityHidden(true)
                 let provider = ModelProviders.names[model.id.provider] ?? model.id.provider
-                let amounts = ModelUsage.estimates(model.rows)
-                Text(verbatim: ([provider, ModelUsage.millions(model.tokens) + " MToken"] + amounts)
-                    .joined(separator: " · "))
+                HStack(alignment: .firstTextBaseline, spacing: compact ? 8 : 14) {
+                    Text(verbatim: provider).lineLimit(1).truncationMode(.middle).help(provider)
+                    Spacer(minLength: 0)
+                    Text(ModelUsage.millions(model.tokens) + " MToken").layoutPriority(1)
+                    UsagePrices(rows: model.rows)
+                        .frame(minWidth: compact ? 61 : 76, alignment: .trailing)
+                        .layoutPriority(1)
+                }.lineLimit(1).minimumScaleFactor(0.8)
                 ForEach(model.rows, id: \.key) { row in
                     if row.currency == nil && row.requests > row.unpriced {
                         Text(tr("旧版估算（未计入合计）· %@", ModelUsage.amount(row.cost, currency: "USD")))
@@ -226,11 +169,67 @@ private struct UsageLine: View {
                 let missing = model.rows.reduce(UInt64(0)) { $0 + $1.unpriced }
                 if missing > 0 { Text(tr("其中 %@ 次缺少价格", missing.formatted())) }
             }
-            .contentShape(Rectangle()).onTapGesture { expanded.toggle() }
         }
+        .disclosureGroupStyle(InkDisclosureStyle())
         .monospacedDigit()
         .onChange(of: expanded) { _, open in
             if open { reveal() }
         }
+    }
+}
+
+struct UsageMetrics: View {
+    let row: ModelUsage
+    let showCurrency: Bool
+    let compact: Bool
+    @Environment(\.inkPalette) private var palette
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if showCurrency {
+                HStack {
+                    Text(row.currency ?? tr("旧版估算")).fontWeight(.semibold)
+                    Spacer()
+                    Text(ModelUsage.millions(row.tokens) + " MToken")
+                }
+                InkRule()
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    requests
+                    metric(.input, row.input)
+                    metric(.output, row.output)
+                    metric(.cache, row.cache)
+                }
+                VStack(spacing: 10) {
+                    HStack { requests; metric(.input, row.input) }
+                    HStack { metric(.output, row.output); metric(.cache, row.cache) }
+                }
+            }
+        }
+        .font(.caption).monospacedDigit().foregroundStyle(palette.muted)
+        .padding(compact ? 8 : 10)
+        .background(palette.bubble, in: RoundedRectangle(cornerRadius: InkLayout.rowRadius))
+    }
+
+    private var requests: some View {
+        cell(tr("回复次数"), value: row.requests.formatted())
+    }
+
+    private func metric(_ part: UsageBreakdown.Part, _ tokens: UInt64) -> some View {
+        cell(part.label, value: ModelUsage.millions(tokens), marker: part.color(palette))
+    }
+
+    private func cell(_ title: String, value: String, marker: Color? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                if let marker { Circle().fill(marker).frame(width: 6, height: 6) }
+                Text(title)
+            }
+            Text(verbatim: value).font(.inkTitle(compact ? 11 : 12)).foregroundStyle(palette.ink)
+        }
+        .lineLimit(1).minimumScaleFactor(0.8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }

@@ -10,6 +10,17 @@ package struct AgentSkill: Identifiable, Sendable {
     package let resource: PiResource?
     package var id: String { name.lowercased() }
 
+    package static let installationRoots = [".agents/skills", ".pi/agent/skills", ".codex/skills", ".claude/skills"]
+
+    // Never bind a Pi package or an unrelated same-name folder to a global CLI record.
+    package func globalInstallation(in home: URL) -> String? {
+        guard resource == nil, localDirectory != nil else { return nil }
+        let directory = file.deletingLastPathComponent()
+        return Self.installationRoots.map { $0 + "/" + directory.lastPathComponent }.first {
+            home.appendingPathComponent($0).path == directory.path && directory.resolvingSymlinksInPath().path == directory.path
+        }
+    }
+
     fileprivate let root: URL
     fileprivate let localDirectory: URL?
 
@@ -33,6 +44,10 @@ package struct AgentSkill: Identifiable, Sendable {
         let handle = try FileHandle(forReadingFrom: file)
         defer { try? handle.close() }
         return try handle.read(upToCount: 16 * 1024) ?? Data()
+    }
+
+    package static func documentName(_ bytes: Data) -> String? {
+        header(Data(bytes.prefix(16 * 1024)))["name"]
     }
 
     package static func validDocument(_ bytes: Data) -> Bool {
@@ -77,7 +92,7 @@ package struct AgentSkill: Identifiable, Sendable {
 package extension PiRuntime {
     /// Prefer shared installations over provider-specific mirrors, then managed Pi copies.
     func agentSkills(home: URL = FileManager.default.homeDirectoryForCurrentUser, project: UUID? = nil) throws -> [AgentSkill] {
-        let paths = [".agents/skills", ".pi/agent/skills", ".codex/skills", ".claude/skills"]
+        let paths = AgentSkill.installationRoots
         let roots = paths.map { home.appendingPathComponent($0, isDirectory: true).resolvingSymlinksInPath() }
         var seen = Set<String>()
         var skills: [String: AgentSkill] = [:]

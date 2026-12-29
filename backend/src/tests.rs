@@ -41,6 +41,53 @@ fn inject(backend: &mut Backend, question: &str) -> mpsc::Sender<Event> {
 }
 
 #[test]
+fn project_preferences_affect_only_future_chats_and_survive_restart() {
+    let (root, mut app) = setup();
+    let folder = root.path().join("project");
+    std::fs::create_dir(&folder).unwrap();
+    app.execute(Command::AddProject {
+        directory: folder,
+        trusted: false,
+    })
+    .unwrap();
+    let project = app.library.projects[0].id;
+    let old = app.library.selected;
+    let mut service = app.library.chats[0].service.clone();
+    service.model = "custom".to_string();
+    service.endpoint = "http://127.0.0.1:11434/v1/chat/completions".into();
+    assert!(service.validate().is_err());
+    service.catalog = Some(model::Catalog {
+        provider: format!("mowen-openai:{}", Uuid::new_v4()),
+        oauth: false,
+        levels: vec![model::Thinking::Off],
+    });
+    let mut insecure = service.clone();
+    insecure.endpoint = "http://gateway.invalid/v1/chat/completions".into();
+    assert!(insecure.validate().is_err());
+    app.library.services.push(service.clone());
+    let command = json!({"op":"projectpreferences","id":project,"service":service,"mode":"read"});
+    app.execute(serde_json::from_value(command).unwrap())
+        .unwrap();
+    assert!(app.library.chat(old).unwrap().mode == model::ToolMode::Standard);
+    assert!(app.library.chat(old).unwrap().service != service);
+    drop(app);
+    let (_unused, fallback) = setup();
+    let mut app = Backend::open(root.path().to_owned(), fallback.library).unwrap();
+    app.execute(Command::ProjectChat { id: project }).unwrap();
+    let chat = &app.library.chats[0];
+    assert!(chat.mode == model::ToolMode::Read && chat.service == service);
+    assert!(chat.policy == model::ApprovalPolicy::Ai);
+    app.execute(Command::ProjectPreferences {
+        id: project,
+        service: None,
+        mode: None,
+    })
+    .unwrap();
+    app.execute(Command::ProjectChat { id: project }).unwrap();
+    assert!(app.library.chats[0].mode == model::ToolMode::Standard);
+}
+
+#[test]
 fn stop_discards_late_chunks_and_context() {
     let (_dir, mut backend) = setup();
     let id = backend.library.selected;
@@ -61,6 +108,38 @@ fn stop_discards_late_chunks_and_context() {
     assert_eq!(reply["updates"][0]["text"], "hello");
     assert_eq!(reply["updates"][0]["interrupted"], false);
     assert!(backend.runs.is_empty());
+}
+
+#[test]
+fn reply_positions_include_buffered_utf8_and_survive_reopen() {
+    let (dir, mut app) = setup();
+    let id = app.library.selected;
+    let tx = inject(&mut app, "timeline");
+    let step = || {
+        Event::Step(serde_json::from_value(json!({"name":"read","ms":12,"failed":false})).unwrap())
+    };
+    tx.try_send(Event::Delta("先".into())).unwrap();
+    app.poll().unwrap();
+    tx.try_send(Event::Delta("看看🔎".into())).unwrap();
+    tx.try_send(step()).unwrap();
+    tx.try_send(step()).unwrap();
+    tx.try_send(Event::Delta("再改".into())).unwrap();
+    tx.try_send(step()).unwrap();
+    tx.try_send(Event::Delta("好了".into())).unwrap();
+    let response = app.poll().unwrap();
+    let row = &response["library"]["chats"][0]["messages"][1];
+    assert_eq!(row["text"], "先看看🔎再改好了");
+    assert_eq!(row["steps"][0]["textOffset"], "先看看🔎".len());
+    assert_eq!(row["steps"][1]["textOffset"], "先看看🔎".len());
+    assert_eq!(row["steps"][2]["textOffset"], "先看看🔎再改".len());
+    tx.try_send(Event::Delta("!".into())).unwrap();
+    tx.try_send(Event::End(Ok(()))).unwrap();
+    assert_eq!(app.poll().unwrap()["updates"][0]["text"], "!");
+    drop(app);
+    let mut restored = Backend::open(dir.path().to_owned(), setup().1.library).unwrap();
+    let reply = &restored.library.chat(id).unwrap().messages[1];
+    assert_eq!(reply.text, "先看看🔎再改好了!");
+    assert_eq!(reply.steps[2].text_offset, Some("先看看🔎再改".len()));
 }
 
 #[test]
@@ -256,11 +335,7 @@ fn attach_test_runtime(root: &std::path::Path) {
 #[test]
 #[ignore = "Set MOWEN_PI_RUNTIME to the embedded Pi runtime"]
 fn real_pi_legacy_deepseek_verifies_and_sends_the_same_model() {
-    use std::{thread::sleep, time::Duration};
-    let (dir, mut backend) = setup();
-    attach_test_runtime(dir.path());
-    let id = backend.library.selected;
-    let service = Service {
+    verify_and_send(Service {
         catalog: Some(model::Catalog {
             provider: "deepseek".into(),
             oauth: false,
@@ -268,7 +343,30 @@ fn real_pi_legacy_deepseek_verifies_and_sends_the_same_model() {
         }),
         endpoint: "https://api.deepseek.com".into(),
         model: "deepseek-v4-flash".into(),
-    };
+    });
+}
+
+#[test]
+#[ignore = "Set MOWEN_PI_RUNTIME to the embedded Pi runtime"]
+fn real_pi_pins_custom_gateway_and_protocol() {
+    for (api, path) in [("openai", "chat/completions"), ("anthropic", "messages")] {
+        verify_and_send(Service {
+            catalog: Some(model::Catalog {
+                provider: format!("mowen-{api}:{}", Uuid::new_v4()),
+                oauth: false,
+                levels: vec![model::Thinking::Off],
+            }),
+            endpoint: format!("http://127.0.0.1:11434/tenant/v1/{path}"),
+            model: "local-demo".into(),
+        });
+    }
+}
+
+fn verify_and_send(service: Service) {
+    use std::{thread::sleep, time::Duration};
+    let (dir, mut backend) = setup();
+    attach_test_runtime(dir.path());
+    let id = backend.library.selected;
     backend.verify(id, service.clone(), "demo".into()).unwrap();
     for _ in 0..750 {
         sleep(Duration::from_millis(20));
@@ -362,7 +460,7 @@ fn real_pi_sdk_approval_roundtrip() {
         fs::write(root.join("resources.json"), resources.to_string()).unwrap();
         backend
             .execute(Command::Send {
-                text: "request-write".into(),
+                text: "request-write timeline-fixture".into(),
                 images: vec![],
                 files: vec![model::Attachment {
                     name: "计划.md".into(),
@@ -412,10 +510,9 @@ fn real_pi_sdk_approval_roundtrip() {
                 .any(|m| m["role"] == "assistant" && m.to_string().contains("已处理")));
             assert!(messages.iter().filter(|m| m["role"] == "tool").count() >= 2);
         }
-        assert_eq!(
-            backend.library.chats[0].messages.last().unwrap().text,
-            "已处理"
-        );
+        let reply = backend.library.chats[0].messages.last().unwrap();
+        assert_eq!(reply.text, "开始检查。已处理");
+        assert_eq!(reply.steps[0].text_offset, Some("开始检查。".len()));
     }
 }
 
@@ -777,6 +874,8 @@ fn real_pi_reuse_restore_fork_and_modes() {
         id: project,
         directory: directory.clone(),
         identity: None,
+        service: None,
+        mode: None,
     });
     let chat = backend.library.chat(fork_id).unwrap();
     chat.workspace = Some(directory);
@@ -993,6 +1092,7 @@ fn pending_jobs_are_durable_and_explicit_after_stop() {
     );
     assert_eq!(live["tools"][id.to_string()]["output"], "transient-preview");
     tx.try_send(Event::Step(model::Step {
+        text_offset: None,
         approval: None,
         name: "bash".into(),
         command: Some("git status --short".into()),

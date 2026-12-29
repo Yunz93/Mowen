@@ -3,6 +3,7 @@
   "private": true,
   "license": "MPL-2.0",
   "dependencies": {
-    "@earendil-works/pi-coding-agent": "1.11.0"
+    "@earendil-works/pi-coding-agent": "1.11.0",
+    "skills": "1.13.1"
   }
 }

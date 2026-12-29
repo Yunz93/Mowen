@@ -40,6 +40,7 @@ package final class ChatStore {
     package private(set) var approvals: [UUID: ToolRequest] = [:]
     package private(set) var tools: [UUID: ToolActivity] = [:]
     package private(set) var steering: Set<UUID> = []
+    @ObservationIgnored package var activityChanged: (([UUID: ActivityState]) -> Void)?
     package var busy: Bool { !active.isEmpty }
     private let backend = Bridge()
     private var active: Set<UUID> = []
@@ -118,6 +119,10 @@ package final class ChatStore {
             UserDefaults.standard.set(true, forKey: revocationKey(id))
         }
     }
+    package func savePreferences(_ id: UUID, service: Service?, mode: ToolMode?) -> Bool {
+        dispatch(Command(op: "projectpreferences", id: id, service: service, mode: mode)) && storageError == nil
+    }
+
     package func projectChat(_ id: UUID) { dispatch(Command(op: "projectchat", id: id)) }
     package private(set) var creatingWorktree: UUID?
 
@@ -269,7 +274,18 @@ package final class ChatStore {
                 }
             }
             let pending = byChat(response.approvals)
-            if approvals != pending { approvals = pending }
+            let approvalsChanged = approvals != pending
+            var events = [UUID: ActivityState]()
+            let ended = command.op == "poll" ? active.subtracting(running) : []
+            if approvalsChanged || !ended.isEmpty {
+                for id in ended.union(pending.keys) {
+                    guard let chat = library.chats.first(where: { $0.id == id }) else { continue }
+                    events[id] = ActivityState.notification(previous: approvals[id]?.id, pending: pending[id]?.id,
+                        ended: ended.contains(id), failed: mapped[id] != nil, compacting: compacting.contains(id),
+                        last: chat.messages.last)
+                }
+                approvals = pending
+            }
             let executing = byChat(response.tools)
             if tools != executing { tools = executing }
             // A failed compression has no new reply and must not offer to retry the previous one.
@@ -282,6 +298,7 @@ package final class ChatStore {
             if storageError != response.storageError { storageError = response.storageError }
             if let ids = response.steering, ids != steering { steering = ids }
             if active != running { active = running }
+            if approvalsChanged || !events.isEmpty { activityChanged?(events) }
             if !active.isEmpty && polling == nil { startPolling() }
             return true
         } catch {

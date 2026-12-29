@@ -65,7 +65,17 @@ impl Service {
     pub fn validate(&self) -> Result<()> {
         let error = "请填写有效的 HTTPS 接口和模型名称。";
         let url = url::Url::parse(&self.endpoint).map_err(|_| error)?;
-        if url.scheme() != "https"
+        let custom = self.catalog.as_ref().is_some_and(|c| {
+            !c.oauth
+                && c.provider.split_once(':').is_some_and(|(kind, id)| {
+                    matches!(kind, "mowen-openai" | "mowen-anthropic")
+                        && Uuid::parse_str(id).is_ok()
+                })
+        });
+        let local = custom
+            && url.scheme() == "http"
+            && matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"));
+        if (!local && url.scheme() != "https")
             || url.host().is_none()
             || !url.username().is_empty()
             || url.password().is_some()
@@ -94,6 +104,13 @@ pub struct Attachment {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Step {
     pub name: String,
+    // UTF-8 bytes already streamed when this step completed. Old rows lack this field.
+    #[serde(
+        default,
+        rename = "textOffset",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub text_offset: Option<usize>,
     pub ms: u64,
     pub failed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -292,6 +309,10 @@ pub struct Project {
     pub id: Uuid,
     pub directory: String,
     pub identity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<Service>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<ToolMode>,
 }
 
 impl Project {

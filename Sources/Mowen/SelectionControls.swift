@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import SwiftUI
 
-/// The same shape is used for native menus and controls that open a detail panel.
+/// The same shape is used for popover menus and controls that open a detail panel.
 struct ChoiceButtonStyle: ButtonStyle {
     var compact = false
     var subtle = false
@@ -79,12 +79,12 @@ struct InkChoice<Value: Hashable>: View {
     }
 
     private var menu: some View {
-        Menu {
-            Picker(title, selection: $selection) {
-                ForEach(options, id: \.self) { option in
-                    Text(verbatim: name(option)).tag(option)
+        InkMenu(compact: compact, width: compact ? 268 : 296) {
+            options.map { option in
+                InkMenuItem(name(option), selected: option == selection) {
+                    if option != selection { selection = option }
                 }
-            }.pickerStyle(.inline)
+            }
         } label: {
             HStack(spacing: 7) {
                 if let symbol { Image(systemName: symbol).foregroundStyle(palette.muted) }
@@ -93,7 +93,6 @@ struct InkChoice<Value: Hashable>: View {
                 ChoiceChevron()
             }
         }
-        .menuStyle(.button).menuIndicator(.hidden)
         .buttonStyle(ChoiceButtonStyle(compact: compact))
         .disabled(options.isEmpty)
         .accessibilityLabel(title).accessibilityValue(current)

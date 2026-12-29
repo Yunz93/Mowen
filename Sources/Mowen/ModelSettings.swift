@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import SwiftUI
 import Security
+import LocalAuthentication
 import ChatCore
 
 enum Keychain {
@@ -8,6 +9,42 @@ enum Keychain {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: "com.yunz93.mowen.chat",
          kSecAttrAccount as String: endpoint]
+    }
+
+    // A separate namespace prevents model credentials from being used as vault keys.
+    private static func unlockQuery(_ account: String) -> [String: Any] {
+        var item = query(account)
+        item[kSecAttrService as String] = "com.yunz93.mowen.vault-unlock"
+        return item
+    }
+
+    static func silentUnlock(_ account: String) -> Data? {
+        var item = unlockQuery(account)
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        item[kSecUseAuthenticationContext as String] = context
+        item[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(item as CFDictionary, &result) == errSecSuccess else { return nil }
+        return result as? Data
+    }
+
+    static func rememberUnlock(_ account: String, _ data: Data) throws {
+        try requireDefault()
+        let item = unlockQuery(account)
+        let values = [kSecValueData as String: data]
+        var record = item.merging(values) { _, new in new }
+        record[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        var status = SecItemAdd(record as CFDictionary, nil)
+        if status == errSecDuplicateItem {
+            status = SecItemUpdate(item as CFDictionary, values as CFDictionary)
+        }
+        guard status == errSecSuccess else { throw failure(status, operation: .save) }
+    }
+
+    static func forgetUnlock(_ account: String) throws {
+        let status = SecItemDelete(unlockQuery(account) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw failure(status, operation: .remove) }
     }
 
     static func contains(_ endpoint: String) -> Bool {
@@ -191,14 +228,18 @@ struct ModelSettings: View {
     var source: Service? = nil
     let finish: (Bool) -> Void
     @State private var showingPi = false
+    @State private var advanced = false
 
     var body: some View {
         Group {
-            if showingPi {
+            if advanced {
+                AdvancedConnection(store: store, compact: compact, resume: resume, back: { advanced = false }, finish: finish)
+            } else if showingPi {
                 PiSetup(store: store, compact: compact, done: { showingPi = false })
             } else {
                 PiCatalogView(store: store, compact: compact, welcome: welcome, resume: resume,
-                              source: source ?? store.library.current.service, showPi: { showingPi = true }, finish: finish)
+                              source: source ?? store.library.current.service, showPi: { showingPi = true },
+                              advanced: { advanced = true }, finish: finish)
             }
         }.interactiveDismissDisabled()
     }

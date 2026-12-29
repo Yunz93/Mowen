@@ -20,7 +20,27 @@ https.get = (url, options, respond) => {
 syncBuiltinESMExports();
 appendFileSync("workers.log",process.pid+"\n");
 globalThis.fetch = async (url, init) => {
-    if (String(url) === "https://api.deepseek.com/chat/completions") {
+    const target = new URL(url);
+    if (target.host === "127.0.0.1:11434") {
+        const headers = new Headers(init.headers);
+        if (init.redirect !== "error" || JSON.parse(init.body).model !== "local-demo") throw Error("Unexpected request");
+        if (target.pathname === "/tenant/v1/messages") {
+            if (headers.get("x-api-key") !== "demo") throw Error("Missing Anthropic key");
+            const events = [
+                {type:"message_start",message:{id:"mock",type:"message",role:"assistant",content:[],model:"local-demo",
+                    usage:{input_tokens:2,output_tokens:0}}},
+                {type:"content_block_start",index:0,content_block:{type:"text",text:""}},
+                {type:"content_block_delta",index:0,delta:{type:"text_delta",text:"OK"}},
+                {type:"content_block_stop",index:0},
+                {type:"message_delta",delta:{stop_reason:"end_turn"},usage:{output_tokens:1}},
+                {type:"message_stop"}
+            ];
+            return new Response(events.map(e=>"event: "+e.type+"\ndata: "+JSON.stringify(e)+"\n\n").join(""),
+                {headers:{"Content-Type":"text/event-stream"}});
+        }
+        if (target.pathname !== "/tenant/v1/chat/completions" || headers.get("authorization") !== "Bearer demo")
+            throw Error("Missing OpenAI key");
+    } else if (String(url) === "https://api.deepseek.com/chat/completions") {
         if (JSON.parse(init.body).model !== "deepseek-v4-flash") throw Error("Changed model ID");
     } else if (!["https://mowen.invalid/v1/chat/completions","https://api.openai.com/v1/chat/completions"].includes(String(url)) || init.redirect !== "error")
         throw Error("Unexpected endpoint");
@@ -68,6 +88,7 @@ globalThis.fetch = async (url, init) => {
                 {index:1,id:"web2",type:"function",function:{name:"bash",arguments:JSON.stringify({command:"curl -sL https://example.com/"})}}
             ]});
         } else if (call) {
+            if (text.includes("timeline-fixture")) send({content:"开始检查。"});
             send({tool_calls:[{index:0,id:"w1",type:"function",
                 function:tool}]});
         } else {

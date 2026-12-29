@@ -187,7 +187,9 @@ struct SplitDiff: View {
                     .background(review.notes.contains { $0.location == note.location } ? palette.bubble : .clear)
                 palette.highlightedCode(line.text, other: other?.text, tint: tint).font(.inkCode(fontSize))
                     .foregroundStyle(palette.ink).textSelection(.enabled)
-                    .contextMenu { if !readOnly { Button(tr("添加行评论…")) { comment = note } } }
+                    .inkContextMenu(enabled: !readOnly) {
+                        [.init(tr("添加行评论…"), symbol: "text.bubble") { comment = note }]
+                    }
                 if line.noNewline {
                     Image(systemName: "return.left").font(.caption2).foregroundStyle(palette.muted)
                         .help(tr("文件末尾没有换行符")).accessibilityLabel(tr("文件末尾没有换行符"))

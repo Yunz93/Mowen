@@ -154,16 +154,20 @@ impl Backend {
     }
 
     fn project_chat(&mut self, id: Uuid) -> Result<()> {
-        let directory = self
+        let project = self
             .library
             .projects
             .iter()
             .find(|p| p.id == id)
-            .ok_or("项目不存在。")?
-            .directory
-            .clone();
-        let current = self.library.chat(self.library.selected)?;
-        let mut next = model::Chat::new(current.service.clone());
+            .ok_or("项目不存在。")?;
+        let directory = project.directory.clone();
+        let mode = project.mode.clone().unwrap_or_default();
+        let service = match project.service.clone() {
+            Some(service) => service,
+            None => self.library.chat(self.library.selected)?.service.clone(),
+        };
+        let mut next = model::Chat::new(service);
+        next.mode = mode;
         next.project = Some(id);
         next.workspace = Some(directory);
         next.policy = model::ApprovalPolicy::Ai;

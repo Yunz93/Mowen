@@ -47,38 +47,42 @@ struct ToolSummary: View {
             Image(systemName: blocked ? "nosign" : step.failed ? "exclamationmark.circle" : "checkmark")
                 .foregroundStyle(step.failed ? palette.ink : palette.accent)
                 .accessibilityLabel(blocked ? tr("未执行") : step.failed ? tr("失败") : tr("已完成"))
-            VStack(alignment: .leading, spacing: 3) {
+                .frame(width: 14)
+            VStack(alignment: .leading, spacing: 4) {
                 if let command = step.command {
                     Text(verbatim: Self.commandText(command))
                         .font(.inkCode(compact ? 11 : 12)).foregroundStyle(palette.ink)
-                        .lineLimit(nil)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                 } else {
-                    Text(verbatim: Self.toolName(step.name))
+                    Text(verbatim: Self.toolName(step.name)).foregroundStyle(palette.ink)
                 }
-                HStack(spacing: 6) {
-                    if blocked { Text(tr("未执行")).fontWeight(.medium) }
-                    else if step.failed { Text(tr("失败")).fontWeight(.medium) }
-                    if let approval = step.approval { Text(tr(approval)) }
-                    if !blocked { Text(Self.elapsed(Double(step.ms))).monospacedDigit().fixedSize() }
-                }.font(.caption)
+                if blocked || step.failed || step.approval != nil {
+                    HStack(spacing: 6) {
+                        if blocked { Text(tr("未执行")).fontWeight(.medium) }
+                        else if step.failed { Text(tr("失败")).fontWeight(.medium) }
+                        if let approval = step.approval { Text(tr(approval)) }
+                    }.font(.caption)
+                }
             }.frame(maxWidth: .infinity, alignment: .leading)
+            if !blocked {
+                Text(Self.elapsed(Double(step.ms))).font(.caption).monospacedDigit().fixedSize()
+            }
         }
     }
 
     var body: some View {
         DisclosureGroup(isExpanded: $expanded) {
-            VStack(alignment: .leading, spacing: 9) {
+            VStack(alignment: .leading, spacing: 8) {
                 ForEach(steps.indices, id: \.self) { i in
+                    if i > 0 { InkRule() }
                     stepRow(steps[i])
                 }
-            }.padding(.vertical, 5)
+            }.padding(.bottom, 4)
         } label: {
             Text(verbatim: summaryTitle)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle()).onTapGesture { expanded.toggle() }
         }
+        .disclosureGroupStyle(InkDisclosureStyle())
         .font(.callout).foregroundStyle(palette.muted)
     }
 }

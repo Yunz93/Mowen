@@ -37,6 +37,110 @@ private struct ScrollPreview: View {
 
 @MainActor
 final class TranscriptScrollTests: XCTestCase {
+    func testOnlyExpensiveHistoryNeedsVisibilityTracking() {
+        XCTAssertFalse(MessageMarkdown.shouldDefer(ReplyBlock.parse("简短的 **进度** 更新")))
+        XCTAssertTrue(MessageMarkdown.shouldDefer(ReplyBlock.parse(String(repeating: "一段文字\n\n", count: 12))))
+        XCTAssertTrue(MessageMarkdown.shouldDefer(ReplyBlock.parse("```swift\nprint(1)\n```")))
+        XCTAssertTrue(MessageMarkdown.shouldDefer(ReplyBlock.parse("| A | B |\n|---|---|\n| 1 | 2 |")))
+    }
+
+    func testHistoryRemeasuresOnWidthChangeAndPreloadsBeforeVisibility() {
+        let size = CGSize(width: 500, height: 200)
+        let far = CGRect(x: 0, y: 2300, width: 500, height: 400)
+        let nearby = CGRect(x: 0, y: 700, width: 500, height: 400)
+        let between = CGRect(x: 0, y: 1000, width: 500, height: 400)
+        typealias Body = MeasuredHistory<Color>
+        XCTAssertEqual(Body.distantSize(size, viewport: far, cached: nil), size)
+        XCTAssertNil(Body.distantSize(size, viewport: nearby, cached: size))
+        XCTAssertNil(Body.distantSize(size, viewport: between, cached: nil))
+        XCTAssertEqual(Body.distantSize(size, viewport: between, cached: size), size)
+        XCTAssertNil(Body.distantSize(CGSize(width: 300, height: 200), viewport: far, cached: size))
+        XCTAssertNil(Body.distantSize(size, viewport: nil, cached: size))
+    }
+
+    func testHistoryReusesOnlyUnchangedInputsAndRoutesCurrentActions() {
+        let actions = TranscriptActions()
+        let fixture = ScrollFixture()
+        fixture.startTurn()
+        fixture.append("已经完成")
+        func entry(streaming: Bool = false, retry: Bool = false, font: Int = 15,
+                   offsets: [Int]? = nil, failure: String? = nil) -> TranscriptEntry {
+            TranscriptEntry(message: fixture.chat.messages[1], palette: Palette(.light, accent: .clay, glass: false),
+                            compact: false, fontSize: font, recoveredOffsets: offsets, streaming: streaming,
+                            failure: failure, canRetry: retry, actions: actions)
+        }
+        let old = entry()
+        var selected: UUID?
+        var retried = false
+        var suggestion = ""
+        actions.update(retry: { retried = true }, fork: { selected = $0 }, suggest: { suggestion = $0 })
+        XCTAssertEqual(old, entry())
+        old.actions.fork(old.message.id)
+        old.actions.retry()
+        old.actions.suggest("继续")
+        XCTAssertEqual(selected, old.message.id)
+        XCTAssertTrue(retried)
+        XCTAssertEqual(suggestion, "继续")
+        XCTAssertNotEqual(old, entry(streaming: true))
+        XCTAssertNotEqual(old, entry(retry: true))
+        XCTAssertNotEqual(old, entry(font: 24))
+        XCTAssertNotEqual(old, entry(offsets: [0]))
+        XCTAssertNotEqual(old, entry(failure: "失败"))
+        fixture.startTurn()
+        fixture.append("生成中")
+        XCTAssertEqual(old, entry())
+        fixture.chat.messages[1].text += "。"
+        XCTAssertNotEqual(old, entry())
+    }
+
+    func testDistantHistoryUnloadsAndRestoresAtMeasuredHeight() async throws {
+        var mounted = Set<Int>()
+        let view = ScrollView {
+            VStack(spacing: 0) {
+                ForEach(0..<24, id: \.self) { index in
+                    MeasuredHistory {
+                        Color.blue.frame(height: CGFloat(140 + index))
+                            .onAppear { mounted.insert(index) }
+                            .onDisappear { mounted.remove(index) }
+                    }
+                }
+            }
+        }.frame(width: 420, height: 300)
+        let host = NSHostingView(rootView: view)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.orderFront(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
+        func waitForRows(near: Int, far: Int) async throws {
+            let deadline = ContinuousClock.now + .seconds(3)
+            repeat {
+                try await Task.sleep(for: .milliseconds(30))
+                host.layoutSubtreeIfNeeded()
+                if mounted.contains(near), !mounted.contains(far), mounted.count < 12 { return }
+            } while ContinuousClock.now < deadline
+            XCTFail("Unexpected rows \(mounted.sorted())")
+        }
+        try await waitForRows(near: 0, far: 23)
+        let scroll = try XCTUnwrap(findScroll(in: host))
+        let document = try XCTUnwrap(scroll.documentView)
+        let height = CGFloat((140..<164).reduce(0, +))
+        XCTAssertEqual(document.frame.height, height, accuracy: 1)
+        document.scroll(NSPoint(x: 0, y: height - scroll.contentSize.height))
+        try await waitForRows(near: 23, far: 0)
+        XCTAssertEqual(document.frame.height, height, accuracy: 1)
+        document.scroll(.zero)
+        try await waitForRows(near: 0, far: 23)
+        XCTAssertEqual(document.frame.height, height, accuracy: 1)
+    }
+
+    private func findScroll(in view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView { return scroll }
+        return view.subviews.compactMap { findScroll(in: $0) }.first
+    }
+
     func testMiniFollowsConsecutiveBurstsAndRespectsReadingHistory() async throws {
         try await exercise(compact: true)
     }
@@ -62,10 +166,6 @@ final class TranscriptScrollTests: XCTestCase {
         window.orderFront(nil)
         defer { window.orderOut(nil); window.contentView = nil }
 
-        func findScroll(in view: NSView) -> NSScrollView? {
-            if let scroll = view as? NSScrollView { return scroll }
-            return view.subviews.compactMap { findScroll(in: $0) }.first
-        }
         func settle(until ready: () -> Bool = { true }, line: UInt = #line) async throws {
             let deadline = ContinuousClock.now + .seconds(3)
             var last: NSRect?

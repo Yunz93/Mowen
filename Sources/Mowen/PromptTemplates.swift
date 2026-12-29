@@ -80,14 +80,15 @@ struct PromptTemplates: View {
                         }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }.buttonStyle(.plain).help(tr("添加到输入框"))
                     if item.shortcut == nil {
-                        Menu {
-                            Button(tr("编辑")) { editing = Selection(item: item, project: project) }
-                            Button(tr("删除模板"), role: .destructive) {
-                                deleting = Selection(item: item, project: project)
-                            }
+                        InkMenu(compact: compact) {
+                            [
+                                .init(tr("编辑"), symbol: "pencil") { editing = Selection(item: item, project: project) },
+                                .divider,
+                                .init(tr("删除模板"), symbol: "trash", destructive: true) { deleting = Selection(item: item, project: project) }
+                            ]
                         } label: {
                             Image(systemName: "ellipsis").frame(width: 24, height: 22)
-                        }.menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 24)
+                        }.buttonStyle(.plain)
                             .accessibilityLabel(item.title + tr(" 的操作"))
                     }
                 }.padding(.vertical, 9)

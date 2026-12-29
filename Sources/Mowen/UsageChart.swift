@@ -3,7 +3,14 @@ import ChatCore
 import Charts
 import SwiftUI
 
-private extension UsageBreakdown.Part {
+enum UsageFormat {
+    static func shortNumber(_ value: Double, money: Bool = false) -> String {
+        if value > 0 && value < 0.01 { return "<" + 0.01.formatted() }
+        return value.formatted(.number.precision(.fractionLength((money ? 2 : 0)...2)))
+    }
+}
+
+extension UsageBreakdown.Part {
     var label: String {
         switch self {
         case .input: tr("输入")

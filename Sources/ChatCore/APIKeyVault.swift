@@ -81,6 +81,26 @@ package final class APIKeyVault {
         self.salt = salt
     }
 
+    // Use a separate system keychain item for each vault generation. The salt
+    // identifies the file, but possession of the file alone cannot unlock it.
+    package var unlockAccount: String? {
+        (envelope?.salt ?? salt).map { "vault.v1." + $0.base64EncodedString() }
+    }
+
+    package func rememberUnlock(using save: (String, Data) throws -> Void) throws {
+        guard let key, let account = unlockAccount else { throw SetupError("请先解锁本地密钥。") }
+        try key.withUnsafeBytes { try save(account, Data($0)) }
+    }
+
+    package func restoreUnlock(using loadKey: (String) -> Data?) {
+        guard !unlocked, let envelope, let account = unlockAccount,
+              let data = loadKey(account), data.count == 32 else { return }
+        let candidate = SymmetricKey(data: data)
+        guard (try? contents(envelope, key: candidate)) != nil else { return }
+        key = candidate
+        salt = envelope.salt
+    }
+
     package func clear() {
         key = nil
         salt = nil

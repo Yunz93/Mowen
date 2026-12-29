@@ -10,7 +10,11 @@ package struct Service: Codable, Equatable, Hashable {
     }
     package var model: String
     package var catalog: Catalog?
-    package var account: String { catalog.map { "pi:" + $0.provider } ?? endpoint }
+    package var account: String {
+        guard let catalog else { return endpoint }
+        if customAPI != nil { return catalog.provider + "|" + endpoint + "|" + model }
+        return "pi:" + catalog.provider
+    }
     package var oauth: Bool { catalog?.oauth == true }
     package var levels: [Thinking] { catalog?.levels ?? [.off,.low,.medium,.high] }
 
@@ -31,9 +35,10 @@ package struct Service: Codable, Equatable, Hashable {
     ]
 
     package var url: URL? {
-        guard let url = URL(string: endpoint), url.scheme == "https",
-              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
-              url.fragment == nil, url.query == nil else { return nil }
+        guard let url = URL(string: endpoint), let host = url.host, !host.isEmpty,
+              url.user == nil, url.password == nil, url.fragment == nil, url.query == nil else { return nil }
+        let local = customAPI != nil && url.scheme == "http" && ["localhost", "127.0.0.1", "[::1]"].contains(host)
+        guard url.scheme == "https" || local else { return nil }
         return url
     }
 }
@@ -107,6 +112,7 @@ package struct ToolStep: Codable, Equatable {
     package let failed: Bool
     package var command: String? = nil
     package var blocked: Bool? = nil
+    package var textOffset: Int? = nil
 }
 
 package struct Message: Identifiable, Codable, Equatable {
@@ -194,6 +200,8 @@ package struct LocalProject: Identifiable, Codable, Equatable {
     package let id: UUID
     package let directory: String
     private let identity: String?
+    package let service: Service?
+    package let mode: ToolMode?
     package var name: String { URL(fileURLWithPath: directory).lastPathComponent }
     package var trusted: Bool { identity != nil }
 }

@@ -56,9 +56,10 @@ struct ApprovalSettings: View {
                 HStack {
                     Text(tr("高级 · 工具范围"))
                     Spacer()
-                    Text(chat.mode.label).foregroundStyle(palette.muted)
+                    if !advanced { Text(chat.mode.label).foregroundStyle(palette.muted) }
                 }.font(.callout)
             }
+            .disclosureGroupStyle(InkDisclosureStyle())
             ScrollView {
                 VStack(alignment: .leading, spacing: compact ? 7 : 12) {
                     if let project {

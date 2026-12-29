@@ -256,16 +256,14 @@ struct PiSetup: View {
                                 perform { try installer.toggle(item); return item.enabled ? tr("已停用") : tr("已启用") }
                             })).labelsHidden().toggleStyle(.switch).controlSize(.small).tint(palette.accent)
                         }
-                        Menu {
-                            if item.piSource != nil {
-                                Button(tr("从本地 Pi 同步")) { localPi = true }.disabled(modified)
-                            } else {
-                                Button(tr("更新")) { pending = .update(item) }
-                            }
-                            Button(tr("移除"), role: .destructive) { pending = .remove(item) }
+                        InkMenu(compact: compact) {
+                            let update = item.piSource != nil
+                                ? InkMenuItem(tr("从本地 Pi 同步"), symbol: "arrow.triangle.2.circlepath", disabled: modified) { localPi = true }
+                                : InkMenuItem(tr("更新"), symbol: "arrow.down.circle") { pending = .update(item) }
+                            return [update, .divider, .init(tr("移除"), symbol: "trash", destructive: true) { pending = .remove(item) }]
                         } label: {
                             Image(systemName: "ellipsis").frame(width: 24, height: 28)
-                        }.menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 24)
+                        }.buttonStyle(.plain)
                             .accessibilityLabel(item.name + tr(" 的操作"))
                     }.padding(.vertical, 10)
                     if item.id != resources.last?.id { InkRule() }

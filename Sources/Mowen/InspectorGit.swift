@@ -153,13 +153,11 @@ struct InspectorGit: View {
             }.padding(10).inkSurface(10).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .contextMenu {
-            if !origin.address.isEmpty {
-                Button(tr("复制远端地址")) {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(origin.address, forType: .string)
-                }
-            }
+        .inkContextMenu(enabled: !origin.address.isEmpty) {
+            [.init(tr("复制远端地址"), symbol: "doc.on.doc") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(origin.address, forType: .string)
+            }]
         }
         .help(origin.address.isEmpty ? tr("设置远端地址") : origin.address)
         .accessibilityHint(tr("设置远端地址"))

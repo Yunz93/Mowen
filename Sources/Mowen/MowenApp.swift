@@ -3,7 +3,7 @@ import SwiftUI
 import ChatCore
 
 enum Panel: String, Identifiable {
-    case activity, search, appearance, whatsNew, updates, configuration, models, welcome, projectSetup, checkpoints, branches, turnHistory, pi, mcp, compactContext, delegate, fullScreenNotice
+    case unlock, export, notifications, usage, currentUsage, search, appearance, whatsNew, updates, configuration, models, welcome, projectSetup, checkpoints, branches, turnHistory, pi, mcp, compactContext, delegate, fullScreenNotice
     var id: String { rawValue }
 }
 
@@ -33,6 +33,15 @@ struct MowenApp: App {
                 }
         }
         .onChange(of: language, initial: true) {
+            TaskNotifications.shared.install(store: store) { [openWindow] id in
+                if store.library.chats.contains(where: { $0.id == id }) {
+                    panel = nil
+                    store.select(id)
+                }
+                windowRequest = .standard
+                openWindow(id: "chat")
+                NSApp.activate(ignoringOtherApps: true)
+            }
             quitGuard.installChatOpener { [openWindow, request = $windowRequest] in
                 request.wrappedValue = .standard
                 openWindow(id: "chat")
@@ -49,7 +58,7 @@ struct MowenApp: App {
             CommandGroup(replacing: .newItem) {
                 Button(tr("新对话")) { store.newConversation() }.keyboardShortcut("n")
                     .disabled(store.locked || panel != nil)
-                Button(tr("任务与用量")) { panel = .activity }.keyboardShortcut("j", modifiers: [.command, .shift])
+                Button(tr("任务用量")) { panel = .usage }.keyboardShortcut("j", modifiers: [.command, .shift])
                 Button(tr("搜索对话…")) { panel = .search }.keyboardShortcut("k")
                     .disabled(store.locked || panel != nil)
             }
@@ -92,6 +101,7 @@ struct ChatWindow: View {
     @State private var layout = WindowLayout()
     @State private var windowChange: WindowTransition?
     @State private var reverseAfterResize = false
+    @State private var moreOpen = false
     @State private var folded = false
     @AppStorage("inspectorPinned") private var inspectorPinned = false
     @AppStorage("inspectorWidth") private var inspectorWidth = 0.0
@@ -103,6 +113,7 @@ struct ChatWindow: View {
     @State private var inspectorTab = InspectorTab.files
     @State private var sessions = WorkspaceSessions()
     @State private var following = true
+    @State private var recoveredOffsets: [UUID: [Int]] = [:]
     @State private var resizeFollowID = UUID()
     @State private var renaming: Conversation?
     @State private var newName = ""
@@ -118,6 +129,13 @@ struct ChatWindow: View {
     @State private var connectionSource: Service?
     @State private var connected = false
     private var access: VerifiedModels { VerifiedModels(store) }
+    private var needsUnlock: Bool {
+        !chat.service.oauth && !store.vault.unlocked && store.vault.storage(for: chat.service.account) == .encrypted
+    }
+    private var connectionPanel: Panel {
+        guard chat.service.supportedProvider else { return .configuration }
+        return needsUnlock ? .unlock : .models
+    }
     private func credential() throws -> String {
         let service = chat.service
         if !service.oauth, store.vault.storage(for: service.account) == .encrypted, !store.vault.unlocked { return "" }
@@ -287,7 +305,8 @@ struct ChatWindow: View {
             if !drawerOpen && panel == nil { focusComposer() }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            connected = access.allows(chat.service)
+            if store.vault.hasLockedKeys { store.vault.restoreUnlock(using: Keychain.silentUnlock) }
+            connected = access.configured(chat.service)
         }
         .onChange(of: store.failures.merging(store.compactionFailures) { _, new in new }) { previous, current in
             for (id, error) in current where previous[id] != error {
@@ -295,17 +314,18 @@ struct ChatWindow: View {
                     access.handleDenial(error, for: service)
                 }
             }
-            connected = access.allows(chat.service)
+            connected = access.configured(chat.service)
         }
         .onChange(of: chat.service, initial: true) {
-            connected = access.allows(chat.service)
+            if store.vault.hasLockedKeys { store.vault.restoreUnlock(using: Keychain.silentUnlock) }
+            connected = access.configured(chat.service)
         }
         .onAppear {
             restoreDrafts()
             QuitGuard.check = { prepareQuit() }
             inspectorOpen = inspectorPinned && UserDefaults.standard.bool(forKey: "inspectorWasOpen")
             if Provider.needsWelcome(seen: seenGuide, locked: store.locked, library: store.library),
-               !access.allows(chat.service) {
+               !access.configured(chat.service) {
                 panel = .welcome
             } else {
                 presentReleaseNotice()
@@ -325,7 +345,7 @@ struct ChatWindow: View {
                 return
             }
             pending = nil
-            connected = access.allows(chat.service)
+            connected = access.configured(chat.service)
             presentReleaseNotice()
             if !drawerOpen, panel == nil {
                 focusComposer(selection: savedCaret?.chat == chat.id ? savedCaret?.range : nil)
@@ -367,7 +387,7 @@ struct ChatWindow: View {
         HStack(spacing: 0) {
             if !mini && !folded {
                 HistorySidebar(store: store, groups: groups, fold: toggleSidebar,
-                               search: { panel = .search }, activity: { panel = .activity }, settings: { panel = .appearance },
+                               search: { panel = .search }, activity: { panel = .usage }, settings: { panel = .appearance },
                                rename: rename, delete: { deleting = $0 })
                     .transition(.move(edge: .leading).combined(with: .opacity))
             }
@@ -519,12 +539,28 @@ struct ChatWindow: View {
                 ProjectCheckpoints(project: project, runtime: store.installer, compact: mini, chat: chat,
                                    busy: store.library.chats.contains { $0.project == project.id && store.running($0.id) })
             }
-        case .activity:
-            ActivityCenter(store: store, compact: mini, close: { panel = nil })
+        case .unlock:
+            KeyStorageDialog(vault: store.vault, compact: mini, prompt: KeyStoragePrompt(initial: .encrypted, unlockOnly: true),
+                             account: chat.service.account, resume: pending?.chat == chat.id) { _ in
+                let queued = pending
+                pending = nil
+                panel = nil
+                if let queued, queued.chat == chat.id, access.allows(chat.service) {
+                    submit(retry: queued.retry, suggestion: queued.suggestion)
+                }
+            }
+        case .export:
+            ExportDialog(export: ConversationExport(chat, recoveredOffsets: recoveredOffsets), compact: mini)
+        case .notifications:
+            NotificationPreferences(store: store, compact: mini)
+        case .usage, .currentUsage:
+            ActivityCenter(library: store.library, compact: mini, initialScope: item == .currentUsage ? .current : .all) {
+                panel = nil
+            }
         case .search:
             HistorySearch(chats: ordered, compact: mini, select: store.select)
         case .appearance:
-            AppearanceSettings(compact: mini, models: { panel = .models }, pi: { panel = .pi }, updates: { panel = .updates })
+            AppearanceSettings(compact: mini, models: { panel = .models }, pi: { panel = .pi }, updates: { panel = .updates }, notifications: { panel = .notifications })
         case .updates:
             SoftwareUpdates(store: store, compact: mini, close: { panel = nil })
         case .pi, .mcp:
@@ -585,6 +621,30 @@ struct ChatWindow: View {
         }
     }
 
+    private func performMore(_ action: ConversationMenu.Action) {
+        moreOpen = false
+        switch action {
+        case .activity: panel = .currentUsage
+        case .pin: store.pin(chat.id)
+        case .rename: rename(chat)
+        case .branches: panel = .branches
+        case .export: panel = .export
+        case .compact: panel = .compactContext
+        case .newChat: store.newConversation()
+        case .turns: panel = .turnHistory
+        case .checkpoints: panel = .checkpoints
+        case .standalone: store.create()
+        case .inProject: store.createInProject()
+        case .parent: if let parent = chat.supervisor { store.select(parent) }
+        case .returnResult: if let parent = chat.supervisor { returnResult(parent) }
+        case .delegate: panel = .delegate
+        case .models: panel = .models
+        case .settings: panel = .appearance
+        case .theme: theme = palette.dark ? .light : .dark
+        case .delete: deleting = chat
+        }
+    }
+
     private var tools: some View {
         HStack(spacing: 1) {
             if queueInHeader { queueBar }
@@ -603,53 +663,16 @@ struct ChatWindow: View {
                         title: mini ? tr("恢复标准窗口（⇧⌘M）") : tr("迷你窗口（⇧⌘M）"),
                         size: buttonSize, action: toggleMode)
                 .keyboardShortcut("m", modifiers: [.command, .shift])
-            Menu {
-                if !mini {
-                    Button(palette.dark ? tr("切换为浅色") : tr("切换为深色")) { theme = palette.dark ? .light : .dark }
-                    Divider()
-                }
-                Button(tr("任务与用量")) { panel = .activity }
-                if let usage = chat.usage {
-                    Text(tr("累计 %@ MToken · 工具 %@ 次", ModelUsage.millions(usage.tokens), String(usage.calls)))
-                    if let context = usage.context {
-                        Text(tr("上下文 %@ / %@ MToken", ModelUsage.millions(context), ModelUsage.millions(usage.window)))
-                    }
-                    Text(tr("已压缩 %@ 次", String(usage.compactions)))
-                }
-                if let value = ModelUsage.equivalent(chat.meter ?? []) {
-                    Text(tr("API 等值估算 · %@", value))
-                }
-                if !chat.isEmptyComposer { Button(tr("对话分支…")) { panel = .branches } }
-                if chat.hasCompletedReply {
-                    Button(tr("压缩上下文…")) { panel = .compactContext }.disabled(store.running(chat.id))
-                    Divider()
-                }
-                if mini { Button(tr("新对话"), action: store.newConversation) }
-                if chat.project != nil {
-                    Button(tr("按轮查看变更…")) { panel = .turnHistory }
-                    Button(tr("任务检查点…")) { panel = .checkpoints }
-                    Button(tr("新建独立对话"), action: store.create)
-                } else if chat.workspace != nil {
-                    Button(tr("在此项目中新建对话"), action: store.createInProject)
-                }
-                if let parent = chat.supervisor {
-                    if store.library.chats.contains(where: { $0.id == parent }) {
-                        Button(tr("返回主对话")) { store.select(parent) }
-                        Button(tr("将结果带回主对话")) { returnResult(parent) }.disabled(store.running(chat.id))
-                    }
-                } else {
-                    Button(tr("启动只读子任务…")) { panel = .delegate }
-                        .disabled(chat.policy == .disabled || chat.mode == .chat)
-                }
-                Divider()
-                ConversationActions(store: store, chat: chat, rename: rename, delete: { deleting = $0 })
-                Divider()
-                Button(tr("设置…")) { panel = .appearance }
-                Button(tr("连接模型…")) { panel = .models }.disabled(store.running(chat.id))
-            } label: {
+            Button { moreOpen = true } label: {
                 Image(systemName: "ellipsis").frame(width: buttonSize, height: buttonSize).contentShape(Rectangle())
-            }.menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: buttonSize)
-                .accessibilityLabel(tr("更多选项"))
+            }
+            .buttonStyle(.plain).accessibilityLabel(tr("更多选项"))
+            .popover(isPresented: $moreOpen, arrowEdge: .bottom) {
+                ConversationMenu(chat: chat, compact: mini, running: store.running(chat.id),
+                                 hasParent: chat.supervisor.map { id in store.library.chats.contains { $0.id == id } } ?? false,
+                                 dark: palette.dark, perform: performMore)
+                    .id(chat.id)
+            }
             if !mini {
                 IconControl(symbol: "sidebar.right", title: inspectorOpen ? tr("收起右栏（⇧⌘I）") : tr("展开右栏（⇧⌘I）"),
                             size: buttonSize, action: toggleInspector)
@@ -665,8 +688,16 @@ struct ChatWindow: View {
                    failure: store.failures[chat.id], retry: { submit(retry: true) },
                    fork: store.fork, suggest: { submit(suggestion: $0) }, seed: insertStarter, addImage: { importing = true },
                    following: $following.transcriptFollow(for: chat.id) { store.library.selected },
-                   resizeFollowID: resizeFollowID)
+                   resizeFollowID: resizeFollowID, recoveredOffsets: recoveredOffsets)
             .id(chat.id)
+            .task(id: chat.id) {
+                let current = chat
+                recoveredOffsets = [:]
+                let log = LocalPi(root: store.installer.parent)
+                guard let positions = try? await log.replyOffsets(for: current),
+                      !Task.isCancelled, current.id == chat.id else { return }
+                recoveredOffsets = positions
+            }
     }
 
     private var turnQueue: TurnQueue {
@@ -722,8 +753,9 @@ struct ChatWindow: View {
                 if !store.installer.ready && !store.locked {
                     Button(tr("内置引擎异常，查看详情")) { panel = .pi }.buttonStyle(.link)
                 } else if !connected && !store.locked {
-                    Button { panel = chat.service.supportedProvider ? .models : .configuration } label: {
-                        Label(chat.service.supportedProvider ? tr("连接模型后即可发送") : tr("此服务商已停用，请切换模型后继续。"), systemImage: "link")
+                    Button { panel = connectionPanel } label: {
+                        if needsUnlock { Label(tr("解锁本地密钥"), systemImage: "lock.open") }
+                        else { Label(chat.service.supportedProvider ? tr("连接模型后即可发送") : tr("此服务商已停用，请切换模型后继续。"), systemImage: "link") }
                     }.buttonStyle(.link)
                 }
                 if let notice = store.compactionFailures[chat.id] {
@@ -787,7 +819,7 @@ struct ChatWindow: View {
     private func withKey(_ body: (String) -> Void) {
         do {
             let key = try credential()
-            if key.isEmpty { panel = chat.service.supportedProvider ? .models : .configuration } else { body(key) }
+            if key.isEmpty { panel = connectionPanel } else { body(key) }
         } catch { warning = (error as? SetupError)?.errorDescription ?? tr("无法读取凭据。") }
     }
 
@@ -810,7 +842,7 @@ struct ChatWindow: View {
                 connected = false
                 guard chat.service.supportedProvider else { panel = .configuration; return }
                 pending = (chat.id, retry, suggestion)
-                panel = .models
+                panel = connectionPanel
                 return
             }
             warning = nil

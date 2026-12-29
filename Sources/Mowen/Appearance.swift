@@ -150,6 +150,7 @@ enum InkLayout {
     static let panelRadius: CGFloat = 12
     static let toolHeight: CGFloat = 44
     static func panelInset(_ compact: Bool) -> CGFloat { compact ? 14 : 22 }
+    static func panelControlWidth(_ compact: Bool) -> CGFloat { compact ? 154 : 238 }
 }
 
 private struct InkSurface: ViewModifier {
@@ -176,6 +177,38 @@ private struct InkRow: ViewModifier {
         let color = selected ? palette.accent.opacity(palette.dark ? 0.16 : 0.09)
             : palette.ink.opacity(hovered ? 0.06 : 0)
         content.background(color, in: RoundedRectangle(cornerRadius: InkLayout.rowRadius, style: .continuous))
+    }
+}
+
+/// Align the first baseline with the arrow, including for multi-line labels.
+struct InkDisclosureStyle: DisclosureGroupStyle {
+    @Environment(\.inkPalette) private var palette
+    private let arrowWidth: CGFloat = 12
+    private let gap: CGFloat = 6
+
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button { configuration.isExpanded.toggle() } label: {
+                HStack(alignment: .firstTextBaseline, spacing: gap) {
+                    Image(systemName: configuration.isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10, weight: .semibold)).foregroundStyle(palette.muted)
+                        .frame(width: arrowWidth).accessibilityHidden(true)
+                    configuration.label.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(minHeight: 22).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(configuration.isExpanded ? tr("已展开") : tr("已收起"))
+            .onKeyPress(keys: [.leftArrow, .rightArrow]) { key in
+                configuration.isExpanded = key.key == .rightArrow
+                return .handled
+            }
+            if configuration.isExpanded {
+                configuration.content
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, arrowWidth + gap)
+            }
+        }
     }
 }
 
@@ -266,13 +299,73 @@ struct PanelGroup<Content: View>: View {
     }
 }
 
-private struct SettingsLabelStyle: LabelStyle {
+struct SettingsLabelStyle: LabelStyle {
     @Environment(\.inkPalette) private var palette
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: 10) {
             configuration.icon.frame(width: 18).foregroundStyle(palette.muted)
             configuration.title
         }
+    }
+}
+
+struct PanelSetting<Control: View>: View {
+    let title: String
+    let symbol: String
+    let compact: Bool
+    @ViewBuilder let control: () -> Control
+
+    var body: some View {
+        HStack(spacing: compact ? 8 : 12) {
+            Label(title, systemImage: symbol).labelStyle(SettingsLabelStyle())
+                .fontWeight(.medium).fixedSize().accessibilityHidden(true)
+            Spacer(minLength: 0)
+            control()
+        }.frame(minHeight: compact ? 38 : 46)
+    }
+}
+
+struct PanelInput: View {
+    let title: String
+    let symbol: String
+    let prompt: String
+    let compact: Bool
+    var secure = false
+    @Binding var text: String
+    @FocusState private var focused: Bool
+    @Environment(\.inkPalette) private var palette
+
+    var body: some View {
+        PanelSetting(title: title, symbol: symbol, compact: compact) {
+            let shape = RoundedRectangle(cornerRadius: InkLayout.rowRadius, style: .continuous)
+            let hint = Text(verbatim: prompt).foregroundColor(palette.muted)
+            Group {
+                if secure {
+                    SecureField(title, text: $text, prompt: hint)
+                } else {
+                    TextField(title, text: $text, prompt: hint)
+                }
+            }
+            .textFieldStyle(.plain).focused($focused)
+            .font(.system(size: compact ? 12 : 13))
+            .padding(.horizontal, compact ? 8 : 10)
+            .frame(maxWidth: InkLayout.panelControlWidth(compact), minHeight: compact ? 26 : 30)
+            .background { shape.fill(palette.bubble).onTapGesture { focused = true } }
+            .overlay(shape.strokeBorder(focused ? palette.accent : palette.rule, lineWidth: focused ? 1.5 : 0.5)
+                .allowsHitTesting(false))
+        }
+    }
+}
+
+struct PanelNote: View {
+    let text: String
+    var warning = false
+    @Environment(\.inkPalette) private var palette
+
+    var body: some View {
+        Text(verbatim: text).font(.callout).foregroundStyle(warning ? palette.warning : palette.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -330,6 +423,7 @@ struct AppearanceSettings: View {
     let models: () -> Void
     let pi: () -> Void
     let updates: () -> Void
+    var notifications: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? 8 : 14) {
@@ -392,6 +486,8 @@ struct AppearanceSettings: View {
             PanelGroup {
                 destination(tr("连接模型"), symbol: "link", action: models)
                 InkRule()
+                destination(tr("任务通知"), symbol: "bell", action: notifications)
+                InkRule()
                 destination(tr("Pi 引擎与扩展"), symbol: "puzzlepiece.extension", action: pi)
                 InkRule()
                 destination(tr("软件更新"), symbol: "arrow.triangle.2.circlepath", action: updates)
@@ -431,7 +527,7 @@ struct AppearanceSettings: View {
         }.background(colors.canvas)
     }
 
-    private var rowHeight: CGFloat { compact ? 32 : 36 }
+    private var rowHeight: CGFloat { compact ? 30 : 34 }
 
     private func switchRow(_ title: String, symbol: String, preference: Binding<Bool>) -> some View {
         HStack {

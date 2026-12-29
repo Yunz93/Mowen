@@ -44,8 +44,10 @@ impl Backend {
                         chat.usage = Some(stats);
                         continue;
                     }
-                    Ok(Event::Step(step)) => {
+                    Ok(Event::Step(mut step)) => {
                         if !run.compact && message.steps.len() < 512 {
+                            // The current poll can contain multiple interleaved deltas and steps.
+                            step.text_offset = Some(message.text.len() + delta.len());
                             message.steps.push(step);
                             snapshot = true;
                         }

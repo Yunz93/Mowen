@@ -2,72 +2,103 @@
 import ChatCore
 import SwiftUI
 
+/// Only an explicitly checked, nonempty set can reach the native updater.
 struct SharedSkillUpdates: View {
+    struct Selection: Identifiable {
+        let id = UUID()
+        let report: SkillUpdateTool.Report
+        let names: [String]
+    }
+    let selection: Selection
     let tool: SkillUpdateTool
-    let changed: () -> Void
+    let completed: ([SkillUpdateTool.Row]) -> Void
+    @State private var selected: Set<String> = []
+    @State private var busy = false
+    @State private var error: String?
     @Environment(\.inkPalette) private var palette
     @Environment(\.dismiss) private var dismiss
-    @State private var report: SkillUpdateTool.Report?
-    @State private var failure: String?
-    @State private var task: Task<Void, Never>?
-
-    private var finished: Bool {
-        if let report { return report.applied || report.updates.isEmpty }
-        return false
-    }
 
     var body: some View {
-        ActionDialog(title: tr("本机技能更新"), symbol: "arrow.triangle.2.circlepath",
-                     confirm: finished ? tr("关闭") : report == nil ? tr("检查更新") : tr("更新受管技能"),
-                     enabled: task == nil, notice: finished, action: proceed) {
-            Text(verbatim: "~/.local/bin/skills-safe-update").font(.inkCode(12)).foregroundStyle(palette.muted)
-            if task != nil {
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text(report == nil ? tr("正在检查更新…") : tr("正在更新技能…"))
-                }
-            } else if let report {
-                if !report.updates.isEmpty {
-                    Text(report.applied ? tr("已更新") : tr("可更新技能")).fontWeight(.medium)
-                    DialogDetail(report.updates.joined(separator: "\n"))
-                } else if report.conflicts.isEmpty {
-                    Text(tr("已是最新版本。"))
-                }
-                if !report.conflicts.isEmpty {
-                    Text(tr("以下冲突项保留本地版本")).foregroundStyle(palette.warning)
-                    DialogDetail(report.conflicts.joined(separator: "\n"))
-                }
-                if !finished {
-                    Text(tr("将重新检查并更新整组可合并项，包括其他客户端共享的副本。"))
-                }
-            } else {
-                Text(tr("使用上方本机工具联网检查它管理的技能。检查不会写入，更新前需再次确认。"))
-                if let failure { Text(failure).foregroundStyle(palette.warning) }
+        ActionDialog(title: tr("技能更新"), symbol: "arrow.triangle.2.circlepath",
+                     confirm: busy ? tr("正在更新技能…") : tr("更新所选 %@ 项", String(selected.count)),
+                     enabled: !selected.isEmpty && error == nil, action: apply) {
+            Text(tr("将备份选中技能和安装记录，再用上游版本替换。全局技能可能有未识别的本地修改，使用共享目录的其他客户端也会受到影响。"))
+                .foregroundStyle(palette.warning)
+            if selection.names.count > 1 {
+                Toggle(tr("全选"), isOn: Binding(get: { selected.count == selection.names.count }, set: {
+                    selected = $0 ? Set(selection.names) : []
+                })).toggleStyle(.checkbox)
             }
+            ForEach(selection.names, id: \.self) { name in
+                Toggle(isOn: Binding(get: { selected.contains(name) }, set: { on in
+                    if on { selected.insert(name) } else { selected.remove(name) }
+                })) {
+                    HStack {
+                        Text(verbatim: name).fontWeight(.medium)
+                        if let row = selection.report.rows[name] {
+                            if row.modified == true { Text(tr("本地修改")).foregroundStyle(palette.warning) }
+                            Spacer()
+                            Text(verbatim: row.displaySource ?? "Skills CLI").foregroundStyle(palette.muted).lineLimit(1)
+                        }
+                    }
+                }.toggleStyle(.checkbox)
+            }
+            if let error { Text(error).foregroundStyle(palette.warning) }
+            if busy { ProgressView().controlSize(.small) }
         }
-        .disabled(task != nil && report != nil)
-        .interactiveDismissDisabled(task != nil && report != nil)
-        .onDisappear { if report == nil { task?.cancel() } }
+        .onAppear { selected = Set(selection.names.filter { selection.report.rows[$0]?.modified != true }) }
+        .disabled(busy).interactiveDismissDisabled(busy)
     }
 
-    private func proceed() {
-        if finished { dismiss(); return }
-        guard task == nil else { return }
-        failure = nil
-        task = Task {
-            let preview = report
-            defer { task = nil }
+    private func apply() {
+        guard !busy, !selected.isEmpty else { return }
+        busy = true
+        Task {
+            defer { busy = false }
             do {
-                if let preview {
-                    report = try await tool.apply(after: preview)
-                    changed()
-                } else {
-                    report = try await tool.check()
-                }
+                let results = try await tool.apply(selection.report, selecting: selected)
+                completed(results)
+                dismiss()
             } catch {
-                report = nil
-                failure = (error as? SetupError)?.errorDescription ?? tr("技能更新工具未完成操作，请在终端检查。")
-                if preview != nil { changed() }
+                self.error = (error as? SetupError)?.errorDescription ?? tr("更新未完成，请检查备份目录和网络后重试。")
+            }
+        }
+    }
+}
+
+struct RestoreSkillBackup: View {
+    let record: SkillBackups.Record
+    let backups: SkillBackups
+    let completed: () -> Void
+    @State private var busy = false
+    @State private var error: String?
+    @Environment(\.inkPalette) private var palette
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ActionDialog(title: tr("恢复技能备份"), symbol: "clock.arrow.circlepath", confirm: tr("恢复备份"),
+                     destructive: true, enabled: error == nil, action: restore) {
+            Text(tr("恢复本次更新前的技能及全局安装记录。若更新后有其他改动，将停止恢复。"))
+            Text(record.date.formatted()).foregroundStyle(palette.muted)
+            DialogDetail(record.names.joined(separator: "\n"))
+            if let error { Text(error).foregroundStyle(palette.warning) }
+            if busy { ProgressView().controlSize(.small) }
+        }.disabled(busy).interactiveDismissDisabled(busy)
+    }
+
+    private func restore() {
+        guard !busy else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                try await Task.detached(priority: .userInitiated) { [backups, record] in
+                    try backups.restore(record)
+                }.value
+                completed()
+                dismiss()
+            } catch {
+                self.error = (error as? SetupError)?.errorDescription ?? tr("无法恢复，请在访达中检查技能备份。")
             }
         }
     }

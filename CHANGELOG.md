@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.4.0
+
+- Show tool steps between the reply passages they belong to, with a separate expandable summary for each group.
+- Verify a dedicated OpenAI or Anthropic compatible endpoint before saving it.
+- Choose default models and tools for new project chats and worktrees.
+- Receive task notifications and show pending approvals in the Dock.
+- Preview and export completed chat turns as Markdown or offline HTML.
+- Opt in to automatic unlock on this Mac for locally encrypted keys. Turn it off in Model configuration.
+- Open usage directly for a chat, project or all chats. Expand each model to see response counts, input, output and cache usage.
+- Improve scrolling in long chats and keep model, dropdown and context menus responsive.
+- Check for skill updates with the bundled Skills CLI, select updates, and restore a backup by batch.
+- Redact quoted credentials containing spaces or commas from conversation exports.
+
 ## 1.3.8
 
 - Choose between browser and device code sign-in on a redesigned Codex screen in the main window and Mini.

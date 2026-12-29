@@ -59,6 +59,11 @@ pub(super) enum Command {
         id: Uuid,
         request: Uuid,
     },
+    ProjectPreferences {
+        id: Uuid,
+        service: Option<Service>,
+        mode: Option<model::ToolMode>,
+    },
     ProjectChat {
         id: Uuid,
     },
@@ -424,6 +429,8 @@ impl Backend {
                         id,
                         directory,
                         identity: trusted.then_some(fingerprint),
+                        service: None,
+                        mode: None,
                     },
                 );
                 added = Some(id);
@@ -483,6 +490,22 @@ impl Backend {
                 });
             }
             Command::ProjectChat { id } => self.project_chat(id)?,
+            Command::ProjectPreferences { id, service, mode } => {
+                if let Some(value) = &service {
+                    value.validate()?;
+                    if !self.library.services.contains(value) {
+                        return Err("请先连接模型。");
+                    }
+                }
+                let project = self
+                    .library
+                    .projects
+                    .iter_mut()
+                    .find(|p| p.id == id)
+                    .ok_or("项目不存在。")?;
+                project.service = service;
+                project.mode = mode;
+            }
             Command::TrustProject { id, trusted } => {
                 let project = self
                     .library

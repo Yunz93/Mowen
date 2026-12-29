@@ -7,6 +7,7 @@ struct Command: Encodable {
     var id: UUID?
     var directory: String?
     var initial: Library?
+    // projectpreferences clears each override when its optional field is absent.
     var service: Service?
     var name: String?
     var text: String?
@@ -60,6 +61,7 @@ struct Response: Decodable {
     // Replace per-chat totals, preserving separate currency and legacy rows.
     let meters: [String: [ModelUsage]]?
     let verified: Bool?
+    // Step snapshots include cumulative UTF-8 textOffset. Updates only append text.
     let library: Library?
     let order: [UUID]?
     let selected: UUID?

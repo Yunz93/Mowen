@@ -46,6 +46,7 @@ struct Composer: View {
     @State private var shortPolicy = false
     @State private var managingTemplates = false
     @State private var choices: [QuickAction] = []
+    @State private var skillRevision = UUID()
     @State private var matched = ""
     @State private var cursor = ChoiceCursor()
     @State private var dismissedToken: String?
@@ -60,7 +61,12 @@ struct Composer: View {
         draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draft.images.isEmpty && draft.files.isEmpty
     }
 
-    var body: some View {
+    private var choiceRequest: String? {
+        guard let token else { return nil }
+        return "\(chat.mode.rawValue):\(token):\(prompts.revision):\(skillRevision)"
+    }
+
+    private var editor: some View {
         VStack(alignment: .leading, spacing: compact ? 6 : 8) {
             if !draft.files.isEmpty || !draft.images.isEmpty {
                 ScrollView(.horizontal) {
@@ -145,6 +151,10 @@ struct Composer: View {
         }
         .padding(compact ? 8 : 14)
         .modifier(ComposerSurface(compact: compact, focused: typing.wrappedValue, targeted: targeted))
+    }
+
+    var body: some View {
+        editor
         .inkSheet(isPresented: $showingApproval) {
             ApprovalSettings(compact: compact, chat: chat, project: project, policy: policy,
                              setMode: setMode, setPolicy: setPolicy)
@@ -164,7 +174,10 @@ struct Composer: View {
             .padding(InkLayout.panelInset(compact))
             .frame(width: compact ? ChatLayout.compactWidth : 450, height: compact ? 340 : 484)
         }
-        .task(id: token.map { chat.mode.rawValue + $0 + prompts.revision.uuidString }) {
+        .onReceive(NotificationCenter.default.publisher(for: .agentSkillsChanged)) { _ in
+            if token?.first == "@" { skillRevision = UUID() }
+        }
+        .task(id: choiceRequest) {
             choices = []
             cursor = ChoiceCursor()
             dismissedToken = nil
@@ -312,48 +325,55 @@ struct Composer: View {
         typing.wrappedValue = true
     }
 
-    @ViewBuilder private func templateSection(_ title: String, _ templates: [QuickPrompt]) -> some View {
-        if !templates.isEmpty {
-            Section(title) {
-                ForEach(templates) { item in Button(item.title) { insertTemplate(item.body) } }
-            }
+    private func templateSection(_ title: String, _ templates: [QuickPrompt]) -> [InkMenuItem] {
+        guard !templates.isEmpty else { return [] }
+        return [.note(title)] + templates.map { item in
+            InkMenuItem(item.title, symbol: "text.alignleft") { insertTemplate(item.body) }
         }
     }
 
-    private var attachmentMenu: some View {
-        Menu {
-            Button(tr("引用文件或技能  @")) { draft.text += draft.text.isEmpty ? "@" : " @"; typing.wrappedValue = true }
-            Menu(tr("提示词模板")) {
+    private func attachmentItems() -> [InkMenuItem] {
+        var items: [InkMenuItem] = [
+            .shortcut(tr("选择图片或文档…"), symbol: "photo.on.rectangle", short: tr("图片或文档")) { importing = true },
+            .shortcut(tr("粘贴图片"), symbol: "doc.on.clipboard") {
+                add(NSPasteboard.general.readObjects(forClasses: [NSImage.self])?.first as? NSImage)
+            },
+            .divider,
+            .init(tr("引用文件或技能"), symbol: "at") {
+                draft.text += draft.text.isEmpty ? "@" : " @"
+                typing.wrappedValue = true
+            },
+            .submenu(tr("提示词模板"), symbol: "text.badge.star") {
                 templateSection(tr("当前项目"), prompts.local)
-                templateSection(tr("所有对话"), prompts.personal)
-                templateSection(tr("内置"), prompts.builtIns)
-                Divider()
-                Button(tr("管理模板…")) { managingTemplates = true }
+                    + templateSection(tr("所有对话"), prompts.personal)
+                    + templateSection(tr("内置"), prompts.builtIns)
+                    + [.divider, .init(tr("管理模板…"), symbol: "slider.horizontal.3") { managingTemplates = true }]
             }
-            if !references.isEmpty {
-                Menu(tr("引用其他对话")) {
-                    ForEach(references) { item in
-                        Button(item.title) {
-                            do {
-                                guard draft.files.count < 4 else { throw SetupError("每条消息最多添加 4 个文档。") }
-                                draft.files.append(try item.reference())
-                                error = nil
-                                typing.wrappedValue = true
-                            } catch { self.error = tr("无法引用，请检查附件数量或对话内容。") }
-                        }
+        ]
+        if !references.isEmpty {
+            items.append(.submenu(tr("引用其他对话"), symbol: "bubble.left.and.bubble.right") {
+                references.map { item in
+                    InkMenuItem(item.title, symbol: "bubble.left") {
+                        do {
+                            guard draft.files.count < 4 else { throw SetupError("每条消息最多添加 4 个文档。") }
+                            draft.files.append(try item.reference())
+                            error = nil
+                            typing.wrappedValue = true
+                        } catch { self.error = tr("无法引用，请检查附件数量或对话内容。") }
                     }
                 }
-            }
-            Button { importing = true } label: { Label(tr("选择图片或文档…"), systemImage: "photo") }
-            Button {
-                add(NSPasteboard.general.readObjects(forClasses: [NSImage.self])?.first as? NSImage)
-            } label: { Label(tr("粘贴图片"), systemImage: "doc.on.clipboard") }
-        } label: {
+            })
+        }
+        return items
+    }
+
+    private var attachmentMenu: some View {
+        InkMenu(compact: compact, width: compact ? 268 : 312, items: attachmentItems) {
             Image(systemName: "plus").font(.system(size: 15))
                 .frame(width: 32, height: 32).contentShape(Circle())
                 .background(palette.ink.opacity(compact ? 0 : 0.045), in: Circle())
         }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 34)
+        .buttonStyle(.plain).frame(width: 34)
         .tint(palette.muted)
         .accessibilityLabel(tr("添加附件"))
         .help(tr("最多 4 张图片和 4 个文档，文档按正文发送"))

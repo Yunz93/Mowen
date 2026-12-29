@@ -15,6 +15,8 @@ struct ModelConfiguration: View {
     @State private var notice: String?
     @State private var unlockPrompt: KeyStoragePrompt?
     @State private var lockedKeys = false
+    @State private var remembered = false
+    @State private var removing: Service?
 
     private var chat: Conversation { store.library.current }
     private var group: VerifiedModels.Group? { groups.first { $0.id == provider } }
@@ -22,6 +24,7 @@ struct ModelConfiguration: View {
 
     private func reload() {
         lockedKeys = store.vault.hasLockedKeys
+        remembered = store.vault.unlocked && store.vault.unlockAccount.flatMap(Keychain.silentUnlock) != nil
         groups = access.groups(current: chat.service)
         if group == nil { provider = groups.first?.id ?? "" }
         notice = !groups.isEmpty && !groups.contains { $0.selection(for: chat.service) != nil }
@@ -45,8 +48,12 @@ struct ModelConfiguration: View {
                     HStack {
                         Text(tr("已连接服务商")).font(.inkTitle(13))
                         Spacer(minLength: 8)
-                        InkChoice(title: tr("服务商"), selection: $provider, options: groups.map(\.id),
-                                  compact: compact) { id in groups.first { $0.id == id }?.name ?? id }
+                        ConfigurationChoice(title: tr("服务商"), value: group.name, compact: compact,
+                                            items: groups.map { option in
+                            .init(option.name, selected: option.id == provider, symbol: "server.rack") {
+                                provider = option.id
+                            }
+                        })
                     }
                     modelMenu(group, current: current)
                     if current != nil {
@@ -58,6 +65,18 @@ struct ModelConfiguration: View {
                         .foregroundStyle(palette.muted).frame(maxWidth: .infinity, minHeight: 56)
                 }
                 if let notice { Text(tr(notice)).font(.callout).foregroundStyle(palette.muted) }
+                if store.vault.unlocked, let account = store.vault.unlockAccount {
+                    PanelGroup {
+                        AutomaticUnlockRow(remember: Binding(get: { remembered }, set: { enabled in
+                            do {
+                                if enabled { try store.vault.rememberUnlock(using: Keychain.rememberUnlock) }
+                                else { try Keychain.forgetUnlock(account) }
+                                remembered = enabled
+                                notice = nil
+                            } catch { notice = error.localizedDescription }
+                        }))
+                    }
+                }
                 if lockedKeys {
                     Button {
                         unlockPrompt = KeyStoragePrompt(initial: .encrypted, unlockOnly: true)
@@ -81,6 +100,20 @@ struct ModelConfiguration: View {
         .padding(InkLayout.panelInset(compact))
         .frame(width: compact ? ChatLayout.compactWidth : 454)
         .onAppear(perform: reload)
+        .alert(tr("删除自定义连接"), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+               presenting: removing) { service in
+            Button(tr("删除"), role: .destructive) {
+                do {
+                    let storage = store.vault.storage(for: service.account)
+                    try store.vault.replace(service.account, with: "", in: storage, replacing: true)
+                    try VerifiedModels(store, storage: storage).forget(account: service.account, oauth: false)
+                    reload()
+                } catch { notice = error.localizedDescription }
+            }
+            Button(tr("取消"), role: .cancel) {}
+        } message: { service in
+            Text(verbatim: service.endpoint + " · " + service.model + "\n" + tr("会保留历史对话，使用此连接的项目需重新选择模型。"))
+        }
         .inkSheet(item: $unlockPrompt) { prompt in
             KeyStorageDialog(vault: store.vault, compact: compact, prompt: prompt) { _ in reload() }
         }
@@ -88,42 +121,31 @@ struct ModelConfiguration: View {
     }
 
     private func modelMenu(_ group: VerifiedModels.Group, current: Service?) -> some View {
-        let title = current.map(group.modelTitle) ?? tr("选择模型")
-        return Menu {
-            ForEach(group.services, id: \.self) { model in
-                Button {
-                    guard provider == group.id, !store.running(chat.id) else { return }
-                    guard access.allows(model) else {
-                        reload()
-                        notice = "凭据已变化，请重新验证。"
-                        return
-                    }
-                    notice = nil
-                    if model != chat.service { configure(model) }
-                } label: {
-                    if model == current {
-                        Label(group.modelTitle(model), systemImage: "checkmark")
-                    } else {
-                        Text(verbatim: group.modelTitle(model))
-                    }
+        var items = group.services.map { model in
+            InkMenuItem(group.modelTitle(model), selected: model == current,
+                        help: model.model + " · " + model.endpoint, symbol: "cpu") {
+                guard provider == group.id, !store.running(chat.id) else { return }
+                guard access.allows(model) else {
+                    reload()
+                    notice = "凭据已变化，请重新验证。"
+                    return
                 }
-                .help(model.model + " · " + model.endpoint)
+                notice = nil
+                if model != chat.service { configure(model) }
             }
-            Divider()
-            Button(tr("验证其他模型…")) { more(current ?? group.services.first) }
-        } label: {
-            HStack(spacing: 8) {
-                Text(verbatim: title)
-                    .foregroundStyle(current == nil ? palette.muted : palette.ink)
-                Spacer(minLength: 0)
-                ChoiceChevron()
-            }
-            .frame(maxWidth: .infinity, minHeight: compact ? 30 : 36)
-            .contentShape(Rectangle())
         }
-        .menuStyle(.button).menuIndicator(.hidden)
-        .buttonStyle(ChoiceButtonStyle(compact: compact))
-        .accessibilityLabel(tr("选择模型")).accessibilityValue(title)
+        items.append(.divider)
+        items.append(.init(tr("验证其他模型…"), symbol: "plus.circle") {
+            more(current ?? group.services.first)
+        })
+        if let custom = group.services.first, custom.customAPI != nil {
+            items.append(.init(tr("删除自定义连接"), symbol: "trash", destructive: true) {
+                removing = custom
+            })
+        }
+        return ConfigurationChoice(title: tr("选择模型"), value: current.map(group.modelTitle),
+                                   compact: compact, fullWidth: true, items: items)
+            .id(group.id)
     }
 
     private var thinkingControl: some View {
@@ -145,5 +167,29 @@ struct ModelConfiguration: View {
                 Spacer(minLength: 0)
             }
         }.toggleStyle(.switch).tint(palette.accent)
+    }
+}
+
+private struct ConfigurationChoice: View {
+    let title: String
+    let value: String?
+    let compact: Bool
+    var fullWidth = false
+    let items: [InkMenuItem]
+    @Environment(\.inkPalette) private var palette
+
+    var body: some View {
+        InkMenu(compact: compact, width: compact ? 268 : (fullWidth ? 368 : 244)) { items } label: {
+            HStack(spacing: 8) {
+                Text(verbatim: value ?? title)
+                    .foregroundStyle(value == nil ? palette.muted : palette.ink)
+                if fullWidth { Spacer(minLength: 0) }
+                ChoiceChevron()
+            }
+            .frame(minHeight: fullWidth ? (compact ? 30 : 36) : nil)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ChoiceButtonStyle(compact: compact))
+        .accessibilityLabel(title).accessibilityValue(value ?? "")
     }
 }

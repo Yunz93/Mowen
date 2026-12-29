@@ -176,8 +176,16 @@ struct AgentSkillsList: View {
     @State private var error: String?
     @State private var pending: AgentSkill?
     @State private var syncing: AgentSkill?
-    @State private var tool: SkillUpdateTool?
-    @State private var sharedUpdates = false
+    private var tool: SkillUpdateTool { SkillUpdateTool(storage: installer.parent) }
+    @State private var report: SkillUpdateTool.Report?
+    @State private var results: [String: SkillUpdateTool.Row] = [:]
+    @State private var selection: SharedSkillUpdates.Selection?
+    @State private var backups: [SkillBackups.Record] = []
+    @State private var restoring: SkillBackups.Record?
+    @State private var checking = false
+    @State private var onlyUpdates = false
+    private var available: [String] { report?.available ?? [] }
+    private var occupied: Bool { updating != nil || checking || loading }
     @State private var updating: String?
     @State private var status = ""
 
@@ -188,25 +196,17 @@ struct AgentSkillsList: View {
             if !query.isEmpty {
                 IconControl(symbol: "xmark.circle.fill", title: tr("清除"), size: 20) { query = "" }
             }
-            IconControl(symbol: "arrow.clockwise", title: tr("刷新"), size: 24) { status = ""; refresh = UUID() }
-                .disabled(updating != nil)
+            IconControl(symbol: "arrow.clockwise", title: tr("刷新"), size: 24) { reset(); refresh = UUID() }
+                .disabled(occupied)
         }
         .padding(.horizontal, 10).padding(.vertical, 5).inkSurface()
 
-        if let tool {
-            Button { sharedUpdates = true } label: {
-                Label(tr("本机技能更新"), systemImage: "arrow.triangle.2.circlepath")
-            }
-            .buttonStyle(.link).disabled(updating != nil)
-            .inkSheet(isPresented: $sharedUpdates) {
-                SharedSkillUpdates(tool: tool, changed: reloadSkills)
-            }
-        }
+        updateControls
         if let error { Text(error).font(.callout).foregroundStyle(palette.warning) }
         if !status.isEmpty { Text(status).font(.callout).foregroundStyle(palette.muted) }
         let matches = skills.filter {
-            query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) ||
-                $0.summary.localizedCaseInsensitiveContains(query)
+            (!onlyUpdates || available.contains($0.name)) && (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) ||
+                $0.summary.localizedCaseInsensitiveContains(query))
         }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
@@ -225,8 +225,8 @@ struct AgentSkillsList: View {
         }
         Text(chatOnly ? tr("纯聊天不加载技能、插件或 MCP。") : tr("引用只会将 SKILL.md 添加到草稿。发送前可移除。"))
             .font(.caption).foregroundStyle(palette.muted)
-            .onChange(of: panelPresented) { if !panelPresented { refresh = UUID() } }
-            .onChange(of: project) { skills = []; pending = nil; syncing = nil; status = ""; refresh = UUID() }
+            .onChange(of: panelPresented) { if !panelPresented { reset(); refresh = UUID() } }
+            .onChange(of: project) { skills = []; pending = nil; syncing = nil; reset(); refresh = UUID() }
             .task(id: refresh) { await load() }
             .inkSheet(item: $syncing, onDismiss: reloadSkills) { skill in
                 if let source = skill.resource?.piSource {
@@ -249,9 +249,84 @@ struct AgentSkillsList: View {
             }
     }
 
+    private var updateControls: some View {
+        HStack(spacing: 8) {
+            if checking {
+                ProgressView().controlSize(.small)
+                Text(tr("正在检查更新…"))
+            } else {
+                Button(tr("检查更新"), action: check).buttonStyle(.link)
+                if !available.isEmpty, let report {
+                    Button(onlyUpdates ? tr("显示全部") : tr("可更新 %@", String(available.count))) {
+                        onlyUpdates.toggle()
+                    }.buttonStyle(.link)
+                    Spacer(minLength: 0)
+                    Button(tr("批量更新…")) {
+                        selection = .init(report: report, names: available)
+                    }.buttonStyle(.link)
+                }
+            }
+            if available.isEmpty { Spacer(minLength: 0) }
+            if !backups.isEmpty {
+                InkMenu(compact: true, width: 320) {
+                    backups.map { record in
+                        let names = record.names.joined(separator: ", ")
+                        return InkMenuItem(record.date.formatted(), help: names, symbol: "clock.arrow.circlepath",
+                                           detail: names) { restoring = record }
+                    } + [.divider, .init(tr("在访达中显示"), symbol: "folder") { NSWorkspace.shared.open(tool.backups.root) }]
+                } label: { Image(systemName: "clock.arrow.circlepath").frame(width: 24, height: 24) }
+                .buttonStyle(.plain).help(tr("恢复技能备份"))
+                .accessibilityLabel(tr("恢复技能备份"))
+            }
+        }
+        .font(.callout).disabled(occupied)
+        .inkSheet(item: $selection) { choice in
+            SharedSkillUpdates(selection: choice, tool: tool) { rows in
+                reset()
+                results = Dictionary(uniqueKeysWithValues: rows.map { ($0.name, $0) })
+                let count = rows.filter { $0.status == .updated }.count
+                status = tr("已更新 %@ 项，失败 %@ 项，跳过 %@ 项。", String(count),
+                            String(rows.filter { $0.status == .failed }.count), String(rows.filter { $0.status == .skipped }.count))
+                reloadSkills()
+            }
+        }
+        .inkSheet(item: $restoring) { record in
+            RestoreSkillBackup(record: record, backups: tool.backups) {
+                reset(); status = tr("已恢复"); reloadSkills()
+            }
+        }
+    }
+
+    private func reset() {
+        status = ""; error = nil; onlyUpdates = false; report = nil; results = [:]
+    }
+
+    private func check() {
+        guard !occupied else { return }
+        reset()
+        checking = true
+        let revision = refresh
+        Task {
+            defer { checking = false }
+            do {
+                let checked = try await tool.check(skills)
+                guard revision == refresh else { return }
+                report = checked
+                let failed = checked.rows.values.filter { $0.status == .failed }.count + checked.blocked.count
+                if failed > 0 { status = tr("%@ 项检查失败，请查看技能详情。", String(failed)) }
+                else if checked.paths.isEmpty { status = tr("没有由 Skills CLI 管理的全局技能。") }
+                else if checked.available.isEmpty { status = tr("没有可更新的全局技能。") }
+            } catch {
+                guard revision == refresh else { return }
+                self.error = (error as? SetupError)?.errorDescription ?? tr("请检查网络、来源地址和访问权限后重试。")
+            }
+        }
+    }
+
     private func reloadSkills() {
         refresh = UUID()
         changed()
+        NotificationCenter.default.post(name: .agentSkillsChanged, object: nil)
     }
 
     private func update(_ skill: AgentSkill, _ item: PiResource) {
@@ -275,13 +350,13 @@ struct AgentSkillsList: View {
     private func load() async {
         error = nil
         loading = true
-        let lookup = Task.detached(priority: .userInitiated) { [project, installer] in
-            (try installer.agentSkills(project: project), SkillUpdateTool())
+        let lookup = Task.detached(priority: .userInitiated) { [project, installer, tool] in
+            (try installer.agentSkills(project: project), tool.backups.records())
         }
         do {
             let result = try await withTaskCancellationHandler { try await lookup.value } onCancel: { lookup.cancel() }
             guard !Task.isCancelled else { return }
-            (skills, tool) = result
+            (skills, backups) = result
         } catch {
             guard !Task.isCancelled else { return }
             self.error = tr("无法读取资源清单。")
@@ -290,7 +365,8 @@ struct AgentSkillsList: View {
     }
 
     private func row(_ skill: AgentSkill) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let info = skill.resource == nil ? results[skill.name] ?? report?.rows[skill.name] : nil
+        return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Image(systemName: "sparkles").foregroundStyle(palette.accent)
                 Text(verbatim: skill.name).font(.inkTitle(13)).lineLimit(1).help(skill.name)
@@ -300,7 +376,19 @@ struct AgentSkillsList: View {
                 } else if let resource = skill.resource {
                     Button(resource.piSource == nil ? tr("更新") : tr("同步")) {
                         if resource.piSource == nil { pending = skill } else { syncing = skill }
-                    }.buttonStyle(.link).foregroundStyle(palette.accent).disabled(updating != nil)
+                    }.buttonStyle(.link).foregroundStyle(palette.accent).disabled(occupied)
+                } else if report?.blocked.contains(skill.name) == true {
+                    Text(tr("失败")).font(.caption).foregroundStyle(palette.warning)
+                } else if let report, report.available.contains(skill.name) {
+                    if info?.modified == true {
+                        Text(tr("本地修改")).font(.caption).foregroundStyle(palette.warning)
+                    }
+                    Button(tr("更新")) { selection = .init(report: report, names: [skill.name]) }
+                        .buttonStyle(.link).disabled(occupied)
+                } else if let info {
+                    Text(info.label).font(.caption).foregroundStyle(info.status == .failed ? palette.warning : palette.muted)
+                } else if report != nil {
+                    Text(tr("未受管理")).font(.caption).foregroundStyle(palette.muted)
                 }
                 IconControl(symbol: "folder", title: tr("在访达中显示"), size: 24) {
                     NSWorkspace.shared.activateFileViewerSelecting([skill.file])
@@ -315,8 +403,11 @@ struct AgentSkillsList: View {
             Text(verbatim: skill.summary).font(.callout).lineLimit(2).help(skill.summary)
             let source = skill.resource.map { item in
                 item.piSource == nil ? "Pi · " + item.name + " · " + tr(item.version) : tr("从本地 Pi 同步")
-            } ?? skill.source
+            } ?? info?.displaySource.map { $0 + " · " + skill.source } ?? skill.source
             Text(verbatim: source).font(.caption).foregroundStyle(palette.muted).lineLimit(1).help(skill.file.path)
+            if report?.blocked.contains(skill.name) == true {
+                Text(SkillBackups.unsafe.localizedDescription).font(.caption).foregroundStyle(palette.warning)
+            } else if let detail = info?.detail { Text(detail).font(.caption).foregroundStyle(palette.warning) }
         }
         .padding(.vertical, 9)
     }

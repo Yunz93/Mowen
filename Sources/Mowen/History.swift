@@ -3,19 +3,19 @@ import SwiftUI
 import ChatCore
 
 @MainActor
-struct ConversationActions: View {
+struct ConversationActions {
     let store: ChatStore
     let chat: Conversation
     let rename: (Conversation) -> Void
     let delete: (Conversation) -> Void
 
-    var body: some View {
-        Button { store.pin(chat.id) } label: {
-            Label(chat.pinned ? tr("取消置顶") : tr("置顶对话"), systemImage: chat.pinned ? "pin.slash" : "pin")
-        }
-        Button { rename(chat) } label: { Label(tr("重命名"), systemImage: "pencil") }
-        Divider()
-        Button(role: .destructive) { delete(chat) } label: { Label(tr("删除对话"), systemImage: "trash") }
+    var items: [InkMenuItem] {
+        [
+            .shortcut(chat.pinned ? tr("取消置顶") : tr("置顶对话"), symbol: chat.pinned ? "pin.slash" : "pin") { store.pin(chat.id) },
+            .shortcut(tr("重命名"), symbol: "pencil") { rename(chat) },
+            .divider,
+            .init(tr("删除对话"), symbol: "trash", destructive: true) { delete(chat) }
+        ]
     }
 }
 
@@ -82,7 +82,7 @@ struct HistorySidebar: View {
                 }
             }
             InkRule().padding(.vertical, 4)
-            link(tr("任务与用量"), symbol: "chart.bar", hint: "⇧⌘J", action: activity)
+            link(tr("任务用量"), symbol: "chart.bar", hint: "⇧⌘J", action: activity)
             link(tr("设置"), symbol: "gearshape", hint: "⌘,", action: settings)
         }
         .font(.system(size: 13))
@@ -151,10 +151,9 @@ struct HistorySidebar: View {
                 }
                 .padding(.leading, 12).frame(height: 34).contentShape(Rectangle())
             }.buttonStyle(.plain)
-            Menu { actions } label: {
-                Image(systemName: "ellipsis").frame(width: 28, height: 30).contentShape(Rectangle())
-            }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 28)
+            InkMenu { actions.items } label: {
+                Image(systemName: "ellipsis").frame(width: 28, height: 30)
+            }.buttonStyle(.plain)
             .opacity(selected || highlighted ? 1 : 0).accessibilityLabel(tr("对话选项"))
         }
         .padding(.trailing, 4)
@@ -164,7 +163,7 @@ struct HistorySidebar: View {
         .onHover { over in
             if over { hovered = chat.id } else if highlighted { hovered = nil }
         }
-        .contextMenu { actions }
+        .inkContextMenu { actions.items }
     }
 }
 
