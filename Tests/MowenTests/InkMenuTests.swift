@@ -13,7 +13,9 @@ final class InkMenuTests: XCTestCase {
         private let chat = Conversation()
 
         var body: some View {
+            // Match the toolbar. The default NSButton on macOS 15 tracks synchronously until mouseUp.
             Button("更多") { open = true }
+                .buttonStyle(.plain)
                 .popover(isPresented: $open, arrowEdge: .bottom) {
                     ConversationMenu(chat: chat, compact: compact, running: false, hasParent: false, dark: false) {
                         open = false
