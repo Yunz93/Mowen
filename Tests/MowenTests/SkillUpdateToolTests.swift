@@ -54,6 +54,19 @@ final class SkillUpdateToolTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testSkillSourceLabelUsesOnlySanitizedUpstreamNames() throws {
+        let skills = try PiRuntime(parent: storage).agentSkills(home: home)
+        let skill = try XCTUnwrap(skills.first { $0.name == "check" })
+        let clean = #"[{"name":"check","scope":"global","source":"owner/repo","status":"outdated"}]"#
+        let unsafe = clean.replacingOccurrences(of: "owner/repo", with: "https://example.org/path")
+        let info = try SkillUpdateTool.parse(Data(clean.utf8), code: 1, operation: .check, names: ["check"])
+        let hidden = try SkillUpdateTool.parse(Data(unsafe.utf8), code: 1, operation: .check, names: ["check"])
+        XCTAssertEqual(AgentSkillsList.sourceLabel(for: skill, info: info.first), "owner/repo · " + skill.source)
+        XCTAssertEqual(AgentSkillsList.sourceLabel(for: skill, info: hidden.first), skill.source)
+        XCTAssertEqual(AgentSkillsList.sourceLabel(for: skill, info: nil), skill.source)
+    }
+
     func testRejectsEmptyUnreviewedAndUnmanagedSelections() async throws {
         let tool = SkillUpdateTool(storage: storage, home: home)
         let skills = try PiRuntime(parent: storage).agentSkills(home: home)

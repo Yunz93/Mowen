@@ -364,32 +364,47 @@ struct AgentSkillsList: View {
         loading = false
     }
 
+    static func sourceLabel(for skill: AgentSkill, info: SkillUpdateTool.Row?) -> String {
+        if let item = skill.resource {
+            if item.piSource != nil { return tr("从本地 Pi 同步") }
+            return ["Pi", item.name, tr(item.version)].joined(separator: " · ")
+        }
+        guard let source = info?.displaySource else { return skill.source }
+        return source + " · " + skill.source
+    }
+
+    @ViewBuilder
+    private func updateAction(for skill: AgentSkill, info: SkillUpdateTool.Row?) -> some View {
+        if updating == skill.id {
+            ProgressView().controlSize(.small)
+        } else if let resource = skill.resource {
+            Button(resource.piSource == nil ? tr("更新") : tr("同步")) {
+                if resource.piSource == nil { pending = skill } else { syncing = skill }
+            }.buttonStyle(.link).foregroundStyle(palette.accent).disabled(occupied)
+        } else if report?.blocked.contains(skill.name) == true {
+            Text(tr("失败")).font(.caption).foregroundStyle(palette.warning)
+        } else if let report, report.available.contains(skill.name) {
+            if info?.modified == true {
+                Text(tr("本地修改")).font(.caption).foregroundStyle(palette.warning)
+            }
+            Button(tr("更新")) { selection = SharedSkillUpdates.Selection(report: report, names: [skill.name]) }
+                .buttonStyle(.link).disabled(occupied)
+        } else if let info {
+            Text(info.label).font(.caption).foregroundStyle(info.status == .failed ? palette.warning : palette.muted)
+        } else if report != nil {
+            Text(tr("未受管理")).font(.caption).foregroundStyle(palette.muted)
+        }
+    }
+
     private func row(_ skill: AgentSkill) -> some View {
-        let info = skill.resource == nil ? results[skill.name] ?? report?.rows[skill.name] : nil
+        let info: SkillUpdateTool.Row? = skill.resource == nil ? (results[skill.name] ?? report?.rows[skill.name]) : nil
+        let source = Self.sourceLabel(for: skill, info: info)
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Image(systemName: "sparkles").foregroundStyle(palette.accent)
                 Text(verbatim: skill.name).font(.inkTitle(13)).lineLimit(1).help(skill.name)
                 Spacer(minLength: 0)
-                if updating == skill.id {
-                    ProgressView().controlSize(.small)
-                } else if let resource = skill.resource {
-                    Button(resource.piSource == nil ? tr("更新") : tr("同步")) {
-                        if resource.piSource == nil { pending = skill } else { syncing = skill }
-                    }.buttonStyle(.link).foregroundStyle(palette.accent).disabled(occupied)
-                } else if report?.blocked.contains(skill.name) == true {
-                    Text(tr("失败")).font(.caption).foregroundStyle(palette.warning)
-                } else if let report, report.available.contains(skill.name) {
-                    if info?.modified == true {
-                        Text(tr("本地修改")).font(.caption).foregroundStyle(palette.warning)
-                    }
-                    Button(tr("更新")) { selection = .init(report: report, names: [skill.name]) }
-                        .buttonStyle(.link).disabled(occupied)
-                } else if let info {
-                    Text(info.label).font(.caption).foregroundStyle(info.status == .failed ? palette.warning : palette.muted)
-                } else if report != nil {
-                    Text(tr("未受管理")).font(.caption).foregroundStyle(palette.muted)
-                }
+                updateAction(for: skill, info: info)
                 IconControl(symbol: "folder", title: tr("在访达中显示"), size: 24) {
                     NSWorkspace.shared.activateFileViewerSelecting([skill.file])
                 }
@@ -401,9 +416,6 @@ struct AgentSkillsList: View {
                 }.disabled(chatOnly)
             }
             Text(verbatim: skill.summary).font(.callout).lineLimit(2).help(skill.summary)
-            let source = skill.resource.map { item in
-                item.piSource == nil ? "Pi · " + item.name + " · " + tr(item.version) : tr("从本地 Pi 同步")
-            } ?? info?.displaySource.map { $0 + " · " + skill.source } ?? skill.source
             Text(verbatim: source).font(.caption).foregroundStyle(palette.muted).lineLimit(1).help(skill.file.path)
             if report?.blocked.contains(skill.name) == true {
                 Text(SkillBackups.unsafe.localizedDescription).font(.caption).foregroundStyle(palette.warning)
