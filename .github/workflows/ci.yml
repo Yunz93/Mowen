@@ -13,6 +13,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: xcodebuild -version && swift --version
       - run: rustup update stable --no-self-update && rustup default stable
+      - run: bash scripts/test-release-tag.sh
       - run: bash scripts/test-notarize-macos.sh
       - run: cargo test --release --locked --manifest-path backend/Cargo.toml
       - run: bash scripts/build-backend.sh

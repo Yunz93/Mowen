@@ -63,7 +63,9 @@ bash scripts/package-macos.sh
 
 ### GitHub Actions 正式发布
 
-在 [Notarized macOS image](https://github.com/Yunz93/Mowen/actions/workflows/release.yml) 选择 main。默认只生成经过验证的安装包和更新包。显式勾选 `publish` 才会从同一批产物发布 GitHub Latest。发布前先更新 Info.plist 的两个版本字段和更新记录，确保版本高于最新正式版、标签尚未使用。普通推送和 PR 只跑无密钥 CI。
+将 Info.plist 版本和更新记录合入 main 后，在该提交上推送正式标签 `vX.Y.Z`。标签必须匹配应用版本且高于当前正式版。GitHub 自动在 main 上运行签名、公证和发布，发布前再次检查标签和主线提交。任一步失败都不会发布新包。普通推送、Beta 标签和 PR 不触发正式发布。
+
+也可从 [Notarized macOS image](https://github.com/Yunz93/Mowen/actions/workflows/release.yml) 选择 main，留空标签并勾选 `publish`，一次完成签名、公证、创建新标签和发布。默认不勾选时仅验证构建。两种发布方式任选其一。
 
 云端使用 [release 环境](https://github.com/Yunz93/Mowen/settings/environments)，仅允许 main。使用专用 Developer ID Application 证书及 App Store Connect 团队密钥。不要上传日常签名身份。把以下五项作为该环境的 Secrets 单独配置，禁止写入代码、构件或日志。
 
