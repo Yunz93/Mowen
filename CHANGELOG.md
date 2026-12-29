@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.8
+
+- Choose between browser and device code sign-in on a redesigned Codex screen in the main window and Mini.
+- Request a fresh device code directly from the sign-in screen when the previous code expires.
+
 ## 1.3.7
 
 - See input, output and cached tokens in a chart, with each model’s share of usage across a conversation, a project or all conversations.

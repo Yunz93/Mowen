@@ -6,6 +6,7 @@ import ChatCore
 @MainActor
 struct PiCatalogView: View {
     @Environment(\.inkPalette) private var palette
+    @Environment(\.openURL) private var openURL
     let store: ChatStore
     let compact: Bool
     let welcome: Bool
@@ -30,7 +31,8 @@ struct PiCatalogView: View {
     @State private var status = ""
     @State private var task: Task<Void, Never>?
     @State private var login: Process?
-    @State private var offerDeviceLogin = false
+    enum DeviceRetry { case switchMethod, renew }
+    @State private var deviceRetry: DeviceRetry?
     @State private var pipe: Pipe?
     @State private var link: URL?
     @State private var code = ""
@@ -54,8 +56,12 @@ struct PiCatalogView: View {
             return methods.firstIndex(of: "device_code")
         }
 
-        func canRetryWithDevice(provider: String, usedDevice: Bool) -> Bool {
-            provider == "openai-codex" && !usedDevice && (error == "token_403" || error == "token_web_403")
+        func deviceRetry(provider: String, usedDevice: Bool) -> DeviceRetry? {
+            guard provider == "openai-codex" else { return nil }
+            if usedDevice {
+                return ["device_expired", "code_expired", "token_timeout"].contains(error ?? "") ? .renew : nil
+            }
+            return error == "token_403" || error == "token_web_403" ? .switchMethod : nil
         }
 
         func choiceLabel(_ index: Int) -> String {
@@ -80,6 +86,7 @@ struct PiCatalogView: View {
             case "token_denied_403": return tr("OpenAI 拒绝了授权（403）。请确认账号有权使用该服务。")
             case "token_workspace_403": return tr("工作区或组织已停用（403）。请联系管理员。")
             case "device_unavailable": return tr("设备码登录不可用。请检查 ChatGPT 安全设置或工作区权限。")
+            case "device_expired": return tr("设备码已过期，请获取新码后再登录。")
             case "token_407": return tr("代理要求认证（407），请检查系统代理设置。")
             case "token_429": return tr("登录请求过多（429），请稍后重试。")
             case "token_server": return tr("授权服务暂时异常（5xx），请稍后重试。")
@@ -110,6 +117,7 @@ struct PiCatalogView: View {
     }
 
     private var selected: ConnectionProvider? { providers.first { $0.id == provider } }
+    private var codexLogin: Bool { provider == "openai-codex" && (login != nil || deviceRetry == .renew) }
     private var access: VerifiedModels { VerifiedModels(store, storage: storage) }
     private var compatible: Service { Service(endpoint: endpoint, model: directory.selected) }
     private var account: String { method == .compatible ? compatible.endpoint : "pi:" + provider }
@@ -127,7 +135,7 @@ struct PiCatalogView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? 7 : 12) {
             PanelHeader(title: tr("连接模型"), symbol: "link", compact: compact) {
-                if task != nil {
+                if task != nil || deviceRetry == .renew {
                     Button(tr("取消"), action: cancel).keyboardShortcut(.cancelAction)
                 } else if welcome {
                     if !compact { LanguagePicker().fixedSize() }
@@ -136,14 +144,14 @@ struct PiCatalogView: View {
                     IconControl(symbol: "xmark", title: tr("关闭")) { finish(false) }.keyboardShortcut(.cancelAction)
                 }
             }
-            if welcome && compact && task == nil {
+            if welcome && compact && task == nil && !codexLogin {
                 HStack {
                     Text(tr("语言")).font(.callout).foregroundStyle(palette.muted)
                     Spacer()
                     LanguagePicker().fixedSize()
                 }
             }
-            if welcome && !choosingPath && login == nil {
+            if welcome && !choosingPath && login == nil && !codexLogin {
                 HStack {
                     Button(tr("返回")) {
                         invalidate()
@@ -156,7 +164,8 @@ struct PiCatalogView: View {
                 }
             }
             Group {
-                if login != nil { loginForm }
+                if codexLogin { codexForm }
+                else if login != nil { loginForm }
                 else if welcome, choosingPath, let selected {
                     ConnectionStart(recommended: selected, localDetected: localDetected, compact: compact,
                                     start: { beginConnection(selected) }, other: {
@@ -178,8 +187,8 @@ struct PiCatalogView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if !status.isEmpty { Text(status).font(.callout).lineLimit(3).help(status) }
-            if offerDeviceLogin && provider == "openai-codex" && method == .oauth {
+            if !status.isEmpty && !codexLogin { Text(status).font(.callout).lineLimit(3).help(status) }
+            if deviceRetry == .switchMethod && provider == "openai-codex" && method == .oauth {
                 Button(tr("改用设备码登录")) { signIn(provider, retryWithDevice: true) }
                     .buttonStyle(.link).disabled(store.busy || task != nil)
             }
@@ -356,7 +365,7 @@ struct PiCatalogView: View {
 
     private func invalidate() {
         directory.reset()
-        offerDeviceLogin = false
+        deviceRetry = nil
         search = ""
         status = ""
         key = ""
@@ -535,6 +544,108 @@ struct PiCatalogView: View {
         }
     }
 
+    private var codexForm: some View {
+        GeometryReader { area in
+            ScrollView {
+                VStack(spacing: compact ? 12 : 20) {
+                    if deviceRetry == .renew {
+                        codexHeading("clock.arrow.circlepath", tr("设备码登录"))
+                        Text(status).foregroundStyle(palette.muted)
+                        Button(tr("重新获取设备码")) { signIn(provider, retryWithDevice: true) }
+                            .buttonStyle(.borderedProminent).controlSize(.large)
+                            .disabled(store.busy || task != nil)
+                    } else if let prompt, let choices = prompt.choices {
+                        codexHeading("person.badge.key", tr("选择 Codex 登录方式"))
+                        PanelGroup {
+                            ForEach(choices.indices, id: \.self) { index in
+                                if index > 0 { InkRule() }
+                                codexOption(prompt, index: index)
+                            }
+                        }
+                    } else if link != nil || prompt != nil {
+                        if code.isEmpty {
+                            codexHeading("safari", tr("在浏览器中完成登录"))
+                        } else {
+                            codexHeading("number.square", tr("设备码登录"))
+                            Text(verbatim: code)
+                                .font(.system(size: compact ? 23 : 29, weight: .semibold, design: .monospaced))
+                                .tracking(2).textSelection(.enabled)
+                                .padding(.vertical, compact ? 8 : 12)
+                                .frame(maxWidth: .infinity).inkSurface()
+                            Text(tr("仅在官方登录页面输入设备码，请勿分享。"))
+                                .font(.callout).foregroundStyle(palette.muted)
+                        }
+                        if let link {
+                            Button {
+                                openCodexPage(link)
+                            } label: {
+                                Label(tr("打开登录页面"), systemImage: "arrow.up.right.square")
+                            }.buttonStyle(.borderedProminent).controlSize(.large)
+                        }
+                        if !status.isEmpty {
+                            Text(status).font(.callout).foregroundStyle(palette.warning)
+                        }
+                        if prompt != nil {
+                            InkRule()
+                            HStack {
+                                SecureField(tr("粘贴授权码或回调地址"), text: $answer)
+                                    .inkField().onSubmit { if !answer.isEmpty { respond(["text": answer]) } }
+                                Button(tr("确认")) { respond(["text": answer]) }.disabled(answer.isEmpty)
+                            }
+                        }
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text(tr("正在等待服务商授权…")).font(.callout).foregroundStyle(palette.muted)
+                        }
+                    } else {
+                        ProgressView(tr("正在准备登录…"))
+                    }
+                }
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 350)
+                .frame(maxWidth: .infinity, minHeight: area.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    private func codexHeading(_ symbol: String, _ title: String) -> some View {
+        VStack(spacing: compact ? 6 : 10) {
+            Image(systemName: symbol).font(.system(size: compact ? 24 : 32))
+                .foregroundStyle(palette.accent).accessibilityHidden(true)
+            Text(title).font(.inkTitle(compact ? 17 : 21))
+        }
+    }
+
+    private func codexOption(_ event: LoginEvent, index: Int) -> some View {
+        let device = event.deviceIndex == index
+        return Button { respond(["index": index]) } label: {
+            HStack(spacing: 12) {
+                Image(systemName: device ? "number.square" : "safari")
+                    .font(.title2).foregroundStyle(palette.accent).frame(width: 24)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(event.choiceLabel(index)).font(.inkTitle(14))
+                    if event.deviceIndex != nil {
+                        Text(device ? tr("在登录页面输入一次性设备码") : tr("使用本机默认浏览器授权"))
+                            .font(.callout).foregroundStyle(palette.muted)
+                    }
+                }.multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(palette.muted)
+            }
+            .padding(.vertical, compact ? 12 : 16).padding(.horizontal, 6)
+            .contentShape(Rectangle()).navigationHighlight()
+        }.buttonStyle(.plain)
+    }
+
+    private func openCodexPage(_ url: URL) {
+        guard let attempt = login else { return }
+        openURL(url) { accepted in
+            guard login === attempt else { return }
+            status = accepted ? "" : tr("无法打开登录页面，请检查默认浏览器设置。")
+        }
+    }
+
     private var loginForm: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
@@ -568,14 +679,18 @@ struct PiCatalogView: View {
     }
 
     private func cancel() {
+        if deviceRetry == .renew {
+            deviceRetry = nil
+            status = ""
+        }
         task?.cancel()
         if login?.isRunning == true { login?.terminate() }
     }
 
     private func signIn(_ id: String, retryWithDevice: Bool = false) {
         guard task == nil else { return }
-        offerDeviceLogin = false
-        status = tr("正在等待服务商授权…")
+        deviceRetry = nil
+        status = id == "openai-codex" ? "" : tr("正在等待服务商授权…")
         task = Task {
             defer {
                 task = nil; login = nil; pipe = nil; prompt = nil
@@ -597,7 +712,7 @@ struct PiCatalogView: View {
                     let event = try JSONDecoder().decode(LoginEvent.self, from: Data(line.utf8))
                     if let message = event.failureMessage {
                         status = message
-                        offerDeviceLogin = event.canRetryWithDevice(provider: id, usedDevice: usedDevice)
+                        deviceRetry = event.deviceRetry(provider: id, usedDevice: usedDevice)
                         return
                     }
                     if event.done == true {
@@ -609,8 +724,11 @@ struct PiCatalogView: View {
                         link = url
                         code = event.code ?? ""
                         usedDevice = !code.isEmpty
-                        if let loginURL = event.browserLogin(for: id), !NSWorkspace.shared.open(loginURL) {
-                            status = tr("未能打开默认浏览器，请点击登录链接继续。")
+                        if let loginURL = event.browserLogin(for: id) {
+                            if id == "openai-codex" { openCodexPage(loginURL) }
+                            else if !NSWorkspace.shared.open(loginURL) {
+                                status = tr("未能打开默认浏览器，请点击登录链接继续。")
+                            }
                         }
                     }
                     if event.prompt != nil {

@@ -48,10 +48,23 @@ final class BrowserLoginTests: XCTestCase {
         for code in ["token_403","token_web_403","token_region_403","token_denied_403","token_workspace_403"] {
             let failure = try event(#"{"error":"\#(code)"}"#)
             XCTAssertTrue(try XCTUnwrap(failure.failureMessage).contains("403"))
-            XCTAssertEqual(failure.canRetryWithDevice(provider: "openai-codex", usedDevice: false),
-                           code == "token_403" || code == "token_web_403")
-            XCTAssertFalse(failure.canRetryWithDevice(provider: "openai", usedDevice: false))
-            XCTAssertFalse(failure.canRetryWithDevice(provider: "openai-codex", usedDevice: true))
+            XCTAssertEqual(failure.deviceRetry(provider: "openai-codex", usedDevice: false),
+                           code == "token_403" || code == "token_web_403" ? .switchMethod : nil)
+            XCTAssertNil(failure.deviceRetry(provider: "openai", usedDevice: false))
+            XCTAssertNil(failure.deviceRetry(provider: "openai-codex", usedDevice: true))
+        }
+    }
+
+    @MainActor
+    func testOnlyExpiredOrTimedOutCodexDeviceAttemptsOfferRenewal() throws {
+        for code in ["device_expired", "token_timeout", "code_expired", "device_unavailable", "login_failed"] {
+            let data = try JSONEncoder().encode(["error": code])
+            let event = try JSONDecoder().decode(PiCatalogView.LoginEvent.self, from: data)
+            XCTAssertNotNil(event.failureMessage)
+            let renewable = ["device_expired", "token_timeout", "code_expired"].contains(code)
+            XCTAssertEqual(event.deviceRetry(provider: "openai-codex", usedDevice: true), renewable ? .renew : nil)
+            XCTAssertNil(event.deviceRetry(provider: "openai-codex", usedDevice: false))
+            XCTAssertNil(event.deviceRetry(provider: "other", usedDevice: true))
         }
     }
 }

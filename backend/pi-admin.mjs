@@ -171,6 +171,7 @@ function loginFailure(error) {
     if (/state mismatch|missing oauth state|paste the full callback|pasted callback URL|missing authorization code/i.test(reason)) return "callback_invalid";
     if (error?.name === "CredentialSynchronizationError") return "login_sync";
     if (["EACCES","EPERM","ENOSPC","EROFS","ELOCKED"].includes(code)) return "login_storage";
+    if (value === "openai-codex" && reason.startsWith("Device flow timed out")) return "device_expired";
     if (reason.startsWith("OpenAI Codex device code login is not enabled") ||
         reason.startsWith("OpenAI Codex device code request failed with status 403")) return "device_unavailable";
     const http = reason.match(/^OpenAI (?:Codex token exchange|OAuth token request) failed \((\d{3})\):\s*/);

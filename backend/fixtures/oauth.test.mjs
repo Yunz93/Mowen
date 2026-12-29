@@ -13,9 +13,17 @@ const runtime = process.env.MOWEN_PI_RUNTIME;
 const mock = `globalThis.fetch = async (url, init) => {
     if (String(url) === "https://auth.openai.com/api/accounts/deviceauth/usercode") {
         if (process.env.RESULT === "disabled") return new Response("test-access",{status:403});
-        return Response.json({device_auth_id:"test-device",user_code:"ABC-123",interval:1});
+        const expired = process.env.RESULT === "device-timeout";
+        return Response.json({device_auth_id:"test-device",user_code:expired ? "OLD-123" : "ABC-123",interval:1});
     }
     if (String(url) === "https://auth.openai.com/api/accounts/deviceauth/token") {
+        if (process.env.RESULT === "device-timeout") {
+            if (JSON.parse(init.body).user_code !== "OLD-123") throw Error("Unexpected device code");
+            // Move only this child's clock past the SDK's deadline during a pending poll.
+            const now = Date.now();
+            Date.now = () => now + 16 * 60_000;
+            return new Response("",{status:403});
+        }
         if (JSON.parse(init.body).user_code !== "ABC-123") throw Error("Missing device code");
         if (!globalThis.polled) {
             globalThis.polled = true;
@@ -159,13 +167,17 @@ test("OpenAI browser login persists its installation ID and credential across Pi
     assert.equal((await previous.next()).providers.find(p => p.id === "openai-codex").signed, true);
     assert.equal((await previous.exit)[0], 0);
 
-    for (const result of ["disabled","device"]) {
+    for (const result of ["disabled","device-timeout","device"]) {
         const retry = start("login","openai-codex",result);
         const choice = await retry.next();
         assert.deepEqual(choice.methods, ["browser","device_code"]);
         retry.child.stdin.write(JSON.stringify({index:choice.methods.indexOf("device_code")})+"\n");
         if (result === "disabled") {
             assert.deepEqual(await retry.next(), {error:"device_unavailable"});
+            assert.equal((await retry.exit)[0], 1);
+        } else if (result === "device-timeout") {
+            assert.deepEqual(await retry.next(), {url:"https://auth.openai.com/codex/device",code:"OLD-123"});
+            assert.deepEqual(await retry.next(), {error:"device_expired"});
             assert.equal((await retry.exit)[0], 1);
         } else {
             assert.deepEqual(await retry.next(), {url:"https://auth.openai.com/codex/device",code:"ABC-123"});
