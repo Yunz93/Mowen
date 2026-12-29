@@ -4,6 +4,17 @@ import XCTest
 @testable import ChatCore
 @testable import Mowen
 
+// Popover chrome and the content view's origin differ across macOS releases.
+// The menu surface has equal padding on every edge, including the system inset.
+@MainActor
+func menuRowPoint(in window: NSWindow, width: CGFloat, fromTop offset: CGFloat) throws -> NSPoint {
+    let view = try XCTUnwrap(window.contentView)
+    let bounds = view.convert(view.bounds, to: nil)
+    let inset = (bounds.width - width) / 2
+    XCTAssertGreaterThanOrEqual(inset, 0)
+    return NSPoint(x: bounds.midX, y: bounds.maxY - inset - offset)
+}
+
 @MainActor
 final class InkMenuTests: XCTestCase {
     private struct MoreButton: View {
@@ -38,9 +49,19 @@ final class InkMenuTests: XCTestCase {
     // Deliver events only to the test's own sheet and popover.
     private enum Click { case primary, secondary, control }
 
-    private func click(_ window: NSWindow, fromTop: CGFloat? = nil, button: Click = .primary) throws {
-        let bounds = try XCTUnwrap(window.contentView).bounds
-        let point = NSPoint(x: bounds.midX, y: bounds.maxY - (fromTop ?? bounds.midY))
+    private func waitForDismissal(_ window: NSWindow, file: StaticString = #filePath, line: UInt = #line) async throws {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while window.isVisible && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        XCTAssertFalse(window.isVisible, file: file, line: line)
+    }
+
+    private func click(_ window: NSWindow, width: CGFloat = 244, fromTop: CGFloat? = nil, button: Click = .primary) throws {
+        let view = try XCTUnwrap(window.contentView)
+        let bounds = view.convert(view.bounds, to: nil)
+        let point = try fromTop.map { try menuRowPoint(in: window, width: width, fromTop: $0) }
+            ?? NSPoint(x: bounds.midX, y: bounds.midY)
         let types: [NSEvent.EventType] = button == .secondary ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp]
         for type in types {
             let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: button == .control ? .control : [],
@@ -105,8 +126,7 @@ final class InkMenuTests: XCTestCase {
             try await exercise(view, button: button) { sheet, overlay in
                 XCTAssertEqual(primary, 0)
                 try click(overlay)
-                try await Task.sleep(for: .milliseconds(300))
-                XCTAssertFalse(overlay.isVisible)
+                try await waitForDismissal(overlay)
                 XCTAssertEqual(secondary, 1)
                 try click(sheet)
                 XCTAssertEqual(primary, 1)
@@ -120,9 +140,8 @@ final class InkMenuTests: XCTestCase {
             .inkContextMenu { [.init("复制消息") { copied = true }] }
         try await exercise(view, button: .secondary) { _, overlay in
             try click(overlay)
-            try await Task.sleep(for: .milliseconds(300))
+            try await waitForDismissal(overlay)
             XCTAssertTrue(copied)
-            XCTAssertFalse(overlay.isVisible)
         }
     }
 
@@ -130,7 +149,7 @@ final class InkMenuTests: XCTestCase {
         try await exercise(MenuWithSheet()) { sheet, overlay in
             try click(overlay)
             try await Task.sleep(for: .milliseconds(500))
-            XCTAssertFalse(overlay.isVisible)
+            try await waitForDismissal(overlay)
             XCTAssertNotNil(sheet.attachedSheet)
         }
     }
@@ -140,10 +159,9 @@ final class InkMenuTests: XCTestCase {
             var actions: [ConversationMenu.Action] = []
             try await exercise(MoreButton(compact: compact) { actions.append($0) }) { _, overlay in
                 XCTAssertTrue(actions.isEmpty)
-                try click(overlay, fromTop: 34)
-                try await Task.sleep(for: .milliseconds(300))
+                try click(overlay, width: compact ? 274 : 304, fromTop: 17)
+                try await waitForDismissal(overlay)
                 XCTAssertEqual(actions, [.activity])
-                XCTAssertFalse(overlay.isVisible)
             }
         }
     }
@@ -161,7 +179,7 @@ final class InkMenuTests: XCTestCase {
         try await exercise(menu) { _, overlay in
             try await press([("\u{F701}", 125), ("\r", 36)], in: overlay)
             XCTAssertTrue(picked)
-            XCTAssertFalse(overlay.isVisible)
+            try await waitForDismissal(overlay)
         }
     }
 
@@ -188,9 +206,8 @@ final class InkMenuTests: XCTestCase {
             try await exercise(menu) { _, overlay in
                 XCTAssertLessThan(overlay.frame.height, 110)
                 try click(overlay)
-                try await Task.sleep(for: .milliseconds(260))
+                try await waitForDismissal(overlay)
                 XCTAssertEqual(picked, [count / 2])
-                XCTAssertFalse(overlay.isVisible)
             }
         }
     }
@@ -212,13 +229,13 @@ final class InkMenuTests: XCTestCase {
             XCTAssertTrue(picked.isEmpty)
             try await press([("\u{F700}", 126), ("\r", 36)], in: overlay)
             XCTAssertEqual(picked, [2])
-            XCTAssertFalse(overlay.isVisible)
+            try await waitForDismissal(overlay)
         }
     }
 
     func testNarrowSegmentsAndLongDropdownUseBoundSelection() async throws {
         // Seven rows are visible. Pick a neighbour of the selected row at each position.
-        for (start, offset, expected) in [(0, 64, 1), (500, 154, 501), (999, 184, 998)] {
+        for (start, row, expected) in [(0, 1, 1), (500, 4, 501), (999, 5, 998)] {
             let segmented = start == 0
             var selected = start
             let view = InkChoice(title: "选择", selection: Binding(get: { selected }, set: { selected = $0 }),
@@ -226,10 +243,9 @@ final class InkMenuTests: XCTestCase {
             try await exercise(view) { _, overlay in
                 XCTAssertEqual(selected, start)
                 XCTAssertLessThan(overlay.frame.height, 360)
-                try click(overlay, fromTop: CGFloat(offset))
-                try await Task.sleep(for: .milliseconds(300))
+                try click(overlay, width: 268, fromTop: (CGFloat(row) + 0.5) * 29)
+                try await waitForDismissal(overlay)
                 XCTAssertEqual(selected, expected)
-                XCTAssertFalse(overlay.isVisible)
             }
         }
     }
@@ -245,20 +261,19 @@ final class InkMenuTests: XCTestCase {
             ]
         } label: { Text("添加附件") }.buttonStyle(.plain)
         try await exercise(menu) { _, overlay in
-            try click(overlay, fromTop: 36)
+            try click(overlay, fromTop: 16)
             XCTAssertTrue(overlay.isVisible)
-            try click(overlay, fromTop: 70)
+            try click(overlay, fromTop: 32 + 16)
             try await Task.sleep(for: .milliseconds(260))
-            try click(overlay, fromTop: 36)
+            try click(overlay, fromTop: 16)
             try await Task.sleep(for: .milliseconds(260))
             XCTAssertTrue(overlay.isVisible)
             XCTAssertTrue(picked.isEmpty)
-            try click(overlay, fromTop: 70)
+            try click(overlay, fromTop: 32 + 16)
             try await Task.sleep(for: .milliseconds(260))
-            try click(overlay, fromTop: 103)
-            try await Task.sleep(for: .milliseconds(300))
+            try click(overlay, fromTop: 32 + 11 + 24 + 16)
+            try await waitForDismissal(overlay)
             XCTAssertEqual(picked, "template")
-            XCTAssertFalse(overlay.isVisible)
         }
     }
 }

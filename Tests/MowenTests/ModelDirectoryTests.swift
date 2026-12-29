@@ -390,9 +390,15 @@ extension ModelDirectoryTests {
 
             // Send events directly to these test windows without moving the system pointer.
             func click(_ window: NSWindow, fromTop: CGFloat) throws {
-                let bounds = try XCTUnwrap(window.contentView).bounds
+                let point: NSPoint
+                if window === sheet {
+                    let bounds = try XCTUnwrap(window.contentView).bounds
+                    point = NSPoint(x: bounds.midX, y: bounds.height - fromTop)
+                } else {
+                    point = try menuRowPoint(in: window, width: compact ? 268 : 368, fromTop: fromTop)
+                }
                 for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                    let event = NSEvent.mouseEvent(with: type, location: NSPoint(x: bounds.midX, y: bounds.height - fromTop),
+                    let event = NSEvent.mouseEvent(with: type, location: point,
                         modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                         context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
                     window.sendEvent(try XCTUnwrap(event))
@@ -415,7 +421,8 @@ extension ModelDirectoryTests {
             }
             let first = try await openChoices()
             XCTAssertEqual(store.library.current.service.model, "gpt-6.3-astra")
-            try click(first, fromTop: 36)
+            let rowHeight: CGFloat = compact ? 29 : 32
+            try click(first, fromTop: rowHeight / 2)
             try await Task.sleep(for: .milliseconds(350))
             XCTAssertEqual(store.library.current.service.model, "gpt-5.6-luna")
             XCTAssertEqual(store.library.current.thinking, .high)
@@ -423,7 +430,7 @@ extension ModelDirectoryTests {
             XCTAssertTrue(parent.attachedSheet === sheet)
             let second = try await openChoices()
             try login(in: folder, account: "changed", provider: vendor.id)
-            try click(second, fromTop: 36 + (compact ? 30 : 34))
+            try click(second, fromTop: rowHeight * 1.5)
             try await Task.sleep(for: .milliseconds(350))
             XCTAssertEqual(store.library.current.service.model, "gpt-5.6-luna")
             XCTAssertEqual(store.library.selected, chat)
