@@ -17,7 +17,26 @@ jobs:
       - run: bash scripts/test-notarize-macos.sh
       - run: cargo test --release --locked --manifest-path backend/Cargo.toml
       - run: bash scripts/build-backend.sh
-      - run: swift test
+      - name: Run Swift tests
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          swift build --build-tests
+          # SwiftPM may buffer XCTest output until the entire suite exits.
+          # Capture the active test stack if the macOS 15 runner stalls.
+          if [[ "$RUNNER_ARCH" == ARM64 ]]; then
+            (
+              sleep 240
+              for pid in $(pgrep -f '[x]ctest .*Mowen.*[.]xctest' || true); do
+                trace="$RUNNER_TEMP/xctest-$pid.txt"
+                sample "$pid" 1 10 -file "$trace" || continue
+                grep -E 'MowenTests|ChatCoreTests|NSApplication|NSWindow|NSMenu|NSButton|NSView' "$trace" | cut -c1-320 | head -80 || true
+              done
+            ) &
+            monitor=$!
+            trap 'kill "$monitor" 2>/dev/null || true' EXIT
+          fi
+          swift test --skip-build
       - run: bash scripts/build-macos.sh
       - name: Verify embedded Pi
         run: |
