@@ -194,6 +194,25 @@ extension TranscriptTests {
     }
 
     @MainActor
+    private func findSettingsScrollView(_ view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView { return scroll }
+        for child in view.subviews {
+            if let scroll = findSettingsScrollView(child) { return scroll }
+        }
+        return nil
+    }
+
+    @MainActor
+    private func checkSettingsScroll(_ view: NSView) throws {
+        let scroll = try XCTUnwrap(findSettingsScrollView(view))
+        let document = try XCTUnwrap(scroll.documentView)
+        let bottom = document.bounds.height - scroll.contentView.bounds.height
+        XCTAssertGreaterThan(bottom, 0)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: bottom))
+        XCTAssertEqual(scroll.contentView.bounds.minY, bottom, accuracy: 1)
+    }
+
+    @MainActor
     func testMessageFontSettingFitsBothWindows() async throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -202,7 +221,7 @@ extension TranscriptTests {
         for compact in [false, true] {
             let scheme: ColorScheme = compact ? .dark : .light
             let palette = Palette(scheme, accent: .clay, glass: false)
-            let panel = AppearanceSettings(compact: compact, models: {}, pi: {}, updates: {})
+            let panel = AppearanceSettings(compact: compact, reduceTransparency: true, models: {}, pi: {}, updates: {})
                 .environment(\.colorScheme, scheme).environment(\.inkPalette, palette)
                 .foregroundStyle(palette.ink).defaultAppStorage(defaults)
             let host = NSHostingView(rootView: panel)
@@ -215,6 +234,7 @@ extension TranscriptTests {
             host.layoutSubtreeIfNeeded()
             XCTAssertEqual(host.fittingSize.width, compact ? 326 : 480, accuracy: 1)
             XCTAssertLessThanOrEqual(host.fittingSize.height, compact ? 390 : 520)
+            try checkSettingsScroll(host)
             if let path = ProcessInfo.processInfo.environment["MOWEN_FONT_PREVIEW"] {
                 let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
                 host.cacheDisplay(in: host.bounds, to: bitmap)

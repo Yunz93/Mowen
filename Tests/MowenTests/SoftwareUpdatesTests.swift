@@ -69,7 +69,7 @@ final class SoftwareUpdatesTests: XCTestCase {
         let version = try XCTUnwrap(info?["CFBundleShortVersionString"] as? String)
         for compact in [false, true] {
             let width: CGFloat = compact ? 326 : 480
-            let settings = AppearanceSettings(compact: compact, models: {}, pi: {}, updates: {})
+            let settings = AppearanceSettings(compact: compact, reduceTransparency: false, models: {}, pi: {}, updates: {})
             let size = NSHostingView(rootView: settings).fittingSize
             XCTAssertEqual(size.width, width, accuracy: 1)
             XCTAssertLessThanOrEqual(size.height, compact ? 418 : 570)

@@ -416,10 +416,10 @@ struct AppearanceSettings: View {
     @AppStorage("inkAccent") private var accent = InkAccent.clay
     @AppStorage("inkGlass") private var glass = true
     @AppStorage("miniWindowPinned") private var pinned = true
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.inkPalette) private var palette
     @Environment(\.dismiss) private var dismiss
     let compact: Bool
+    let reduceTransparency: Bool
     let models: () -> Void
     let pi: () -> Void
     let updates: () -> Void
@@ -430,6 +430,19 @@ struct AppearanceSettings: View {
             PanelHeader(title: tr("设置"), symbol: "gearshape", compact: compact) {
                 IconControl(symbol: "xmark", title: tr("关闭")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
+            ScrollView {
+                settings
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .labelStyle(SettingsLabelStyle())
+        .padding(InkLayout.panelInset(compact))
+        .frame(width: compact ? ChatLayout.compactWidth : ChatLayout.panelWidth,
+               height: compact ? 390 : 520)
+    }
+
+    private var settings: some View {
+        VStack(alignment: .leading, spacing: compact ? 8 : 14) {
             PanelGroup {
                 if compact {
                     HStack {
@@ -493,9 +506,6 @@ struct AppearanceSettings: View {
                 destination(tr("软件更新"), symbol: "arrow.triangle.2.circlepath", action: updates)
             }
         }
-        .labelStyle(SettingsLabelStyle())
-        .padding(InkLayout.panelInset(compact))
-        .frame(width: compact ? ChatLayout.compactWidth : ChatLayout.panelWidth)
     }
 
     private func preview(_ item: Theme) -> some View {

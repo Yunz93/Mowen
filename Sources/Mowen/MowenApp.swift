@@ -560,7 +560,9 @@ struct ChatWindow: View {
         case .search:
             HistorySearch(chats: ordered, compact: mini, select: store.select)
         case .appearance:
-            AppearanceSettings(compact: mini, models: { panel = .models }, pi: { panel = .pi }, updates: { panel = .updates }, notifications: { panel = .notifications })
+            AppearanceSettings(compact: mini, reduceTransparency: reduceTransparency,
+                               models: { panel = .models }, pi: { panel = .pi },
+                               updates: { panel = .updates }, notifications: { panel = .notifications })
         case .updates:
             SoftwareUpdates(store: store, compact: mini, close: { panel = nil })
         case .pi, .mcp:
