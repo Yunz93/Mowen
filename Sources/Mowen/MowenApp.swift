@@ -383,29 +383,31 @@ struct ChatWindow: View {
         }
     }
 
+    private func panelDidClose() {
+        if QuitGuard.update.requested {
+            // AppKit ignores terminate while a sheet still owns the window.
+            // A deferred quit spins AppKit's modal loop. Don't occupy the
+            // main dispatch queue that the asynchronous save must resume on.
+            RunLoop.main.perform(inModes: [.default]) {
+                MainActor.assumeIsolated {
+                    QuitGuard.update.afterDismissal(busy: store.busy) { NSApp.terminate(nil) }
+                    if QuitGuard.update.required && panel == nil { panel = .updates }
+                }
+            }
+            return
+        }
+        pending = nil
+        connected = access.configured(chat.service)
+        presentReleaseNotice()
+        if !drawerOpen, panel == nil {
+            focusComposer(selection: savedCaret?.chat == chat.id ? savedCaret?.range : nil)
+            savedCaret = nil
+        }
+    }
+
     var body: some View {
         connectedWindow
-        .inkSheet(item: $panel, onDismiss: {
-            if QuitGuard.update.requested {
-                // AppKit ignores terminate while a sheet still owns the window.
-                // A deferred quit spins AppKit's modal loop. Don't occupy the
-                // main dispatch queue that the asynchronous save must resume on.
-                RunLoop.main.perform(inModes: [.default]) {
-                    MainActor.assumeIsolated {
-                        QuitGuard.update.afterDismissal(busy: store.busy) { NSApp.terminate(nil) }
-                        if QuitGuard.update.required && panel == nil { panel = .updates }
-                    }
-                }
-                return
-            }
-            pending = nil
-            connected = access.configured(chat.service)
-            presentReleaseNotice()
-            if !drawerOpen, panel == nil {
-                focusComposer(selection: savedCaret?.chat == chat.id ? savedCaret?.range : nil)
-                savedCaret = nil
-            }
-        }) { item in
+        .inkSheet(item: $panel, onDismiss: panelDidClose) { item in
             sheet(item).preferredColorScheme(theme.scheme)
         }
         .inkSheet(item: $renaming) { _ in

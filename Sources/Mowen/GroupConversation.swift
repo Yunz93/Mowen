@@ -367,6 +367,16 @@ struct GroupConversation: View {
         }.font(.callout).fixedSize(horizontal: false, vertical: true)
     }
 
+    private func summarySources(_ turn: GroupTurn) -> String {
+        let completed = turn.answers.filter { $0.state == .done }
+        let absent = turn.answers.filter { $0.state != .done }
+        let count = turn.exchange.filter { $0.state == .done }.count
+        var text = "来自 " + completed.map(\.bot.name).joined(separator: "、")
+        if !absent.isEmpty { text += " · 未含 " + absent.map(\.bot.name).joined(separator: "、") }
+        if count > 0 { text += " · 含 \(count) 条回应" }
+        return text
+    }
+
     private func message(_ r: GroupReply, turn: GroupTurn, proxy: ScrollViewProxy) -> some View {
         let parent = r.replyTo.flatMap { id in turn.replies.first { $0.id == id } }
         return HStack(alignment: .top, spacing: 10) {
@@ -404,14 +414,8 @@ struct GroupConversation: View {
                     }
                 }.buttonStyle(.plain).font(.callout)
                 if r.summary {
-                    let sources = turn.answers.filter { $0.state == .done }
-                    let absent = turn.answers.filter { $0.state != .done }
-                    let count = turn.exchange.filter { $0.state == .done }.count
                     if !r.stale {
-                        Text("来自 " + sources.map(\.bot.name).joined(separator: "、") +
-                             (absent.isEmpty ? "" : " · 未含 " + absent.map(\.bot.name).joined(separator: "、")) +
-                             (count == 0 ? "" : " · 含 \(count) 条回应"))
-                            .font(.caption).foregroundStyle(palette.muted)
+                        Text(verbatim: summarySources(turn)).font(.caption).foregroundStyle(palette.muted)
                     }
                 } else if let parent, r.state != .queued {
                     Button { proxy.scrollTo(parent.id, anchor: .top) } label: {
