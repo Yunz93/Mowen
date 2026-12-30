@@ -92,7 +92,11 @@ jobs:
           export MOWEN_PI_RUNTIME="$PWD/dist/Mowen.app/Contents/Resources/Pi"
           "$MOWEN_PI_RUNTIME/bin/node" --test backend/fixtures/{catalog,oauth,tool-policy}.test.mjs
           swift test --skip-build --filter 'testEmbeddedCatalogAndPackages|testReopeningOAuthModelReadsPiSessionWithoutAKey|testEmbeddedSkillsCLI'
-          cargo test --release --locked --manifest-path backend/Cargo.toml -- --ignored --test-threads=2
+          # Give the cold Swift SDK cache and simulator boot exclusive use of this runner.
+          cargo test --release --locked --manifest-path backend/Cargo.toml -- --ignored --test-threads=1 --skip trusted_simulator_smoke
+      - name: Verify restart and UI assertions in a fresh simulator
+        timeout-minutes: 25
+        run: cargo test --release --locked --manifest-path backend/Cargo.toml trusted_simulator_smoke -- --ignored
       - name: Prepare verified release assets
         id: assets
         run: |

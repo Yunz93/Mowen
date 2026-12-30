@@ -26,7 +26,11 @@ jobs:
           export MOWEN_PI_RUNTIME="$PWD/dist/Mowen.app/Contents/Resources/Pi"
           "$MOWEN_PI_RUNTIME/bin/node" --test backend/fixtures/tool-policy.test.mjs backend/fixtures/oauth.test.mjs backend/fixtures/catalog.test.mjs
           swift test --filter 'testEmbeddedCatalogAndPackages|testEmbeddedSkillsCLI'
-          cargo test --release --locked --manifest-path backend/Cargo.toml -- --ignored --test-threads=2
+          # Give the cold Swift SDK cache and simulator boot exclusive use of this runner.
+          cargo test --release --locked --manifest-path backend/Cargo.toml -- --ignored --test-threads=1 --skip trusted_simulator_smoke
+      - name: Verify restart and UI assertions in a fresh simulator
+        timeout-minutes: 25
+        run: cargo test --release --locked --manifest-path backend/Cargo.toml trusted_simulator_smoke -- --ignored
       - name: Build universal test image
         if: matrix.os == 'macos-26-intel'
         run: |
