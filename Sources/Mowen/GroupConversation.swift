@@ -86,27 +86,36 @@ struct GroupConversation: View {
     private func memberStrip(labels: Bool) -> some View {
         HStack(spacing: labels ? 18 : 9) {
             ForEach(members) { bot in
-                let status = group.status(of: bot.id)
-                let lead = bot.id == group.config.lead
-                Button { address(bot) } label: {
-                    HStack(spacing: 7) {
-                        BotAvatar(bot: bot, size: 38, status: status)
-                        if labels {
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 3) {
-                                    Text(bot.name).fontWeight(.medium).foregroundStyle(palette.ink)
-                                        .lineLimit(1)
-                                    if lead { crown }
-                                }
-                                Text(status.rawValue).font(.caption).foregroundStyle(palette.muted)
-                            }
-                        } else if lead { crown }
-                    }.contentShape(Rectangle())
-                }
-                .help("点名 " + bot.name + " · " + status.rawValue + " · " + bot.role + " · " + bot.modelLabel)
-                .accessibilityLabel("点名 " + bot.name + (lead ? "，主理人" : ""))
-                .accessibilityValue(status.rawValue)
+                memberButton(bot, labels: labels)
             }
+        }
+    }
+
+    private func memberButton(_ bot: BotProfile, labels: Bool) -> some View {
+        let status = group.status(of: bot.id)
+        let lead = bot.id == group.config.lead
+        let hint: String = "点名 \(bot.name) · \(status.rawValue) · \(bot.role) · \(bot.modelLabel)"
+        let name = "点名 \(bot.name)" + (lead ? "，主理人" : "")
+        return Button { address(bot) } label: {
+            HStack(spacing: 7) {
+                BotAvatar(bot: bot, size: 38, status: status)
+                if labels {
+                    memberLabel(bot.name, status: status, lead: lead)
+                } else if lead { crown }
+            }.contentShape(Rectangle())
+        }
+        .help(hint)
+        .accessibilityLabel(name)
+        .accessibilityValue(status.rawValue)
+    }
+
+    private func memberLabel(_ name: String, status: BotStatus, lead: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 3) {
+                Text(name).fontWeight(.medium).foregroundStyle(palette.ink).lineLimit(1)
+                if lead { crown }
+            }
+            Text(status.rawValue).font(.caption).foregroundStyle(palette.muted)
         }
     }
 

@@ -432,23 +432,38 @@ struct ProjectTeamView: View {
             }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(p.bubble, in: RoundedRectangle(cornerRadius: 12))
         }
         if let old = r.history.last, old.plan > 0 {
-            DisclosureGroup("查看 v\(old.plan) → v\(r.plan) 的变更") {
-                VStack(alignment: .leading, spacing: 5) {
-                    ForEach(old.tasks) { t in
-                        let new = r.tasks.first { $0.id == t.id }
-                        Text(t.id + "  " + (new == nil ? "已移除 · " + t.spec.title : new?.version == t.version ? "沿用 · " + t.spec.title : "已调整 · " + t.spec.title))
-                        if new?.version != t.version {
-                            Text((r.bot(t.owner)?.name ?? "待定") + " · " + t.spec.instruction).foregroundStyle(p.muted)
-                        }
-                    }
-                    ForEach(r.tasks.filter { item in !old.tasks.contains { $0.id == item.id } }) { t in Text(t.id + "  新增 · " + t.spec.title) }
-                }.font(.callout).frame(maxWidth: .infinity, alignment: .leading)
-            }
+            planChanges(r, old: old)
         }
         ForEach(r.tasks) { t in
             row(r,t).id(t.id)
             if selected == t.id { detail(r,t) }
             InkRule()
+        }
+    }
+
+    private func planChanges(_ r: ProjectRun, old: ProjectRun.Revision) -> some View {
+        let previous = Set(old.tasks.map(\.id))
+        let added = r.tasks.filter { !previous.contains($0.id) }
+        return DisclosureGroup("查看 v\(old.plan) → v\(r.plan) 的变更") {
+            VStack(alignment: .leading, spacing: 5) {
+                ForEach(old.tasks) { task in
+                    taskChange(task, in: r)
+                }
+                ForEach(added) { t in
+                    Text(verbatim: "\(t.id)  新增 · \(t.spec.title)")
+                }
+            }.font(.callout).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder private func taskChange(_ t: ProjectRun.Work, in r: ProjectRun) -> some View {
+        let next = r.tasks.first { $0.id == t.id }
+        let unchanged = next?.version == t.version
+        let change: String = next == nil ? "已移除" : (unchanged ? "沿用" : "已调整")
+        Text(verbatim: "\(t.id)  \(change) · \(t.spec.title)")
+        if !unchanged {
+            let owner = r.bot(t.owner)?.name ?? "待定"
+            Text(verbatim: "\(owner) · \(t.spec.instruction)").foregroundStyle(p.muted)
         }
     }
 

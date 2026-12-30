@@ -240,7 +240,7 @@ struct ChatWindow: View {
     private var ordered: [Conversation] { groups.flatMap(\.chats) }
     private var buttonSize: CGFloat { mini ? 27 : 34 }
 
-    var body: some View {
+    private var windowLayout: some View {
         GeometryReader { proxy in
             let windowWidth = proxy.size.width
             let resting = inspectorLayout(windowWidth, preferred: inspectorWidth)
@@ -295,6 +295,10 @@ struct ChatWindow: View {
                 updateDrawerFocus(modal)
             }
         }
+    }
+
+    private var anchoredWindow: some View {
+        windowLayout
         .onChange(of: newChatRequest) { navigate(.newConversation) }
         .alert("放弃未保存的创建内容？", isPresented: Binding(
             get: { leaveCreation != nil }, set: { if !$0 { leaveCreation = nil } }
@@ -320,6 +324,10 @@ struct ChatWindow: View {
         .onChange(of: palette.brand, initial: true) { _, brand in
             if let icon = brand.icon { NSApplication.shared.applicationIconImage = icon }
         }
+    }
+
+    private var trackedWindow: some View {
+        anchoredWindow
         .onChange(of: recovery) { _, value in
             if restored { writer.schedule(value, to: recoveryURL) { warning = tr("草稿保存失败，请检查磁盘空间。") } }
         }
@@ -342,6 +350,10 @@ struct ChatWindow: View {
             if searchTarget?.id != chat.id { searchTarget = nil }
             if !drawerOpen && panel == nil { focusComposer() }
         }
+    }
+
+    private var connectedWindow: some View {
+        trackedWindow
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if store.vault.hasLockedKeys { store.vault.restoreUnlock(using: Keychain.silentUnlock) }
             connected = access.configured(chat.service)
@@ -369,6 +381,10 @@ struct ChatWindow: View {
                 presentReleaseNotice()
             }
         }
+    }
+
+    var body: some View {
+        connectedWindow
         .inkSheet(item: $panel, onDismiss: {
             if QuitGuard.update.requested {
                 // AppKit ignores terminate while a sheet still owns the window.
