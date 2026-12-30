@@ -248,7 +248,7 @@ private struct MiniApproval: View {
     let request: ToolRequest
     let draft: Draft
     let runtime: PiRuntime
-    @FocusState private var typing: Bool
+    @State private var typing = false
     var body: some View {
         VStack(spacing: 8) {
             ToolApproval(request: request, compact: true) { _,_ in }
@@ -301,14 +301,14 @@ extension InteractionTests {
                               styleMask: .titled, backing: .buffered, defer: false)
         window.contentView = host
         defer { window.contentView = nil }
-        func editorField(in view: NSView) -> NSTextField? {
-            if let field = view as? NSTextField, field.isEditable { return field }
+        func editorField(in view: NSView) -> ComposerEditor.Input? {
+            if let field = view as? ComposerEditor.Input, field.isEditable { return field }
             return view.subviews.lazy.compactMap { editorField(in: $0) }.first
         }
         host.layoutSubtreeIfNeeded()
         let field = try XCTUnwrap(editorField(in: host))
         XCTAssertTrue(window.makeFirstResponder(field))
-        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        let editor = try XCTUnwrap(window.firstResponder as? ComposerEditor.Input)
         let selection = NSRange(location: 2, length: 2)
         editor.setSelectedRange(selection)
         for width: CGFloat in [440, 720, 496, 720] {
@@ -316,7 +316,7 @@ extension InteractionTests {
             host.layoutSubtreeIfNeeded()
             try await Task.sleep(for: .milliseconds(50))
             XCTAssertTrue(editorField(in: host) === field)
-            XCTAssertTrue(field.currentEditor() === editor)
+            XCTAssertTrue(window.firstResponder === editor)
             XCTAssertEqual(editor.selectedRange(), selection)
         }
     }
@@ -355,7 +355,7 @@ private struct QueuePreview: View {
     let runtime: PiRuntime
     let compact: Bool
     let palette: Palette
-    @FocusState private var typing: Bool
+    @State private var typing = false
     var body: some View {
         let messages = (1...3).map { _ in
             Message(id: UUID(), role: .user, text: "整理测试结果，按优先级列出需要跟进的问题。",

@@ -13,7 +13,8 @@ final class WindowCornerTests: XCTestCase {
                               styleMask: .titled, backing: .buffered, defer: false)
         desktop.window = window
         let text = "Draft 草稿 keep selection"
-        let field = NSTextField(string: text)
+        let field = ComposerEditor.Input()
+        field.string = text
         field.frame = CGRect(x: 10, y: 10, width: 380, height: 28)
         let range = NSRange(location: 6, length: 2)
         XCTAssertFalse(desktop.restoreComposer(field, text: text, selection: range))
@@ -23,7 +24,7 @@ final class WindowCornerTests: XCTestCase {
         for _ in 0..<6 {
             window.makeFirstResponder(nil)
             XCTAssertTrue(desktop.restoreComposer(field, text: text, selection: range))
-            XCTAssertEqual(try XCTUnwrap(field.currentEditor() as? NSTextView).selectedRange(), range)
+            XCTAssertEqual(try XCTUnwrap(window.firstResponder as? NSTextView).selectedRange(), range)
         }
     }
 

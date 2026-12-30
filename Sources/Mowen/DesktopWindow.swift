@@ -31,15 +31,13 @@ extension View {
 @Observable
 final class DesktopWindow {
     weak var window: NSWindow?
-    weak var drawerComposer: NSTextField?
+    weak var drawerComposer: ComposerEditor.Input?
 
-    // AppKit selects all on focus. Restore the range on the attached editor
-    // in the same turn, before the next keystroke can replace the draft.
-    func restoreComposer(_ field: NSTextField, text: String, selection: NSRange) -> Bool {
-        guard let window, field.window === window, field.isEnabled, field.stringValue == text,
-              selection.location <= text.utf16.count, selection.length <= text.utf16.count - selection.location,
-              window.makeFirstResponder(field), let editor = field.currentEditor() as? NSTextView,
-              !editor.hasMarkedText(), editor.string == text else { return false }
+    func restoreComposer(_ editor: ComposerEditor.Input, text: String, selection: NSRange) -> Bool {
+        let length = editor.string.utf16.count
+        guard let window, editor.window === window, editor.isEditable, editor.messageText == text,
+              selection.location <= length, selection.length <= length - selection.location,
+              !editor.hasMarkedText(), window.makeFirstResponder(editor) else { return false }
         editor.setSelectedRange(selection)
         return true
     }

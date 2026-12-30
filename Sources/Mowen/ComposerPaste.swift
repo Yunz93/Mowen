@@ -1,76 +1,112 @@
 // SPDX-License-Identifier: MPL-2.0
 import SwiftUI
+import ChatCore
 
-/// The AppKit field editor consumes Control-V as a navigation command before
-/// SwiftUI's onKeyPress sees it. Intercept only the focused composer.
-struct ComposerPaste: NSViewRepresentable {
-    let paste: (NSTextView, NSEvent.ModifierFlags) -> Bool
-
-    final class Anchor: NSView {
-        var paste: ((NSTextView, NSEvent.ModifierFlags) -> Bool)?
-        private var monitor: Any?
-        private weak var observedUndo: UndoManager? {
-            didSet {
-                let center = NotificationCenter.default
-                for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
-                    center.removeObserver(self, name: name, object: oldValue)
-                    if let observedUndo {
-                        center.addObserver(self, selector: #selector(didUndoOrRedo(_:)), name: name, object: observedUndo)
-                    }
-                }
-            }
-        }
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            stop()
-            guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                self?.handle(event) == true ? nil : event
-            }
-        }
-
-        func stop() {
-            if let monitor { NSEvent.removeMonitor(monitor) }
-            monitor = nil
-            observedUndo = nil
-        }
-
-        private var activeEditor: NSTextView? {
-            guard let window, window.attachedSheet == nil,
-                  let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
-                  editor.isEditable, !editor.hasMarkedText(),
-                  let field = editor.delegate as? NSTextField, field.currentEditor() === editor,
-                  field.convert(field.bounds, to: nil).intersects(convert(bounds, to: nil)) else { return nil }
-            return editor
-        }
-
-        func handle(_ event: NSEvent) -> Bool {
-            let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
-            guard event.type == .keyDown, flags == .control || flags == .command,
-                  event.charactersIgnoringModifiers?.lowercased() == "v",
-                  event.window === window, let editor = activeEditor else { return false }
-            let before = editor.string
-            guard paste?(editor, flags) == true else { return false }
-            if editor.string != before, observedUndo !== editor.undoManager {
-                observedUndo = editor.undoManager
-            }
-            return true
-        }
-
-        // The field editor can undo insertText without notifying the SwiftUI binding.
-        @objc private func didUndoOrRedo(_ notification: Notification) {
-            guard let editor = activeEditor, editor.undoManager === observedUndo else { return }
-            editor.didChangeText()
-        }
+/// A single editable glyph in the composer. Only the original text goes into a message.
+final class PastedText: NSTextAttachment {
+    private final class ChipCell: NSTextAttachmentCell {
+        override func cellBaselineOffset() -> NSPoint { NSPoint(x: 0, y: -3) }
     }
 
-    func makeNSView(context: Context) -> Anchor { Anchor() }
-    func updateNSView(_ view: Anchor, context: Context) { view.paste = paste }
-    static func dismantleNSView(_ view: Anchor, coordinator: ()) {
-        view.stop()
-        view.paste = nil
+    let original: String
+
+    static func shouldFold(_ text: String) -> Bool {
+        if text.index(text.startIndex, offsetBy: 1000, limitedBy: text.endIndex) != nil { return true }
+        return text.lazy.filter(\.isNewline).prefix(11).count == 11
+    }
+
+    init(_ text: String, accent: NSColor) {
+        original = text
+        super.init(data: nil, ofType: nil)
+        let title = tr("粘贴 · %@ 字", String(text.count))
+        let label = NSAttributedString(string: title, attributes: [
+            .font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: accent
+        ])
+        let size = NSSize(width: ceil(label.size().width) + 34, height: 18)
+        let image = NSImage(size: size, flipped: false) { rect in
+            let rect = rect.insetBy(dx: 3, dy: 0)
+            accent.withAlphaComponent(0.12).setFill()
+            NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5).fill()
+            label.draw(at: NSPoint(x: rect.minX + 7, y: (rect.height - label.size().height) / 2))
+            let arrow = NSBezierPath()
+            arrow.move(to: NSPoint(x: rect.maxX - 11, y: 6))
+            arrow.line(to: NSPoint(x: rect.maxX - 8, y: 9))
+            arrow.line(to: NSPoint(x: rect.maxX - 11, y: 12))
+            accent.setStroke()
+            arrow.lineWidth = 1.3
+            arrow.stroke()
+            return true
+        }
+        image.accessibilityDescription = title
+        attachmentCell = ChipCell(imageCell: image)
+    }
+
+    required init?(coder: NSCoder) { nil }
+}
+
+extension Draft {
+    // Ranges refer to the full UTF-16 message. Old drafts without ranges stay plain text.
+    func editorText(accent: NSColor) -> NSAttributedString {
+        let result = NSMutableAttributedString(string: text)
+        var end = result.length
+        for range in (foldedPastes ?? []).reversed() {
+            guard range.location >= 0, range.location < end, range.length > 0,
+                  range.length <= end - range.location, let indices = Range(range, in: text) else { continue }
+            let paste = PastedText(String(text[indices]), accent: accent)
+            result.replaceCharacters(in: range, with: NSAttributedString(attachment: paste))
+            end = range.location
+        }
+        return result
+    }
+
+    mutating func readEditor(_ content: NSAttributedString) {
+        if !content.containsAttachments {
+            text = content.string
+            foldedPastes = nil
+            return
+        }
+        var result = ""
+        var ranges: [NSRange] = []
+        let plain = content.string as NSString
+        content.enumerateAttribute(.attachment, in: NSRange(location: 0, length: content.length)) { value, range, _ in
+            if let paste = value as? PastedText {
+                ranges.append(NSRange(location: result.utf16.count, length: paste.original.utf16.count))
+                result += paste.original
+            } else {
+                result += plain.substring(with: range)
+            }
+        }
+        text = result
+        foldedPastes = ranges.isEmpty ? nil : ranges
+    }
+}
+
+struct PasteEdit: Identifiable {
+    let id = UUID()
+    let text: String
+    let save: (String) -> Void
+}
+
+struct PasteEditor: View {
+    let edit: PasteEdit
+    let compact: Bool
+    @State private var text: String
+    @Environment(\.dismiss) private var dismiss
+
+    init(edit: PasteEdit, compact: Bool) {
+        self.edit = edit
+        self.compact = compact
+        _text = State(initialValue: edit.text)
+    }
+
+    var body: some View {
+        ActionDialog(title: tr("粘贴的文本"), symbol: "doc.on.clipboard", confirm: tr("保存"), compact: compact) {
+            if !text.utf8.elementsEqual(edit.text.utf8) { edit.save(text) }
+            dismiss()
+        } content: {
+            LiteralTextEditor(text: $text)
+                .padding(8).inkSurface(InkLayout.rowRadius)
+                .frame(height: compact ? 160 : 280)
+        }
     }
 }

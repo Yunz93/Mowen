@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.1
+
+- Scroll through long drafts in the main window and Mini without moving the insertion point.
+- Paste 1,000 characters or 12 lines at once to get a compact preview. Click to review or edit it. Copying and sending preserve the full text in place.
+- Show the waiting indicator next to the tool step count and elapsed time, saving a line in the conversation.
+
 ## 1.4.0
 
 - Show tool steps between the reply passages they belong to, with a separate expandable summary for each group.

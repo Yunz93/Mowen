@@ -19,7 +19,7 @@ enum ComposerIntent: Equatable {
 struct Composer: View {
     @Binding var draft: Draft
     @Binding var importing: Bool
-    var typing: FocusState<Bool>.Binding
+    var typing: Binding<Bool>
     let compact: Bool
     let condensed: Bool
     let fastAvailable: Bool
@@ -42,6 +42,7 @@ struct Composer: View {
     let append: (Bool) -> Void
     let canSteer: Bool
     var pasteboard: () -> NSPasteboard = { .general }
+    @State private var pasteEdit: PasteEdit?
     @State private var showingApproval = false
     @State private var shortPolicy = false
     @State private var managingTemplates = false
@@ -51,7 +52,13 @@ struct Composer: View {
     @State private var cursor = ChoiceCursor()
     @State private var dismissedToken: String?
     @State private var loadingChoices = false
-    private var token: String? { condensed ? nil : QuickPrompt.token(in: draft.text) }
+    private var token: String? {
+        guard !condensed else { return nil }
+        guard let last = draft.foldedPastes?.last else { return QuickPrompt.token(in: draft.text) }
+        // A pasted file fragment ending in @name or /command is never a shortcut.
+        guard let range = Range(last, in: draft.text) else { return nil }
+        return QuickPrompt.token(in: "·" + draft.text[range.upperBound...])
+    }
     private var suggestions: [QuickAction] { matched == token && token != dismissedToken ? choices : [] }
     private var supplemental: Bool { canSteer && draft.images.isEmpty && draft.files.isEmpty }
     @State private var error: String?
@@ -138,7 +145,7 @@ struct Composer: View {
                 .accessibilityLabel(running ? tr("停止生成") : tr("发送消息"))
                 .help(running ? tr("停止生成") : tr("发送（⌘ ↩）"))
             }.buttonStyle(.plain).font(.system(size: 15)).tint(palette.muted)
-            // AnyLayout keeps the same field editor and selection in both window modes.
+            // Keep one scrollable editor and its selection across both window modes.
             let layout = compact ? AnyLayout(HStackLayout(spacing: 6))
                                  : AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
             layout {
@@ -155,6 +162,9 @@ struct Composer: View {
 
     var body: some View {
         editor
+        .inkSheet(item: $pasteEdit, onDismiss: { typing.wrappedValue = true }) { edit in
+            PasteEditor(edit: edit, compact: compact)
+        }
         .inkSheet(isPresented: $showingApproval) {
             ApprovalSettings(compact: compact, chat: chat, project: project, policy: policy,
                              setMode: setMode, setPolicy: setPolicy)
@@ -239,45 +249,28 @@ struct Composer: View {
     }
 
     private var messageField: some View {
-        TextField(tr("发消息"), text: $draft.text,
-                  prompt: Text(running ? tr("输入后引导或排队…") : (compact ? tr("发消息…") : tr("输入消息，@ 引用文件，/ 使用指令"))).foregroundColor(palette.muted), axis: .vertical)
-            .font(.system(size: compact ? 14 : 15)).textFieldStyle(.plain).lineLimit(condensed ? 1...1 : compact ? 1...4 : 2...8)
-            .padding(.horizontal, compact ? 0 : 5)
-            .focused(typing)
-            .background {
-                if typing.wrappedValue { ComposerPaste(paste: paste) }
-            }
-            .onKeyPress(keys: [.upArrow, .downArrow, .escape]) { key in
-                guard typing.wrappedValue, key.modifiers.intersection([.command,.option,.control,.shift]).isEmpty,
-                      !ChoiceCursor.composing, token != nil, dismissedToken == nil else { return .ignored }
-                if key.key == .escape {
-                    dismissedToken = token
-                    return .handled
+        ComposerEditor(draft: $draft, focused: typing, compact: compact, condensed: condensed, palette: palette,
+                       pasteboard: pasteboard, addFiles: addFiles, addImage: add, open: { pasteEdit = $0 },
+                       navigate: navigate, submit: { explicit in
+                           if !empty { submit(explicit: explicit) }
+                       })
+            .overlay(alignment: .topLeading) {
+                if draft.text.isEmpty {
+                    Text(running ? tr("输入后引导或排队…") : (compact ? tr("发消息…") : tr("输入消息，@ 引用文件，/ 使用指令")))
+                        .font(.system(size: compact ? 14 : 15)).foregroundStyle(palette.muted)
+                        .lineLimit(1).allowsHitTesting(false).accessibilityHidden(true)
                 }
-                return cursor.move(key.key, count: suggestions.count) ? .handled : .ignored
             }
-            .onSubmit { if !empty && !ChoiceCursor.composing { submit() } }
+            .padding(.horizontal, compact ? 0 : 5)
     }
 
-    private func paste(into editor: NSTextView, modifiers: NSEvent.ModifierFlags) -> Bool {
-        guard typing.wrappedValue else { return false }
-        let board = pasteboard()
-        if board.availableType(from: [.fileURL]) != nil,
-           let urls = board.readObjects(forClasses: [NSURL.self],
-                                        options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
-            addFiles(urls)
-        } else if board.availableType(from: [.string]) != nil {
-            // Leave Command-V to AppKit when the clipboard includes plain text.
-            guard modifiers == .control, let text = board.string(forType: .string) else { return false }
-            editor.breakUndoCoalescing()
-            editor.insertText(text, replacementRange: editor.selectedRange())
-            editor.breakUndoCoalescing()
-        } else if let image = NSImage(pasteboard: board) {
-            add(image)
-        } else {
-            return false
+    private func navigate(_ key: KeyEquivalent) -> Bool {
+        guard let token, dismissedToken == nil else { return false }
+        if key == .escape {
+            dismissedToken = token
+            return true
         }
-        return true
+        return cursor.move(key, count: suggestions.count)
     }
 
     private func submit(explicit: Bool = false) {

@@ -29,14 +29,12 @@ struct WhatsNew: View {
             DialogHeading(title: tr("墨问 %@ 新特性", notice.version.value), symbol: "sparkles", compact: compact)
             ScrollView {
                 VStack(alignment: .leading, spacing: compact ? 14 : 18) {
-                    feature("lock.open", tr("在此 Mac 上自动解锁"),
-                            tr("解锁时勾选自动解锁，下次启动可通过系统钥匙串恢复。"))
-                    feature("network", tr("高级连接"),
-                            tr("接入 OpenAI 或 Anthropic 兼容接口，为项目设置默认模型和工具范围。"))
-                    feature("bell", tr("任务通知"),
-                            tr("在设置中选择审批、完成或失败提醒，也可以打开 Dock 角标。"))
-                    feature("square.and.arrow.up", tr("导出对话"),
-                            tr("在对话菜单里将已完成的问答保存为 Markdown 或离线 HTML。"))
+                    feature("arrow.up.arrow.down", tr("长草稿自由滚动"),
+                            tr("在标准窗口和 Mini 中，输入框写满后可以上下滚动，继续查看和编辑。"))
+                    feature("doc.on.clipboard", tr("长文本折叠粘贴"),
+                            tr("一次粘贴达到 1,000 个字符或 12 行时，点击摘要即可查看和编辑全文。发送时保留完整内容。"))
+                    feature("list.bullet", tr("步骤进度更紧凑"),
+                            tr("等待回复时，加载指示器紧跟步骤耗时，不再另占一行。"))
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 6)
             }.scrollBounceBehavior(.basedOnSize)
             HStack {

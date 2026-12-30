@@ -1151,3 +1151,11 @@
 "上下文" = "Context";
 "分支" = "Branches";
 "导出" = "Export";
+"粘贴 · %@ 字" = "Paste · %@ chars";
+"粘贴的文本" = "Pasted text";
+"长草稿自由滚动" = "Scroll through long drafts";
+"在标准窗口和 Mini 中，输入框写满后可以上下滚动，继续查看和编辑。" = "Scroll up and down to review and edit long drafts in the main window and Mini.";
+"长文本折叠粘贴" = "Compact previews for long pastes";
+"一次粘贴达到 1,000 个字符或 12 行时，点击摘要即可查看和编辑全文。发送时保留完整内容。" = "Paste 1,000 characters or 12 lines at once, then click the preview to review or edit the full text. Your message includes the entire text.";
+"步骤进度更紧凑" = "Compact progress indicator";
+"等待回复时，加载指示器紧跟步骤耗时，不再另占一行。" = "While you wait for a reply, the spinner appears next to the elapsed time for tool steps.";

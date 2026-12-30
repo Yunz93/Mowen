@@ -11,6 +11,7 @@ struct ToolSummary: View {
 
     let steps: [ToolStep]
     var compact = false
+    var waitingForReply = false
     @State private var expanded = false
     @Environment(\.inkPalette) private var palette
 
@@ -80,7 +81,12 @@ struct ToolSummary: View {
                 }
             }.padding(.bottom, 4)
         } label: {
-            Text(verbatim: summaryTitle)
+            HStack(spacing: 8) {
+                Text(verbatim: summaryTitle)
+                if waitingForReply {
+                    ProgressView().controlSize(.small).fixedSize().allowsHitTesting(false)
+                }
+            }
         }
         .disclosureGroupStyle(InkDisclosureStyle())
         .font(.callout).foregroundStyle(palette.muted)

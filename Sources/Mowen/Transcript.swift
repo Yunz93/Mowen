@@ -234,9 +234,6 @@ struct MessageRow: View {
                 }
             } else {
                 replyContent
-                if streaming && message.text.isEmpty {
-                    ProgressView().controlSize(.small)
-                }
                 if !streaming && (message.interrupted || failure != nil) {
                     HStack {
                         Text(tr(failure ?? "生成已停止")).font(.callout).foregroundStyle(palette.muted)
@@ -260,13 +257,16 @@ struct MessageRow: View {
         .onHover { if !user { hovered = $0 } }
     }
 
-    private var replyContent: some View {
+    @ViewBuilder private var replyContent: some View {
         let parts = message.replyParts(recovered: recoveredOffsets)
         let lastText = parts.lastIndex { if case .text = $0 { return true }; return false }
-        return ForEach(parts.indices, id: \.self) { i in
+        if streaming && parts.isEmpty {
+            ProgressView().controlSize(.small)
+        }
+        ForEach(parts.indices, id: \.self) { i in
             switch parts[i] {
             case .tools(let steps):
-                ToolSummary(steps: steps, compact: compact)
+                ToolSummary(steps: steps, compact: compact, waitingForReply: streaming && lastText == nil)
                     .padding(.vertical, compact ? 2 : 4)
             case .text(let text):
                 let hasMenu = i == lastText && (controls == .hoverMenu || controls == .retryLink)

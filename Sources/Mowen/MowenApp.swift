@@ -81,6 +81,7 @@ struct Draft: Codable, Equatable, Sendable {
     var text = ""
     var images: [Data] = []
     var files: [Attachment] = []
+    var foldedPastes: [NSRange]?
 }
 
 @MainActor
@@ -143,7 +144,7 @@ struct ChatWindow: View {
         catch let error as SetupError where error.keychainStatus != nil { return "" }
     }
     @State private var pending: (chat: UUID, retry: Bool, suggestion: String?)?
-    @FocusState private var typing: Bool
+    @State private var typing = false
 
     private var recoveryURL: URL {
         store.installer.agent.deletingLastPathComponent().appendingPathComponent("drafts.plist")
@@ -449,11 +450,11 @@ struct ChatWindow: View {
     private func updateDrawerFocus(_ opening: Bool) {
         if opening {
             desktop.drawerComposer = nil
-            if typing, let editor = desktop.window?.firstResponder as? NSTextView {
-                desktop.drawerComposer = editor.delegate as? NSTextField
+            if typing, let editor = desktop.window?.firstResponder as? ComposerEditor.Input {
+                desktop.drawerComposer = editor
                 savedCaret = (chat.id, editor.selectedRange())
             }
-            // Disabling the workspace already releases its field editor.
+            typing = false
             drawerOpen = true
             return
         }
@@ -462,7 +463,7 @@ struct ChatWindow: View {
         let range = savedCaret?.chat == chat.id ? savedCaret?.range : nil
         savedCaret = nil
         let id = chat.id
-        // Wait for the workspace to be enabled before asking for its field editor.
+        // Wait until the workspace is enabled again.
         DispatchQueue.main.async { [weak field = desktop.drawerComposer] in
             guard !drawerOpen, chat.id == id, panel == nil else { return }
             if let field, let range,
@@ -475,12 +476,11 @@ struct ChatWindow: View {
         typing = true
         let id = chat.id
         let expected = drafts[id]?.text ?? ""
-        // macOS selects the whole field on focus. Restore the UTF-16 selection
-        // after the field editor is attached, before the next keystroke.
+        // The editor uses one UTF-16 position per folded paste.
         DispatchQueue.main.async {
             guard !drawerOpen, typing, panel == nil, chat.id == id,
-                  let editor = desktop.window?.firstResponder as? NSTextView,
-                  editor.string == expected, !editor.hasMarkedText() else { return }
+                  let editor = desktop.window?.firstResponder as? ComposerEditor.Input,
+                  editor.messageText == expected, !editor.hasMarkedText() else { return }
             let end = editor.string.utf16.count
             if let range, range.location <= end, range.length <= end - range.location {
                 editor.setSelectedRange(range)

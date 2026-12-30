@@ -70,6 +70,24 @@ final class ReplyTimelineTests: XCTestCase {
     }
 
     @MainActor
+    func testWaitingForReplyKeepsProgressOnSummaryLine() {
+        let steps = Array(repeating: step(0), count: 21)
+        for compact in [false, true] {
+            let size = CGSize(width: compact ? 292 : 506, height: 500)
+            let palette = Palette(.light, accent: .clay, glass: false)
+            func height(_ steps: [ToolStep]) -> CGFloat {
+                let row = MessageRow(message: reply("", steps), palette: palette, streaming: true,
+                                     compact: compact, failure: nil, retry: nil, fork: {}, suggest: { _ in })
+                return NSHostingController(rootView: row).sizeThatFits(in: size).height
+            }
+            let summary = ToolSummary(steps: steps, compact: compact)
+            let lineHeight = NSHostingController(rootView: summary).sizeThatFits(in: size).height
+            XCTAssertGreaterThan(height([]), 0)
+            XCTAssertEqual(height(steps), lineHeight + (compact ? 4 : 8), accuracy: 0.5)
+        }
+    }
+
+    @MainActor
     func testTimelineFitsStandardAndMini() throws {
         let first = "我先看一下项目结构和现有配置。"
         let next = "找到了两处需要同步的设置。我会分别修改，再运行测试。"
