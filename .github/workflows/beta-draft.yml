@@ -1,0 +1,96 @@
+name: Stage notarized Mowen beta
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 已通过的签名与集成验证工作流编号
+        required: true
+        type: string
+      tag:
+        description: 对应的全新 Beta 标签
+        required: true
+        type: string
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: mowen-beta-draft
+  cancel-in-progress: false
+jobs:
+  draft:
+    if: github.repository == 'Yunz93/Mowen' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ inputs.run_id }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Require a successful protected release run and an unused prerelease tag
+        run: |
+          set -euo pipefail
+          [[ $RUN_ID =~ ^[0-9]+$ && $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[1-9][0-9]*$ ]]
+          api="repos/$GH_REPO"
+          gh api "$api/actions/runs/$RUN_ID" > run.json
+          jq -e '.head_branch == "main" and .head_repository.full_name == env.GH_REPO and
+            .event == "workflow_dispatch" and .path == ".github/workflows/release.yml" and
+            .conclusion == "success"' run.json
+          sha=$(jq -r .head_sha run.json)
+          [[ $sha =~ ^[a-f0-9]{40}$ ]]
+          gh api "$api/actions/runs/$RUN_ID/jobs" > jobs.json
+          jq -e '([.jobs[] | select(.conclusion == "success") | .name] | sort) == ["integration","package","simulator"]' jobs.json
+          gh api "$api/git/matching-refs/tags/$TAG" | jq -e 'all(.[]; .ref != "refs/tags/" + env.TAG)'
+          gh api "$api/releases/latest" --jq .tag_name > stable.txt
+          gh api "$api/actions/runs/$RUN_ID/artifacts" > artifacts.json
+          jq -e '[.artifacts[] | select(.name == "Mowen-macOS-notarized" and (.expired | not))] | length == 1' artifacts.json
+          id=$(jq -r '.artifacts[] | select(.name == "Mowen-macOS-notarized" and (.expired | not)) | .id' artifacts.json)
+          digest=$(jq -r --arg id "$id" '.artifacts[] | select((.id|tostring) == $id) | .digest' artifacts.json)
+          [[ $id =~ ^[0-9]+$ && $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+          gh api "$api/actions/artifacts/$id/zip" > signed.zip
+          echo "${digest#sha256:}  signed.zip" | sha256sum -c -
+          echo "SOURCE_SHA=$sha" >> "$GITHUB_ENV"
+          echo "Signed build $sha $digest"
+      - name: Check signed bundle metadata and every asset before staging
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, plistlib, re, zipfile
+          root = pathlib.Path("release")
+          root.mkdir()
+          version = os.environ["TAG"][1:]
+          stable = pathlib.Path("stable.txt").read_text().strip()
+          if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", stable):
+              raise ValueError("Invalid stable tag")
+          if tuple(map(int,version.split("-")[0].split("."))) <= tuple(map(int,stable[1:].split("."))):
+              raise ValueError("Beta must be newer than stable")
+          base = f"Mowen-{version}-universal"
+          with zipfile.ZipFile("signed.zip") as files:
+              record = json.loads(files.read("Mowen-Pi-api1.json"))
+              if record["api"] != 1 or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", record["version"]):
+                  raise ValueError("Unexpected engine")
+              engine = f'Mowen-Pi-{record["version"]}-api1-universal.zip'
+              names = {engine, "Mowen-Pi-api1.json"} | {base + s for s in (".dmg", ".zip", ".dmg.sha256", ".zip.sha256")}
+              if sorted(files.namelist()) != sorted(names):
+                  raise ValueError("Unexpected artifact contents")
+              files.extractall(root)
+          def digest(name):
+              with (root/name).open("rb") as source:
+                  return hashlib.file_digest(source, "sha256").hexdigest()
+          if digest(engine) != record["sha256"]:
+              raise ValueError("Wrong engine checksum")
+          for ext in (".zip", ".dmg"):
+              name = base + ext
+              if (root/(name + ".sha256")).read_text() != digest(name) + "  " + name + "\n":
+                  raise ValueError("Wrong application checksum")
+          with zipfile.ZipFile(root/(base+".zip")) as app:
+              info = plistlib.loads(app.read("Mowen.app/Contents/Info.plist"))
+              if info["CFBundleIdentifier"] != "com.yunz93.mowen.chat" or info["CFBundleShortVersionString"]+"-beta."+info["MowenBeta"] != version:
+                  raise ValueError("Tag mismatch")
+              source = app.read("Mowen.app/Contents/Resources/SOURCE.txt").decode()
+              if "https://github.com/Yunz93/Mowen/tree/"+os.environ["SOURCE_SHA"] not in source.splitlines():
+                  raise ValueError("Source mismatch")
+          for name in sorted(names):
+              print("VerifiedAsset", digest(name), name)
+          PY
+          gh release create "$TAG" release/* --draft --prerelease --latest=false --target "$SOURCE_SHA" --title "Mowen $TAG"
