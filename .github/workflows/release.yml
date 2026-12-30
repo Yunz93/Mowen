@@ -6,44 +6,7 @@ on:
         description: 正式标签自动传入，直接从 main 发布时留空
         type: string
         required: false
-      # Run the simulator without signing credentials, and keep the signed package
-  # available for an independent retry if the hosted simulator cannot boot.
-  simulator:
-    if: github.repository == 'Yunz93/Mowen' && github.ref == 'refs/heads/main'
-    runs-on: macos-26-intel
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: rustup default stable
-      - name: Verify restart and UI assertions in a fresh simulator
-        run: cargo test --release --locked --manifest-path backend/Cargo.toml trusted_simulator_smoke -- --ignored
-  integration:
-    needs: package
-    runs-on: macos-26-intel
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: Mowen-macOS-notarized
-          path: dist/release
-      - name: Verify the engine from the signed update archive
-        run: |
-          set -euo pipefail
-          version=$(bash scripts/release-version.sh Resources/Info.plist)
-          zip="Mowen-$version-universal.zip"
-          (cd dist/release && shasum -a 256 -c "$zip.sha256")
-          ditto -x -k "dist/release/$zip" dist
-          codesign --verify --deep --strict --all-architectures dist/Mowen.app
-          [[ "$(bash scripts/release-version.sh dist/Mowen.app/Contents/Info.plist)" == "$version" ]] || exit 1
-          export MOWEN_PI_RUNTIME="$PWD/dist/Mowen.app/Contents/Resources/Pi"
-          rustup default stable
-          cargo test --release --locked --manifest-path backend/Cargo.toml -- --ignored --test-threads=1 --skip trusted_simulator_smoke
-  publish:
+      publish:
         description: 发布为 GitHub 最新正式版（默认仅打包验证）
         type: boolean
         required: true
