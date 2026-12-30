@@ -21,6 +21,39 @@ final class AgentSkillTests: XCTestCase {
         return file
     }
 
+    func testOrdinaryBotRejectsChangedAndMissingBindings() throws {
+        let root = try home()
+        let runtime = PiRuntime(parent: root)
+        let file = try install(root.appendingPathComponent(".agents/skills/demo"), name: "demo")
+        let skill = try XCTUnwrap(runtime.agentSkills(home: root).first)
+        let text = try runtime.skillReference(skill).text
+        var bot = BotProfile.examples(Service.presets[0])[1]
+        var cap = BotCapability()
+        cap.bindings = [try SkillBinding(skill: skill, text: text)]
+        bot.capability = cap
+        XCTAssertEqual(try runtime.documents(for: bot, project: nil, home: root), ["demo": text])
+        try Data((text + "changed").utf8).write(to: file)
+        XCTAssertThrowsError(try runtime.documents(for: bot, project: nil, home: root))
+        try FileManager.default.removeItem(at: file)
+        XCTAssertThrowsError(try runtime.documents(for: bot, project: nil, home: root))
+    }
+
+    func testBoundSkillPinsBodyWithoutPersistingInstructions() throws {
+        let root = try home()
+        let runtime = PiRuntime(parent: root)
+        _ = try install(root.appendingPathComponent(".agents/skills/demo"), name: "demo")
+        let skill = try XCTUnwrap(runtime.agentSkills(home: root).first)
+        let binding = try SkillBinding(skill: skill, text: "private-body")
+        XCTAssertEqual(binding.digest, "76393f3aa50cb3280496239f697e0b4f29644a27d43fe8e60284323212cadc2e")
+        var cap = BotCapability()
+        cap.bindings = [binding]
+        let encoded = try JSONEncoder().encode(cap)
+        XCTAssertFalse(String(decoding: encoded, as: UTF8.self).contains("private-body"))
+        XCTAssertEqual(try JSONDecoder().decode(BotCapability.self, from: encoded), cap)
+        XCTAssertNotEqual(try SkillBinding(skill: skill, text: "updated").digest, binding.digest)
+        XCTAssertThrowsError(try SkillBinding(skill: skill, text: String(repeating: "a", count: 32769)))
+    }
+
     func testDiscoversClientsAndDeduplicatesMirrorsByNameAndPath() throws {
         let home = try home()
         let runtime = PiRuntime(parent: home)

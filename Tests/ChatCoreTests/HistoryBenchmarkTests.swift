@@ -3,6 +3,25 @@ import XCTest
 @testable import ChatCore
 
 final class HistoryBenchmarkTests: XCTestCase {
+    func testSearchNavigationReusesHits() async throws {
+        let chats = (0..<1500).map { i in
+            var chat = Conversation()
+            chat.name = "记录 \(i)"
+            let body = String(repeating: "讨论项目进度。", count: 20) + (i.isMultiple(of: 10) ? "验收" : "")
+            chat.messages = [Message(id: UUID(), role: .user, text: body, images: [], interrupted: false, model: nil)]
+            return chat
+        }
+        let clock = ContinuousClock()
+        let begin = clock.now
+        let hits = try await HistoryHit.search(chats, query: "验收")
+        XCTAssertEqual(hits.count, 150)
+        let search = begin.duration(to: clock.now)
+        let navigation = clock.measure {
+            for index in 0..<1000 { XCTAssertEqual(hits[index % hits.count].index, index % hits.count) }
+        }
+        print("metric=search chats=1500 first=\(search) cached_navigation_1000=\(navigation)")
+    }
+
     func testLargeHistoryGroupingAndReport() {
         let now = Date()
         let chats: [Conversation] = (0..<1500).map { i in

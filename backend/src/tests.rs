@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
 use crate::model::Chat;
+mod groups;
 
 fn setup() -> (tempfile::TempDir, Backend) {
     let directory = tempfile::tempdir().unwrap();
@@ -10,6 +11,7 @@ fn setup() -> (tempfile::TempDir, Backend) {
         model: "test".into(),
     });
     let initial = Library {
+        bots: vec![],
         projects: vec![],
         selected: chat.id,
         chats: vec![chat],
@@ -378,6 +380,7 @@ fn verify_and_send(service: Service) {
     backend.execute(Command::Configure { service }).unwrap();
     backend
         .execute(Command::Send {
+            documents: HashMap::new(),
             text: "ping".into(),
             images: vec![],
             files: vec![],
@@ -460,6 +463,7 @@ fn real_pi_sdk_approval_roundtrip() {
         fs::write(root.join("resources.json"), resources.to_string()).unwrap();
         backend
             .execute(Command::Send {
+                documents: HashMap::new(),
                 text: "request-write timeline-fixture".into(),
                 images: vec![],
                 files: vec![model::Attachment {
@@ -544,6 +548,7 @@ fn real_pi_policies_and_extension_dialogs() {
         backend.execute(Command::Policy { policy }).unwrap();
         backend
             .execute(Command::Send {
+                documents: HashMap::new(),
                 text: text.into(),
                 files: vec![],
                 images: vec![],
@@ -682,9 +687,13 @@ fn real_pi_reuse_restore_fork_and_modes() {
     fs::write(root.join("Agent/mcp.json"), mcp.to_string()).unwrap();
     let turn = |backend: &mut Backend, text: &str| {
         let cmd = if text.is_empty() {
-            Command::Retry { key: "test".into() }
+            Command::Retry {
+                documents: HashMap::new(),
+                key: "test".into(),
+            }
         } else {
             Command::Send {
+                documents: HashMap::new(),
                 text: text.into(),
                 key: "test".into(),
                 images: vec![],
@@ -746,7 +755,10 @@ fn real_pi_reuse_restore_fork_and_modes() {
     assert!(!backend.full_access.contains(&fork_id));
     let prior = backend.library.chat(fork_id).unwrap().messages.len();
     backend
-        .execute(Command::Compact { key: "test".into() })
+        .execute(Command::Compact {
+            documents: HashMap::new(),
+            key: "test".into(),
+        })
         .unwrap();
     for _ in 0..500 {
         std::thread::sleep(Duration::from_millis(20));
@@ -804,7 +816,10 @@ fn real_pi_reuse_restore_fork_and_modes() {
     turn(&mut backend, "after-long-prompt");
     let count = backend.library.chats[0].messages.len();
     backend
-        .execute(Command::Compact { key: "test".into() })
+        .execute(Command::Compact {
+            documents: HashMap::new(),
+            key: "test".into(),
+        })
         .unwrap();
     for _ in 0..500 {
         std::thread::sleep(Duration::from_millis(20));
@@ -958,6 +973,7 @@ fn queued_steering_is_atomic_and_bound_to_one_reply() {
     let events = inject(&mut app, "original");
     let (control, mut receiver) = mpsc::channel(1);
     app.runs.get_mut(&chat).unwrap().flow = Some(Flow {
+        documents: HashMap::new(),
         key: "fixture".into(),
         control,
         steering: None,
@@ -1035,6 +1051,7 @@ fn unconsumed_guidance_survives_a_failed_turn_and_restart() {
     let events = inject(&mut app, "original");
     let (control, _receiver) = mpsc::channel(1);
     app.runs.get_mut(&id).unwrap().flow = Some(Flow {
+        documents: HashMap::new(),
         key: "fixture".into(),
         control,
         steering: None,
@@ -1069,6 +1086,7 @@ fn pending_jobs_are_durable_and_explicit_after_stop() {
     let tx = inject(&mut backend, "main");
     let (control, _) = mpsc::channel(1);
     backend.runs.get_mut(&id).unwrap().flow = Some(Flow {
+        documents: HashMap::new(),
         key: "secret_key".into(),
         control,
         steering: None,
@@ -1198,6 +1216,7 @@ fn exercise_pi_steering(from_queue: bool) {
         .unwrap();
     backend
         .execute(Command::Send {
+            documents: HashMap::new(),
             text: "request-write".into(),
             images: vec![],
             files: vec![],
@@ -1332,6 +1351,7 @@ fn real_pi_trusted_project_and_independent_review() {
     let turn = |app: &mut Backend, text: &str| {
         let id = app.library.selected;
         app.execute(Command::Send {
+            documents: HashMap::new(),
             text: text.into(),
             files: vec![],
             images: vec![],
@@ -1617,6 +1637,7 @@ fn replaced_folder_does_not_inherit_trust() {
     std::fs::create_dir(&root).unwrap();
     assert!(app
         .execute(Command::Send {
+            documents: HashMap::new(),
             text: "read".into(),
             images: vec![],
             files: vec![],
@@ -1905,6 +1926,7 @@ fn real_pi_stop_reaps_silent_project_build() {
     .unwrap();
     let id = app.library.selected;
     app.execute(Command::Send {
+        documents: HashMap::new(),
         text: "request-bash build".into(),
         images: vec![],
         files: vec![],
@@ -2000,6 +2022,7 @@ fn real_pi_worktree_turn_fork_and_checkpoint_scope() {
     let identity = model::Project::fingerprint(checkout.to_str().unwrap()).unwrap();
     fs::write(changes.join(format!("enabled-{tree}")), identity).unwrap();
     app.execute(Command::Send {
+        documents: HashMap::new(),
         text: "request-write".into(),
         files: vec![],
         images: vec![],
@@ -2046,6 +2069,7 @@ fn real_pi_worktree_turn_fork_and_checkpoint_scope() {
     fs::create_dir(&checkout).unwrap();
     assert!(app
         .execute(Command::Send {
+            documents: HashMap::new(),
             text: "request-write".into(),
             files: vec![],
             images: vec![],
@@ -2109,6 +2133,7 @@ fn real_pi_continues_imported_turns() {
     backend.execute(Command::Select { id }).unwrap();
     backend
         .execute(Command::Send {
+            documents: HashMap::new(),
             text: "follow-up".into(),
             images: vec![],
             files: vec![],
@@ -2168,6 +2193,7 @@ fn real_pi_public_web_approval_is_limited_to_one_turn() {
     let mut requests = 0;
     let mut turn = |app: &mut Backend, allow: bool, expected: usize| {
         app.execute(Command::Send {
+            documents: HashMap::new(),
             text: "request-web-pair".into(),
             files: vec![],
             images: vec![],
@@ -2311,4 +2337,33 @@ fn openai_routes_are_transient_and_only_apply_to_openai_oauth() {
     assert!(!serde_json::to_string(&backend.library)
         .unwrap()
         .contains("localhost:1082"));
+}
+
+#[test]
+fn detach_preserves_conversations_without_workspace_access() {
+    let (dir, mut app) = setup();
+    let folder = dir.path().join("keep");
+    std::fs::create_dir(&folder).unwrap();
+    app.execute(Command::AddProject {
+        directory: folder.clone(),
+        trusted: true,
+    })
+    .unwrap();
+    let id = app.library.projects[0].id;
+    let first = app.library.selected;
+    app.library.chat(first).unwrap().name = "保留对话".into();
+    app.execute(Command::ProjectChat { id }).unwrap();
+    let second = app.library.selected;
+    app.execute(Command::DetachProject { id }).unwrap();
+    assert!(app.library.projects.is_empty());
+    assert_eq!(app.library.chat(first).unwrap().name, "保留对话");
+    for key in [first, second] {
+        let chat = app.library.chat(key).unwrap();
+        assert!(
+            chat.workspace.is_none()
+                && chat.project.is_none()
+                && chat.mode == model::ToolMode::Chat
+        );
+    }
+    assert!(folder.exists());
 }

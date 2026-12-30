@@ -26,7 +26,7 @@ jobs:
           export MOWEN_PI_RUNTIME="$PWD/dist/Mowen.app/Contents/Resources/Pi"
           "$MOWEN_PI_RUNTIME/bin/node" --test backend/fixtures/tool-policy.test.mjs backend/fixtures/oauth.test.mjs backend/fixtures/catalog.test.mjs
           swift test --filter 'testEmbeddedCatalogAndPackages|testEmbeddedSkillsCLI'
-          cargo test --release --locked --manifest-path backend/Cargo.toml -- --ignored
+          cargo test --release --locked --manifest-path backend/Cargo.toml -- --ignored --test-threads=2
       - name: Build universal test image
         if: matrix.os == 'macos-26-intel'
         run: |

@@ -68,6 +68,18 @@ pub fn load(path: &Path, initial: Library) -> Result<(Library, bool)> {
         .map_err(|_| CORRUPT)?;
     for chat in &mut lib.chats {
         let id = chat.id.to_string();
+        if let Some(group) = &mut chat.group {
+            let mut turns = db
+                .prepare("SELECT body FROM group_turns WHERE chat=? ORDER BY pos")
+                .map_err(|_| CORRUPT)?;
+            let mut rows = turns.query([&id]).map_err(|_| CORRUPT)?;
+            while let Some(row) = rows.next().map_err(|_| CORRUPT)? {
+                group.turns.push(
+                    serde_json::from_slice(&row.get::<_, Vec<u8>>(0).map_err(|_| CORRUPT)?)
+                        .map_err(|_| CORRUPT)?,
+                );
+            }
+        }
         let mut rows = query.query([&id]).map_err(|_| CORRUPT)?;
         while let Some(row) = rows.next().map_err(|_| CORRUPT)? {
             let mut msg: Message =
@@ -104,16 +116,25 @@ pub fn save(
     let tx = db.transaction().map_err(|_| WRITE)?;
     tx.execute_batch("CREATE TABLE IF NOT EXISTS state(id INTEGER PRIMARY KEY,header TEXT NOT NULL,selected TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS messages(chat TEXT,pos INTEGER,msg TEXT,body BLOB,PRIMARY KEY(chat,pos));
+        CREATE TABLE IF NOT EXISTS group_turns(chat TEXT,pos INTEGER,body BLOB,PRIMARY KEY(chat,pos));
         CREATE TABLE IF NOT EXISTS images(chat TEXT,msg TEXT,pos INTEGER,bytes BLOB,PRIMARY KEY(chat,msg,pos));").map_err(|_|WRITE)?;
     // Serialize the small header directly, without building and cloning a JSON tree.
     let bodies: Vec<_> = library
         .chats
         .iter_mut()
-        .map(|c| std::mem::take(&mut c.messages))
+        .map(|c| {
+            (
+                std::mem::take(&mut c.messages),
+                c.group.as_mut().map(|g| std::mem::take(&mut g.turns)),
+            )
+        })
         .collect();
     let header = serde_json::to_string(&library);
-    for (chat, body) in library.chats.iter_mut().zip(bodies) {
+    for (chat, (body, turns)) in library.chats.iter_mut().zip(bodies) {
         chat.messages = body;
+        if let (Some(g), Some(t)) = (&mut chat.group, turns) {
+            g.turns = t;
+        }
     }
     let header = header.map_err(|_| WRITE)?;
     tx.execute(
@@ -122,11 +143,11 @@ pub fn save(
     )
     .map_err(|_| WRITE)?;
     if changed.is_none() {
-        tx.execute_batch("DELETE FROM messages;DELETE FROM images;")
+        tx.execute_batch("DELETE FROM messages;DELETE FROM images;DELETE FROM group_turns;")
             .map_err(|_| WRITE)?;
     } else {
         for id in deleted {
-            for table in ["messages", "images"] {
+            for table in ["messages", "images", "group_turns"] {
                 tx.execute(
                     &format!("DELETE FROM {table} WHERE chat=?"),
                     [id.to_string()],
@@ -140,6 +161,22 @@ pub fn save(
             continue;
         }
         let id = chat.id.to_string();
+        if let Some(g) = &chat.group {
+            let start = if changed.is_none() {
+                0
+            } else {
+                g.turns.len().saturating_sub(2)
+            };
+            for (pos, turn) in g.turns.iter().enumerate().skip(start) {
+                let body = serde_json::to_vec(turn).map_err(|_| WRITE)?;
+                tx.execute(
+                    "INSERT OR REPLACE INTO group_turns VALUES(?,?,?)",
+                    params![id, pos as i64, body],
+                )
+                .map_err(|_| WRITE)?;
+            }
+            continue;
+        }
         // Only the latest prompt/reply pair is mutable. A fork has no rows yet.
         let count = tx
             .query_row("SELECT MAX(pos) FROM messages WHERE chat=?", [&id], |r| {
@@ -158,7 +195,7 @@ pub fn save(
         .map_err(|_| WRITE)?;
         for (pos, msg) in chat.messages.iter().enumerate().skip(start) {
             let key = msg.id.to_string();
-            let body = json!({"id":msg.id,"role":msg.role,"text":msg.text,"steps":msg.steps,"images":[],"files":msg.files,"interrupted":msg.interrupted,"model":msg.model});
+            let body = json!({"id":msg.id,"role":msg.role,"text":msg.text,"steps":msg.steps,"images":[],"files":msg.files,"interrupted":msg.interrupted,"model":msg.model,"botName":msg.bot_name});
             tx.execute(
                 "INSERT INTO messages VALUES(?,?,?,?)",
                 params![id, pos as i64, key, body.to_string().as_bytes()],

@@ -195,13 +195,20 @@ package struct WorkspaceGit: Sendable {
         return GitDiff(source: .working, patch: patch)
     }
 
-    func createWorktree(at destination: URL, id: UUID) throws {
+    func checkRevision(_ expected: String) throws {
+        guard !expected.isEmpty else { return }
+        let actual = try run(["rev-parse", "--verify", "HEAD"]).trimmingCharacters(in: .newlines)
+        guard actual == expected else { throw SetupError("项目提交已改变，请重新核对交付版本。") }
+    }
+
+    func createWorktree(at destination: URL, id: UUID, expected: String? = nil) throws {
         let fm = FileManager.default
         let invalid = SetupError("请从已有提交的 Git 主仓库根目录创建工作树。")
         let registry = root.appendingPathComponent(".git")
         guard (try? TurnReport.folderID(registry)) != nil,
               let head = try? run(["rev-parse", "--verify", "HEAD"]).trimmingCharacters(in: .newlines),
               !head.isEmpty else { throw invalid }
+        if let expected, head != expected { throw SetupError("项目提交已改变，请重新核对交付版本。") }
         let parent = destination.deletingLastPathComponent()
         guard !destination.path.hasPrefix(root.path + "/"),
               !fm.fileExists(atPath: destination.path) else { throw invalid }

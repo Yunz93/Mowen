@@ -37,12 +37,19 @@ final class WorkspaceTests: XCTestCase {
         let id = store.library.selected
         let original = try store.installer.workspace(for: store.library.current)
         XCTAssertEqual(original.lastPathComponent, id.uuidString.lowercased())
-        store.setWorkspace(project)
+        // Reproduce a pre-archive independent workspace, without assigning a project.
+        XCTAssertTrue(store.dispatch(Command(op: "workspace", directory: project.path)))
         let reopened = ChatStore(directory: root)
         XCTAssertEqual(try reopened.installer.workspace(for: reopened.library.current).path, project.path)
         reopened.create()
         XCTAssertNil(reopened.library.current.workspace)
         reopened.select(id)
+        reopened.createInProject()
+        // macOS exposes /var and /private/var for the same temporary directory.
+        XCTAssertEqual(reopened.library.currentProject?.directory, try ProjectFolder(project).directory)
+        XCTAssertFalse(try XCTUnwrap(reopened.library.currentProject).trusted)
+        reopened.select(id)
+        XCTAssertNil(reopened.library.currentProject)
         reopened.setWorkspace(nil)
         XCTAssertEqual(try reopened.installer.workspace(for: reopened.library.current), original)
     }

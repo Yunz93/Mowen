@@ -424,6 +424,7 @@ struct AppearanceSettings: View {
     let pi: () -> Void
     let updates: () -> Void
     var notifications: () -> Void = {}
+    var bots: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? 8 : 14) {
@@ -498,6 +499,8 @@ struct AppearanceSettings: View {
             }
             PanelGroup {
                 destination(tr("连接模型"), symbol: "link", action: models)
+                InkRule()
+                destination("Bot 管理", symbol: "person.crop.square", action: bots)
                 InkRule()
                 destination(tr("任务通知"), symbol: "bell", action: notifications)
                 InkRule()

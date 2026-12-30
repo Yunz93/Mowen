@@ -25,9 +25,13 @@ package struct Brand: Hashable {
 
     package var iconURL: URL? { resource("Icon") }
     package var markURL: URL? { resource("Mark") }
+    package static var botPortraitsURL: URL? { png("BotPortraits") }
 
     private func resource(_ kind: String) -> URL? {
-        let name = kind + accent.assetName + (dark ? "Dark" : "Light")
+        Self.png(kind + accent.assetName + (dark ? "Dark" : "Light"))
+    }
+
+    private static func png(_ name: String) -> URL? {
         // The packaged app copies Brand directly into Contents/Resources.
         // SwiftPM provides a separate bundle for local development and tests.
         if Bundle.main.bundleURL.pathExtension == "app" {

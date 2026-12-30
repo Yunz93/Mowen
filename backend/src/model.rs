@@ -123,6 +123,8 @@ pub struct Step {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Message {
+    #[serde(default, rename = "botName", skip_serializing_if = "Option::is_none")]
+    pub bot_name: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Step>,
     pub id: Uuid,
@@ -163,6 +165,7 @@ impl Message {
         Ok(Self {
             id: Uuid::new_v4(),
             steps: vec![],
+            bot_name: None,
             role: Role::User,
             text,
             images,
@@ -176,6 +179,7 @@ impl Message {
         Self {
             id: Uuid::new_v4(),
             steps: vec![],
+            bot_name: None,
             role: Role::Assistant,
             text: String::new(),
             images: vec![],
@@ -246,6 +250,10 @@ pub struct Worktree {
 
 #[derive(Serialize, Deserialize)]
 pub struct Chat {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assistant: Option<crate::groups::Assistant>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<crate::groups::Group>,
     #[serde(default, rename = "piOrigin", skip_serializing_if = "Option::is_none")]
     pub pi_origin: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -279,9 +287,17 @@ pub struct Chat {
 }
 
 impl Chat {
+    pub fn general_service(&self) -> &Service {
+        self.assistant
+            .as_ref()
+            .map_or(&self.service, |a| &a.general)
+    }
+
     pub fn new(service: Service) -> Self {
         Self {
+            assistant: None,
             pi_origin: None,
+            group: None,
             id: Uuid::new_v4(),
             name: String::new(),
             pinned: false,
@@ -337,6 +353,8 @@ impl Project {
 #[derive(Serialize, Deserialize)]
 pub struct Library {
     #[serde(default)]
+    pub bots: Vec<crate::groups::Bot>,
+    #[serde(default)]
     pub projects: Vec<Project>,
     pub chats: Vec<Chat>,
     pub selected: Uuid,
@@ -357,6 +375,7 @@ impl Library {
 
     pub fn validate(self) -> Result<Self> {
         let library = self;
+        crate::groups::validate(&library)?;
         let mut projects = std::collections::HashMap::new();
         let mut directories = HashSet::new();
         for project in &library.projects {

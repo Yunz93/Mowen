@@ -36,7 +36,7 @@ struct ConversationMenu: View {
             Item(.pin, chat.pinned ? tr("取消置顶") : tr("置顶对话"), chat.pinned ? "pin.slash" : "pin"),
             Item(.rename, tr("重命名"), "pencil")
         ]
-        if !chat.isEmptyComposer { items.append(Item(.branches, tr("分支"), "arrow.triangle.branch")) }
+        if !chat.isEmptyComposer && chat.group == nil { items.append(Item(.branches, tr("分支"), "arrow.triangle.branch")) }
         if chat.hasCompletedReply { items.append(Item(.export, tr("导出"), "square.and.arrow.up")) }
         return items
     }
@@ -47,6 +47,7 @@ struct ConversationMenu: View {
             items.append(Item(.compact, tr("压缩上下文"), "arrow.down.right.and.arrow.up.left", disabled: running))
         }
         if compact { items.append(Item(.newChat, tr("新对话"), "square.and.pencil")) }
+        if chat.group != nil { return items }
         if chat.project != nil {
             items.append(Item(.turns, tr("按轮查看变更"), "clock.arrow.circlepath"))
             items.append(Item(.checkpoints, tr("任务检查点"), "flag"))

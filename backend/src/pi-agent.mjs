@@ -142,6 +142,7 @@ function guard(pi, policy, mode, context) {
         if (policy === "unrestricted" && (mode === "standard" || mode === "full"))
             return approved("完全访问");
         const local = () => builtin && localCandidate(cwd,event,context.identity);
+        if (context.group && !local()) return {block:true, reason:"群聊只允许读取当前项目中的普通文件。"};
         if (context.identity && event.toolName !== "bash" && local()) return approved("项目已信任");
         if (policy === "risk" && isLocalRead(pi, event) && local()) return approved("低风险读取");
         const detail = JSON.stringify(event.input, null, 2);
@@ -223,12 +224,25 @@ function config(name) {
     catch (error) { if (error.code !== "ENOENT") fail("resources"); }
 }
 
-async function connect({endpoint, model:id, key, catalog, openaiRoutes}) {
+async function connect({endpoint, model:id, key, catalog, openaiRoutes, team}) {
     const url = new URL(endpoint);
     const custom = !catalog?.oauth && /^mowen-(openai|anthropic):[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.exec(catalog?.provider ?? "");
     const local = custom && url.protocol === "http:" && ["localhost","127.0.0.1","[::1]"].includes(url.hostname);
     if ((!local && url.protocol !== "https:") || url.username || url.password || url.search || url.hash) fail("model");
     globalThis.fetch = openAIFetch(runtime, openaiRoutes, nativeFetch);
+    if (team) {
+        // A team worker is single-use. No implicit SDK replay or model fallback.
+        const direct = globalThis.fetch;
+        let used = false;
+        globalThis.fetch = (resource, init) => {
+            const dest = new URL(resource.url ?? resource);
+            if (dest.origin === url.origin) {
+                if (used) fail("model");
+                used = true;
+            } else if (!catalog?.oauth || dest.origin !== "https://auth.openai.com") fail("model");
+            return direct(resource, {...init, redirect:"error"});
+        };
+    }
     const modelRuntime = await ModelRuntime.create({modelsPath:null, refreshOnCreate:false});
     if (catalog && !custom) {
         let model = modelRuntime.getModel(catalog.provider, id);
@@ -377,7 +391,7 @@ async function start(request, signature, paths) {
         searchTools ? {tools:["+grep","+find","+ls"]} : {};
     const settingsManager = SettingsManager.inMemory({retry:{enabled:false}, providerRetry:{maxRetries:0},
         defaultProjectTrust:"never", compaction:{enabled:true}});
-    const review = {project:request.project, identity:request.trustedFolder, english:request.language === "en", runtime:modelRuntime, model, fast:request.fast};
+    const review = {group:!!request.botPrompt, project:request.project, identity:request.trustedFolder, english:request.language === "en", runtime:modelRuntime, model, fast:request.fast};
     const customTools = [];
     if ((workspacePolicy(policy) || policy === "risk") && !disabled && mode !== "read") {
         review.web = new Map();
@@ -408,12 +422,12 @@ async function start(request, signature, paths) {
     const resourceLoader = new DefaultResourceLoader({
         cwd, agentDir, settingsManager, noContextFiles:true, noThemes:true, noPromptTemplates:true,
         noExtensions:true, noSkills:true, additionalExtensionPaths:paths, extensionFactories:factories,
-        appendSystemPrompt:[systemPrompt(request, disabled, searchTools)]
+        appendSystemPrompt:[systemPrompt(request, disabled, searchTools), ...(request.assistantPrompt ? [request.assistantPrompt] : []), ...(request.botPrompt ? [request.botPrompt] : [])]
     });
     await resourceLoader.reload();
     if (resourceLoader.getExtensions().errors.length) fail("resources");
     let sessionManager;
-    try { sessionManager = await restore(request,model); } catch { fail("session"); }
+    try { sessionManager = request.botPrompt ? SessionManager.inMemory(cwd) : await restore(request,model); } catch { fail("session"); }
     const {session} = await createAgentSession({
         cwd, agentDir, model, modelRuntime, sessionManager, settingsManager, resourceLoader,
         thinkingLevel:thinking, customTools, ...tools
@@ -431,6 +445,22 @@ async function start(request, signature, paths) {
 }
 
 async function run(request) {
+    if (request.team) {
+        const {modelRuntime, model} = await connect(request);
+        if (!["openai-codex-responses","openai-completions","openai-responses","anthropic-messages"].includes(model.api)) fail("model");
+        const answer = await modelRuntime.completeSimple(model, {
+            systemPrompt:request.botPrompt,
+            messages:[{role:"user", content:request.messages.at(-1).text, timestamp:Date.now()}]
+        }, {maxRetries:0, transport:"sse"});
+        const sample = answer.usage && measureReply(request, answer.usage);
+        if (sample) send(sample);
+        if (answer.stopReason === "error") modelError(answer.errorMessage, request.catalog?.oauth);
+        if (answer.stopReason !== "stop") fail("model");
+        const text = answer.content.filter(p => p.type === "text").map(p => p.text).join("");
+        if (!text.trim()) fail("empty");
+        send({type:"delta",text});
+        return;
+    }
     if (request.probe) {
         const {modelRuntime,model} = await connect(request);
         const answer = await modelRuntime.completeSimple(model, {
@@ -443,7 +473,7 @@ async function run(request) {
     }
     const {endpoint,model,catalog,thinking,mode,policy,completed,key,compact} = request;
     const paths = mode === "chat" || mode === "read" || policy === "disabled" ? [] : resources(request.projectID);
-    const signature = JSON.stringify([endpoint,model,catalog,mode,policy,request.language,request.fast,request.projectID,request.trustedFolder,paths,config("mcp.json"),catalog?.oauth ? config("auth.json") : null]);
+    const signature = JSON.stringify([endpoint,model,catalog,request.assistantPrompt,mode,policy,request.language,request.fast,request.projectID,request.trustedFolder,paths,config("mcp.json"),catalog?.oauth ? config("auth.json") : null]);
     if (!live || live.signature !== signature || live.last !== completed.at(-1) || live.key !== key) {
         if (live) { live.session.dispose(); await live.modelRuntime.dispose(); }
         live = await start(request, signature, paths);

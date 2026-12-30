@@ -14,6 +14,7 @@ struct ComposerEditor: NSViewRepresentable {
     let open: (PasteEdit) -> Void
     let navigate: (KeyEquivalent) -> Bool
     let submit: (Bool) -> Void
+    var mention: (() -> Void)?
 
     final class Input: NSTextView {
         fileprivate var owner: ComposerEditor?
@@ -104,6 +105,11 @@ struct ComposerEditor: NSViewRepresentable {
             let flags = event.modifierFlags.intersection([.shift, .command, .control, .option])
             if handlesPaste(event) {
                 paste(nil)
+                return
+            }
+            if let mention = owner.mention, event.characters == "@", selectedRange().length == 0,
+               selectedRange().location == string.utf16.count, string.last?.isWhitespace ?? true {
+                mention()
                 return
             }
             if event.keyCode == 36 || event.keyCode == 76 {

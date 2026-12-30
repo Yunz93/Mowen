@@ -103,15 +103,19 @@ impl Backend {
                     .push_str(&format!("\n\n{prefix}{text}"));
             }
         }
+        let (group_save, group_updates) = self.poll_groups()?;
+        snapshot |= group_save;
+        snapshot |= self.poll_teams()?;
+        snapshot |= self.poll_dynamic()?;
         let save = !finished.is_empty() || snapshot;
         for id in finished {
             let flow = self
                 .runs
                 .remove(&id)
-                .and_then(|r| r.flow.as_ref().filter(|f| f.drain).map(|f| f.key.clone()));
-            if let Some(key) = flow {
+                .and_then(|mut r| r.flow.take().filter(|f| f.drain));
+            if let Some(flow) = flow {
                 if !self.failures.contains_key(&id) && !self.library.chat(id)?.queued.is_empty() {
-                    if let Err(err) = self.resume(id, key) {
+                    if let Err(err) = self.resume(id, flow.key, flow.documents) {
                         self.failures.insert(id, err);
                     }
                     snapshot = true;
@@ -134,6 +138,9 @@ impl Backend {
         let mut result = self.response(snapshot, if snapshot { vec![] } else { updates });
         // Snapshots already carry the totals. Idle ticks need no library scan.
         if !snapshot {
+            if !group_updates.is_empty() {
+                result["groupUpdates"] = Value::Array(group_updates);
+            }
             if !usage.is_empty() {
                 result["usage"] = json!(usage);
             }
@@ -145,7 +152,7 @@ impl Backend {
     }
 
     pub(super) fn response(&self, snapshot: bool, updates: Vec<Value>) -> Value {
-        let mut value = json!({"active":self.runs.keys().collect::<Vec<_>>(),"updates":updates,
+        let mut value = json!({"active":self.runs.keys().copied().chain(self.dynamic.keys().copied()).chain(self.teams.keys().copied()).chain(self.group_jobs.iter().map(|j|j.chat)).collect::<HashSet<_>>(),"updates":updates,
             "failures":self.failures,"storageError":self.storage_error});
         value["steering"] = json!(self
             .runs
@@ -157,6 +164,17 @@ impl Backend {
             .iter()
             .filter_map(|(id, r)| r.pending.as_ref().map(|(a, _)| (id, a)))
             .collect::<HashMap<_, _>>());
+        for job in &self.group_jobs {
+            if let Some((request, _)) = job.run.as_ref().and_then(|r| r.pending.as_ref()) {
+                let mut entry = json!(request);
+                entry["detail"] = json!(format!("{}\n{}", job.label, request.detail));
+                value["approvals"]
+                    .as_object_mut()
+                    .unwrap()
+                    .entry(job.chat.to_string())
+                    .or_insert(entry);
+            }
+        }
         value["tools"] = json!(self
             .runs
             .iter()
@@ -173,7 +191,7 @@ impl Backend {
             if let Some(ids) = &self.changed {
                 value["order"] = json!(self.library.chats.iter().map(|c| c.id).collect::<Vec<_>>());
                 value["library"] = json!({"selected":self.library.selected,"projects":self.library.projects,
-                  "services":self.library.services,"chats":self.library.chats.iter().filter(|c|ids.contains(&c.id)).collect::<Vec<_>>()});
+                  "bots":self.library.bots,"services":self.library.services,"chats":self.library.chats.iter().filter(|c|ids.contains(&c.id)).collect::<Vec<_>>()});
             } else {
                 value["library"] = json!(self.library);
             }

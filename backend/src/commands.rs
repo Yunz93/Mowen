@@ -24,6 +24,15 @@ pub(super) enum Command {
         id: Uuid,
     },
     Create,
+    Dynamic {
+        dynamic: groups::dynamic::Action,
+    },
+    Team {
+        team: groups::team::Action,
+    },
+    Group {
+        action: groups::Action,
+    },
     ImportHistory {
         origin: String,
         name: String,
@@ -44,6 +53,8 @@ pub(super) enum Command {
         id: Uuid,
     },
     Resume {
+        #[serde(default)]
+        documents: HashMap<String, String>,
         key: String,
     },
     Delegate {
@@ -51,6 +62,14 @@ pub(super) enum Command {
         key: String,
     },
     Project,
+    ArchiveChat {
+        id: Uuid,
+        destination: Destination,
+    },
+    StartChat {
+        destination: Destination,
+        group: Option<groups::NewGroup>,
+    },
     AddProject {
         directory: PathBuf,
         trusted: bool,
@@ -71,6 +90,9 @@ pub(super) enum Command {
         id: Uuid,
         trusted: bool,
     },
+    DetachProject {
+        id: Uuid,
+    },
     RemoveProject {
         id: Uuid,
     },
@@ -84,6 +106,8 @@ pub(super) enum Command {
         mode: model::ToolMode,
     },
     Compact {
+        #[serde(default)]
+        documents: HashMap<String, String>,
         key: String,
     },
     Save,
@@ -107,10 +131,16 @@ pub(super) enum Command {
     Pin {
         id: Uuid,
     },
+    SelectBot {
+        id: Uuid,
+        bot: Option<Uuid>,
+    },
     Configure {
         service: Service,
     },
     Send {
+        #[serde(default)]
+        documents: HashMap<String, String>,
         text: String,
         images: Vec<String>,
         #[serde(default)]
@@ -137,20 +167,171 @@ pub(super) enum Command {
     },
     Shutdown,
     Retry {
+        #[serde(default)]
+        documents: HashMap<String, String>,
         key: String,
     },
 }
 
+const FOLDER_CHANGED: &str = "文件夹已变化，请重新选择项目或目录。";
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+pub(super) enum Destination {
+    Independent,
+    Existing {
+        id: Uuid,
+        fingerprint: String,
+    },
+    New {
+        directory: PathBuf,
+        fingerprint: String,
+        trusted: bool,
+    },
+}
+
 impl Backend {
+    fn prepare_project(
+        &self,
+        directory: PathBuf,
+        trusted: bool,
+        expected: Option<String>,
+    ) -> Result<model::Project> {
+        if !directory.is_absolute() {
+            return Err("请选择本地文件夹。");
+        }
+        let path = directory
+            .canonicalize()
+            .ok()
+            .and_then(|p| p.into_os_string().into_string().ok())
+            .ok_or("请选择可访问的文件夹。")?;
+        let fingerprint = model::Project::fingerprint(&path)?;
+        if expected
+            .is_some_and(|value| value != fingerprint || directory != std::path::Path::new(&path))
+        {
+            return Err(FOLDER_CHANGED);
+        }
+        if self.library.projects.iter().any(|p| p.directory == path) {
+            return Err("该文件夹已添加，请使用已有项目。");
+        }
+        Ok(model::Project {
+            id: Uuid::new_v4(),
+            directory: path,
+            identity: trusted.then_some(fingerprint),
+            service: None,
+            mode: None,
+        })
+    }
+
+    fn resolve_destination(
+        &self,
+        destination: Destination,
+    ) -> Result<(Option<model::Project>, Option<Uuid>)> {
+        Ok(match destination {
+            Destination::Independent => (None, None),
+            Destination::Existing { id, fingerprint } => {
+                let p = self
+                    .library
+                    .projects
+                    .iter()
+                    .find(|p| p.id == id)
+                    .ok_or("项目已移除，请重选。")?;
+                if model::Project::fingerprint(&p.directory)? != fingerprint
+                    || p.identity
+                        .as_ref()
+                        .is_some_and(|value| *value != fingerprint)
+                {
+                    return Err(FOLDER_CHANGED);
+                }
+                (None, Some(id))
+            }
+            Destination::New {
+                directory,
+                fingerprint,
+                trusted,
+            } => (
+                Some(self.prepare_project(directory, trusted, Some(fingerprint))?),
+                None,
+            ),
+        })
+    }
+
+    // Validate the entire destination and roster before publishing either object.
+    // The normal execute/save boundary commits both in one SQLite transaction.
+    fn attach_chat(
+        &mut self,
+        new: Option<model::Project>,
+        existing: Option<Uuid>,
+        group: Option<groups::NewGroup>,
+    ) -> Result<()> {
+        let project = new.as_ref().or_else(|| {
+            self.library
+                .projects
+                .iter()
+                .find(|p| Some(p.id) == existing)
+        });
+        let chat = match group {
+            Some(g) => g.initial().build(&self.library.bots, project)?,
+            None => self.project_dialog(project.ok_or("请选择项目。")?)?,
+        };
+        if let Some(project) = new {
+            self.library.projects.insert(0, project);
+        }
+        self.library.selected = chat.id;
+        self.library.chats.insert(0, chat);
+        Ok(())
+    }
+
     pub(super) fn execute(&mut self, command: Command) -> Result<Value> {
         let current = self.library.selected;
+        if matches!(
+            &command,
+            Command::Append { .. }
+                | Command::Resume { .. }
+                | Command::Delegate { .. }
+                | Command::Fork { .. }
+                | Command::Workspace { .. }
+                | Command::Mode { .. }
+                | Command::Compact { .. }
+                | Command::Send { .. }
+                | Command::Retry { .. }
+                | Command::FullAccess { .. }
+                | Command::Policy { .. }
+        ) && self.library.chat(current)?.group.is_some()
+        {
+            return Err("请使用群聊操作。");
+        }
         let mut deleted = Vec::new();
         let mut dirty = HashSet::from([current]);
         let mut revoke = None;
         let mut grant = None;
         let mut added = None;
+        let mut created = None;
+        let mut archived_workspace = None;
+        // Model overrides and Bot changes must keep the same client and grants
+        // until the new conversation settings have been committed.
+        let previous_assistant = match &command {
+            Command::SelectBot { .. } | Command::Configure { .. } => {
+                let count = self.library.services.len();
+                let chat = self.library.chat(current)?;
+                let revoke_access = match &command {
+                    Command::Configure { service } => service != &chat.service,
+                    _ => true,
+                };
+                Some((
+                    chat.assistant.clone(),
+                    chat.service.clone(),
+                    chat.thinking.clone(),
+                    chat.fast,
+                    count,
+                    revoke_access,
+                ))
+            }
+            _ => None,
+        };
         let mut removed_reports = Vec::new();
         let mut removed_project = None;
+        let mut detached = None;
         match &command {
             Command::Pin { id } | Command::Rename { id, .. } | Command::Stop { id } => {
                 dirty.insert(*id);
@@ -168,6 +349,9 @@ impl Backend {
             _ => {}
         }
         match command {
+            Command::Dynamic { dynamic } => return self.dynamic_command(dynamic),
+            Command::Team { team } => return self.team_command(team),
+            Command::Group { action } => return self.group_command(action),
             Command::Open { .. } => return Err("对话文件已打开。"),
             Command::OpenAiRoutes { routes } => {
                 self.openai_routes = routes;
@@ -188,6 +372,23 @@ impl Backend {
             }
             Command::Save => {}
             Command::Shutdown => {
+                for id in self.dynamic.keys().copied().collect::<Vec<_>>() {
+                    dirty.insert(id);
+                    self.interrupt_dynamic(id)
+                }
+                for id in self.teams.keys().copied().collect::<Vec<_>>() {
+                    dirty.insert(id);
+                    self.interrupt_team(id);
+                }
+                for id in self
+                    .group_jobs
+                    .iter()
+                    .map(|j| j.chat)
+                    .collect::<HashSet<_>>()
+                {
+                    dirty.insert(id);
+                    self.cancel_group(id, None);
+                }
                 self.full_access.clear();
                 for id in self.runs.keys().copied().collect::<Vec<_>>() {
                     self.cancel(id);
@@ -214,6 +415,41 @@ impl Backend {
                     return Err("当前模型不支持此思考强度。");
                 }
                 chat.thinking = thinking;
+            }
+            Command::ArchiveChat { id, destination } => {
+                if current != id || self.runs.contains_key(&id) {
+                    return Err("对话已切换或正在运行，请重新选择工作目录。");
+                }
+                let chat = self.library.chat(id)?;
+                if chat.project.is_some()
+                    || chat.group.is_some()
+                    || chat.worktree.is_some()
+                    || chat.supervisor.is_some()
+                    || !chat.queued.is_empty()
+                {
+                    return Err("当前对话不能更改项目归属。");
+                }
+                let (new, existing) = self.resolve_destination(destination)?;
+                let project = new
+                    .as_ref()
+                    .or_else(|| {
+                        self.library
+                            .projects
+                            .iter()
+                            .find(|p| Some(p.id) == existing)
+                    })
+                    .ok_or("请选择工作目录。")?;
+                let project_id = project.id;
+                let directory = project.directory.clone();
+                if let Some(mut project) = new {
+                    // Assigning a directory never grants trust.
+                    project.identity = None;
+                    added = Some(project.id);
+                    self.library.projects.insert(0, project);
+                }
+                let chat = self.library.chat(id)?;
+                archived_workspace = Some(chat.workspace.replace(directory));
+                chat.project = Some(project_id);
             }
             Command::Workspace { directory } => {
                 if self.runs.contains_key(&current) {
@@ -252,7 +488,9 @@ impl Backend {
                 self.full_access.remove(&current);
                 self.slots.remove(&current);
             }
-            Command::Compact { key } => self.start(current, None, key, true)?,
+            Command::Compact { key, documents } => {
+                self.start(current, None, key, true, documents)?
+            }
             Command::Fork { id } => {
                 let source = self.library.chat(current)?;
                 let index = source
@@ -262,6 +500,7 @@ impl Backend {
                     .ok_or("请选择已完成的回复。")?;
                 let mut fork = model::Chat::new(source.service.clone());
                 fork.parent = Some(current);
+                fork.assistant = source.assistant.clone();
                 let prefix = if self.reply_in_english {
                     "Branch · "
                 } else {
@@ -319,7 +558,13 @@ impl Backend {
                 allow,
                 choice,
             } => {
-                if let Some(run) = self.runs.get_mut(&id) {
+                if let Some(run) = self.runs.get_mut(&id).or_else(|| {
+                    self.group_jobs
+                        .iter_mut()
+                        .filter(|j| j.chat == id)
+                        .filter_map(|j| j.run.as_mut())
+                        .find(|r| r.pending.as_ref().is_some_and(|(a, _)| a.id == request))
+                }) {
                     if run.pending.as_ref().is_some_and(|(a, _)| a.id == request) {
                         if let Some((_, tx)) = run.pending.take() {
                             let _ = tx.send(transport::Decision { allow, choice });
@@ -403,38 +648,17 @@ impl Backend {
                     .ok_or("此消息已发出。")?;
                 chat.queued.remove(i);
             }
-            Command::Resume { key } => self.resume(current, key)?,
+            Command::Resume { key, documents } => self.resume(current, key, documents)?,
             Command::AddProject { directory, trusted } => {
-                if !directory.is_absolute() {
-                    return Err("请选择本地文件夹。");
-                }
-                let directory = directory
-                    .canonicalize()
-                    .ok()
-                    .and_then(|p| p.into_os_string().into_string().ok())
-                    .ok_or("请选择可访问的文件夹。")?;
-                let fingerprint = model::Project::fingerprint(&directory)?;
-                if self
-                    .library
-                    .projects
-                    .iter()
-                    .any(|p| p.directory == directory)
-                {
-                    return Err("该文件夹已添加，请从左栏的项目中新建对话。");
-                }
-                let id = Uuid::new_v4();
-                self.library.projects.insert(
-                    0,
-                    model::Project {
-                        id,
-                        directory,
-                        identity: trusted.then_some(fingerprint),
-                        service: None,
-                        mode: None,
-                    },
-                );
-                added = Some(id);
-                self.project_chat(id)?;
+                let project = self.prepare_project(directory, trusted, None)?;
+                added = Some(project.id);
+                self.attach_chat(Some(project), None, None)?;
+            }
+            Command::StartChat { destination, group } => {
+                let (project, existing) = self.resolve_destination(destination)?;
+                added = project.as_ref().map(|p| p.id);
+                self.attach_chat(project, existing, group)?;
+                created = Some(self.library.selected);
             }
             Command::Worktree { id, request } => {
                 // Only bind an app-created checkout of this project's repository.
@@ -540,13 +764,57 @@ impl Backend {
                     }
                 }
             }
-            Command::RemoveProject { id } => {
-                if self
+            Command::DetachProject { id } => {
+                if self.library.chats.iter().any(|c| {
+                    c.project == Some(id)
+                        && (self.runs.contains_key(&c.id)
+                            || self.has_dynamic(c.id)
+                            || self.has_team(c.id)
+                            || !c.queued.is_empty()
+                            || self.group_jobs.iter().any(|j| j.chat == c.id))
+                }) {
+                    return Err("请先结束执行中的协作并处理排队消息。");
+                }
+                let index = self
+                    .library
+                    .projects
+                    .iter()
+                    .position(|p| p.id == id)
+                    .ok_or("项目不存在。")?;
+                let mut project = self.library.projects.remove(index);
+                project.identity = None;
+                revoke = Some(id);
+                let mut saved = vec![];
+                for chat in self
                     .library
                     .chats
-                    .iter()
-                    .any(|c| c.project == Some(id) && self.runs.contains_key(&c.id))
+                    .iter_mut()
+                    .filter(|c| c.project == Some(id))
                 {
+                    saved.push((
+                        chat.id,
+                        chat.workspace.take(),
+                        chat.worktree.take(),
+                        chat.mode.clone(),
+                        chat.policy.clone(),
+                    ));
+                    dirty.insert(chat.id);
+                    self.slots.remove(&chat.id);
+                    self.full_access.remove(&chat.id);
+                    chat.project = None;
+                    chat.mode = model::ToolMode::Chat;
+                    chat.policy = model::ApprovalPolicy::Always;
+                }
+                detached = Some((index, project, saved));
+            }
+            Command::RemoveProject { id } => {
+                if self.library.chats.iter().any(|c| {
+                    c.project == Some(id)
+                        && (self.runs.contains_key(&c.id)
+                            || self.has_dynamic(c.id)
+                            || self.has_team(c.id)
+                            || self.group_jobs.iter().any(|j| j.chat == c.id))
+                }) {
                     return Err("请先停止该项目中运行的对话。");
                 }
                 let index = self
@@ -575,7 +843,7 @@ impl Backend {
                 }
                 let needs_composer = self.library.chats.is_empty();
                 if let Some((_, selected)) = removed.iter().find(|(_, c)| c.id == current) {
-                    self.select_after_deletion(selected.service.clone());
+                    self.select_after_deletion(selected.general_service().clone());
                 }
                 removed_project = Some((index, project, removed, needs_composer));
             }
@@ -636,7 +904,7 @@ impl Backend {
                 child.mode = model::ToolMode::Read;
                 let id = child.id;
                 self.library.chats.insert(0, child);
-                if let Err(e) = self.start(id, Some(item), key, false) {
+                if let Err(e) = self.start(id, Some(item), key, false, HashMap::new()) {
                     self.library.chats.remove(0);
                     return Err(e);
                 }
@@ -667,7 +935,7 @@ impl Backend {
                     messages.push(reply);
                 }
                 // Source data can never supply an app UUID, workspace, tool call or grant.
-                let service = self.library.chat(current)?.service.clone();
+                let service = self.library.chat(current)?.general_service().clone();
                 let existing = self
                     .library
                     .chats
@@ -717,13 +985,37 @@ impl Backend {
                 return Ok(self.response(true, vec![]));
             }
             Command::Create => {
-                let service = self.library.chat(current)?.service.clone();
+                let service = self.library.chat(current)?.general_service().clone();
                 self.library.create(service);
             }
             Command::Rename { id, name } => self.library.chat(id)?.name = name.trim().to_owned(),
             Command::Pin { id } => {
                 let chat = self.library.chat(id)?;
                 chat.pinned = !chat.pinned;
+            }
+            Command::SelectBot { id, bot } => {
+                if current != id || self.runs.contains_key(&id) {
+                    return Err("请在当前对话空闲时切换 Bot。");
+                }
+                let selected = bot
+                    .map(|id| groups::member(&self.library.bots, id).cloned())
+                    .transpose()?;
+                let chat = self.library.chat(id)?;
+                if chat.group.is_some() || chat.supervisor.is_some() || !chat.queued.is_empty() {
+                    return Err("群聊、子任务或有排队消息时不可切换 Bot。");
+                }
+                let general = chat.general_service().clone();
+                let service = selected.as_ref().map_or(&general, |b| &b.service).clone();
+                service.validate()?;
+                chat.assistant = selected.map(|bot| groups::Assistant { bot, general });
+                let levels = service.thinking_levels();
+                if !levels.contains(&chat.thinking) {
+                    chat.thinking = levels[0].clone();
+                }
+                if chat.service != service {
+                    chat.fast = false;
+                }
+                chat.service = service;
             }
             Command::Configure { service } => {
                 if self.runs.contains_key(&current) {
@@ -737,10 +1029,8 @@ impl Backend {
                 }
                 if chat.service != service {
                     chat.fast = false;
-                    self.full_access.remove(&current);
                 }
                 chat.service = service.clone();
-                self.slots.remove(&current);
                 if !self.library.services.contains(&service) {
                     self.library.services.push(service);
                 }
@@ -749,7 +1039,7 @@ impl Backend {
                 deleted.push(id);
                 self.full_access.remove(&id);
                 let chat = self.library.chat(id)?;
-                let service = chat.service.clone();
+                let service = chat.general_service().clone();
                 if let Some(project) = chat.project {
                     removed_reports.extend(chat.messages.iter().map(|m| (project, m.id)));
                 }
@@ -764,6 +1054,7 @@ impl Backend {
                 self.cancel(id);
             }
             Command::Send {
+                documents,
                 text,
                 images,
                 files,
@@ -773,8 +1064,11 @@ impl Backend {
                 Some(Message::prompt(text, images, files)?),
                 key,
                 false,
+                documents,
             )?,
-            Command::Retry { key } => self.start(current, None, key, false)?,
+            Command::Retry { key, documents } => {
+                self.start(current, None, key, false, documents)?
+            }
         }
         dirty.insert(self.library.selected);
         self.changed = Some(dirty);
@@ -789,10 +1083,55 @@ impl Backend {
         }
         self.save(&deleted);
         let committed = self.storage_error.is_none();
+        if let Some((assistant, service, thinking, fast, count, revoke_access)) = previous_assistant
+        {
+            if committed {
+                if revoke_access {
+                    self.full_access.remove(&current);
+                }
+                self.slots.remove(&current);
+            } else {
+                self.library.services.truncate(count);
+                let chat = self.library.chat(current)?;
+                chat.assistant = assistant;
+                chat.service = service;
+                chat.thinking = thinking;
+                chat.fast = fast;
+            }
+        }
+        if let Some(previous) = archived_workspace {
+            if committed {
+                self.full_access.remove(&current);
+                self.slots.remove(&current);
+            } else {
+                // Restore the existing conversation before removing a failed new project.
+                let chat = self.library.chat(current)?;
+                chat.workspace = previous;
+                chat.project = None;
+            }
+        }
         if let Some(id) = added.filter(|_| self.storage_error.is_some()) {
             self.library.projects.retain(|p| p.id != id);
             self.library.chats.retain(|c| c.project != Some(id));
             self.library.selected = current;
+        }
+        if let Some(id) = created.filter(|_| !committed && added.is_none()) {
+            self.library.chats.retain(|c| c.id != id);
+            self.library.selected = current;
+        }
+        if let Some((index, project, saved)) = detached {
+            if !committed {
+                let id = project.id;
+                self.library.projects.insert(index, project);
+                for (key, path, tree, mode, policy) in saved {
+                    let chat = self.library.chat(key)?;
+                    chat.project = Some(id);
+                    chat.workspace = path;
+                    chat.worktree = tree;
+                    chat.mode = mode;
+                    chat.policy = policy;
+                }
+            }
         }
         if let Some((index, mut project, removed, needs_composer)) = removed_project {
             if self.storage_error.is_some() {

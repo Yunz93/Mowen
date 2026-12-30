@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 mod changes;
 mod commands;
+// Schema 8 project approval is checked by the dynamic group backend before scheduling.
+mod groups;
 mod meter;
 mod model;
 mod polling;
@@ -25,6 +27,7 @@ use transport::Event;
 use uuid::Uuid;
 
 struct Flow {
+    documents: HashMap<String, String>,
     key: String,
     control: mpsc::Sender<Value>,
     steering: Option<Uuid>,
@@ -71,6 +74,9 @@ struct Backend {
     // Never part of Library, so saving, forking and delegating cannot copy a grant.
     full_access: HashSet<Uuid>,
     runs: HashMap<Uuid, Run>,
+    dynamic: HashMap<Uuid, groups::dynamic::Worker>,
+    teams: HashMap<Uuid, groups::team::Batch>,
+    group_jobs: Vec<groups::Job>,
     slots: HashMap<Uuid, transport::Slot>,
     probe: Option<(Uuid, Run)>,
     failures: HashMap<Uuid, &'static str>,
@@ -84,6 +90,15 @@ impl Backend {
         let file = directory.join("chats.sqlite");
         let (mut library, persisted) = storage::load(&file, initial)?;
         for chat in &mut library.chats {
+            if let Some(group) = &mut chat.group {
+                group.interrupt();
+                if let Some(r) = group.projects.last_mut() {
+                    r.interrupt()
+                }
+                if let Some(team) = group.teams.last_mut() {
+                    team.interrupt();
+                }
+            }
             let levels = chat.service.thinking_levels();
             if !levels.contains(&chat.thinking) {
                 chat.thinking = levels[0].clone();
@@ -122,6 +137,9 @@ impl Backend {
             changed: None,
             full_access: HashSet::new(),
             runs: HashMap::new(),
+            dynamic: HashMap::new(),
+            teams: HashMap::new(),
+            group_jobs: vec![],
             slots: HashMap::new(),
             probe: None,
             failures: HashMap::new(),
@@ -145,6 +163,9 @@ impl Backend {
     }
 
     fn cancel(&mut self, id: Uuid) {
+        self.interrupt_dynamic(id);
+        self.interrupt_team(id);
+        self.cancel_group(id, None);
         if let Some(mut run) = self.runs.remove(&id) {
             run.task.abort();
             // Do not report idle or permit a retry until Worker::drop ran.
@@ -160,20 +181,32 @@ impl Backend {
             .iter()
             .find(|p| p.id == id)
             .ok_or("项目不存在。")?;
+        let next = self.project_dialog(project)?;
+        self.library.selected = next.id;
+        self.library.chats.insert(0, next);
+        Ok(())
+    }
+
+    fn project_dialog(&self, project: &model::Project) -> Result<model::Chat> {
         let directory = project.directory.clone();
         let mode = project.mode.clone().unwrap_or_default();
         let service = match project.service.clone() {
             Some(service) => service,
-            None => self.library.chat(self.library.selected)?.service.clone(),
+            None => self
+                .library
+                .chats
+                .iter()
+                .find(|c| c.id == self.library.selected)
+                .ok_or("对话不存在。")?
+                .general_service()
+                .clone(),
         };
         let mut next = model::Chat::new(service);
         next.mode = mode;
-        next.project = Some(id);
+        next.project = Some(project.id);
         next.workspace = Some(directory);
         next.policy = model::ApprovalPolicy::Ai;
-        self.library.selected = next.id;
-        self.library.chats.insert(0, next);
-        Ok(())
+        Ok(next)
     }
 }
 

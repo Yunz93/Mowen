@@ -194,11 +194,16 @@ final class WindowCornerTests: XCTestCase {
 extension WindowCornerTests {
     @MainActor
     func testMiniTitleLeavesRoomForToolbarAndQueueBadge() async throws {
-        let width = WindowLayout.miniMinimum.width
+        let minimum = WindowLayout.miniMinimum.width
         let palette = Palette(.light, accent: .clay, glass: false)
-        for badge: CGFloat in [0, 48, 56] {
+        let long = String(repeating: "杭州旅行计划 Hangzhou ", count: 4)
+        let cases: [(CGFloat, CGFloat, String)] = [
+            (minimum, 0, long), (minimum, 48, long), (minimum, 56, long),
+            (minimum, 0, "灵感收集"), (400, 0, "灵感收集"), (520, 56, "灵感收集")
+        ]
+        for (width, badge, name) in cases {
             var clicked = false
-            let header = MiniWindowHeader(title: String(repeating: "杭州旅行计划 Hangzhou ", count: 4)) {
+            let header = MiniWindowHeader(title: name) {
                 HStack(spacing: 0) {
                     Color.clear.frame(width: badge, height: 26)
                     IconControl(symbol: "magnifyingglass", title: "搜索", size: 27) { clicked = true }
@@ -230,6 +235,10 @@ extension WindowCornerTests {
             let title = ink.filter { CGFloat($0) / scale < width - 121 }
             XCTAssertGreaterThanOrEqual(CGFloat(try XCTUnwrap(title.first)) / scale, 85)
             XCTAssertLessThan(CGFloat(try XCTUnwrap(title.last)) / scale, toolbarX - 8)
+            if name != long {
+                let span = try XCTUnwrap(title.first) + XCTUnwrap(title.last) + 1
+                XCTAssertEqual(CGFloat(span) / (2 * scale), width / 2, accuracy: 1)
+            }
 
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: CGPoint(x: width - 108, y: 21),

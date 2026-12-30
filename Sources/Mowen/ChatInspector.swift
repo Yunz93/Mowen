@@ -198,14 +198,7 @@ struct ChatInspector: View {
                             .lineLimit(1).truncationMode(.middle).help(chat.workspace ?? project.directory)
                         if project.trusted { Text(tr("已信任")).foregroundStyle(palette.accent) }
                     } else {
-                        Button { chooseFolder() } label: {
-                            HStack(spacing: 7) {
-                                Image(systemName: "folder")
-                                Text(chat.workspace == nil ? tr("会话文件夹") : root?.lastPathComponent ?? tr("重新选择文件夹"))
-                                    .lineLimit(1).truncationMode(.middle)
-                                ChoiceChevron()
-                            }.contentShape(Rectangle())
-                        }.buttonStyle(ChoiceButtonStyle(compact: true)).disabled(store.running(chat.id)).help(root?.path ?? tr("选择工作目录"))
+                        ConversationDirectory(store: store, sessions: sessions)
                     }
                     Spacer()
                     if let root {
@@ -262,7 +255,7 @@ struct ChatInspector: View {
         }
         .inkConfirmation(tr("恢复默认会话目录"), isPresented: $resetting, symbol: "folder",
                          confirm: tr("恢复默认"), message: tr("将结束当前终端。Pi 下次使用会话文件夹，原目录中的文件不受影响。")) {
-            changeFolder(nil)
+            if store.setWorkspace(nil) { sessions.stop(chat.id) }
         }
     }
 
@@ -281,25 +274,22 @@ struct ChatInspector: View {
         }
     }
 
-    private func chooseFolder() {
-        let picker = NSOpenPanel()
-        picker.canChooseDirectories = true
-        picker.canChooseFiles = false
-        picker.allowsMultipleSelection = false
-        picker.prompt = tr("使用此文件夹")
-        picker.message = tr("仅选择可信目录。此对话的 Pi、Git 和终端将使用该目录，当前终端会结束。")
-        let id = chat.id
-        guard picker.runModal() == .OK, let url = picker.url, chat.id == id else { return }
-        changeFolder(url)
-    }
+}
 
-    private func changeFolder(_ url: URL?) {
-        guard !store.running(chat.id) else { return }
-        let id = chat.id
-        let previous = chat.workspace
-        guard previous != url?.resolvingSymlinksInPath().path else { return }
-        store.setWorkspace(url)
-        if chat.id == id, chat.workspace != previous { sessions.stop(id) }
+/// Keep the original conversation and its draft when assigning a directory.
+struct ConversationDirectory: View {
+    let store: ChatStore
+    let sessions: WorkspaceSessions
+    @AppStorage("projectHierarchy") private var byProject = true
+
+    var body: some View {
+        let chat = store.library.current
+        WorkingDirectoryMenu(projects: store.library.projects, selected: chat.workspace) { url, project in
+            guard let url, store.setWorkspace(url, project: project, for: chat.id) else { return }
+            sessions.stop(chat.id)
+            byProject = true
+        }
+        .disabled(store.running(chat.id) || chat.supervisor != nil || !(chat.queued ?? []).isEmpty)
     }
 }
 

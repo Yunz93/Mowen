@@ -113,6 +113,21 @@ package enum ActivityState: Int {
         if running { return .running }
         if failed { return .failed }
         if chat.queued?.isEmpty == false { return .queued }
+        if let run = chat.group?.projects?.last, run.open {
+            if run.paused { return .interrupted }
+            if run.phase == "failed" || run.tasks.contains(where: { $0.state == "failed" }) { return .failed }
+            return .approval
+        }
+        if let team = chat.group?.teams?.last, team.open {
+            if team.paused { return .interrupted }
+            if team.phase == .failed { return .failed }
+            return .approval
+        }
+        if let group = chat.group, let turn = group.plan ?? group.turns.last {
+            if turn.replies.contains(where: { !$0.stale && $0.state == .failed }) { return .failed }
+            if turn.replies.contains(where: { !$0.stale && $0.state == .stopped }) { return .interrupted }
+            return .finished
+        }
         guard let last = chat.messages.last else { return nil }
         return last.interrupted || last.role != .assistant ? .interrupted : .finished
     }

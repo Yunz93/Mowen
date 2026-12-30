@@ -30,8 +30,7 @@ if [[ "$mode" != --test ]]; then
 fi
 if [[ "$mode" != --engine ]]; then
     [[ "${input##*/}" == Mowen.app ]]
-    version=$(plutil -extract CFBundleShortVersionString raw "$input/Contents/Info.plist")
-    [[ "$version" =~ $version_pattern ]]
+    version=$(bash scripts/release-version.sh "$input/Contents/Info.plist")
     codesign --verify --deep --strict "$input"
     if [[ "$mode" != --test ]]; then
         codesign --verify --strict -R="$team and identifier \"com.yunz93.mowen.chat\"" "$input"

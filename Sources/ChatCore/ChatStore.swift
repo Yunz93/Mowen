@@ -9,6 +9,7 @@ package final class ChatStore {
     package private(set) var library = Library()
     package private(set) var failures: [UUID: String] = [:]
     package private(set) var compactionFailures: [UUID: String] = [:]
+    @ObservationIgnored private var positions = [UUID: Int]()
     @ObservationIgnored private var compacting = Set<UUID>()
     package private(set) var storageError: String?
     package private(set) var commandError: String?
@@ -41,6 +42,15 @@ package final class ChatStore {
     package private(set) var tools: [UUID: ToolActivity] = [:]
     package private(set) var steering: Set<UUID> = []
     @ObservationIgnored package var activityChanged: (([UUID: ActivityState]) -> Void)?
+    package private(set) var unread = Set<UUID>()
+    package func markRead(_ id: UUID) { if unread.contains(id) { unread.remove(id) } }
+    package func attention(_ chat: Conversation) -> ActivityState? {
+        if approvals[chat.id] != nil { return .approval }
+        if running(chat.id) { return .running }
+        if chat.group?.plan?.canSummarize == true || chat.group?.plan?.tasks.isEmpty == false { return .approval }
+        return ActivityState.resolve(chat, approval: false, running: false, failed: failures[chat.id] != nil)
+    }
+    package var attentionCount: Int { library.chats.filter { attention($0) == .approval }.count }
     package var busy: Bool { !active.isEmpty }
     private let backend = Bridge()
     private var active: Set<UUID> = []
@@ -72,8 +82,22 @@ package final class ChatStore {
         dispatch(Command(op: "language", english: language == .english))
     }
     package func shutdown() { vault.clear(); dispatch(Command(op: "shutdown")) }
-    package func setWorkspace(_ url: URL?) {
-        dispatch(Command(op: "workspace", directory: url?.resolvingSymlinksInPath().path))
+    @discardableResult
+    package func setWorkspace(_ url: URL?, project: UUID? = nil, for chat: UUID? = nil) -> Bool {
+        let id = chat ?? library.selected
+        guard library.selected == id else { return false }
+        guard let url else {
+            // Older independent chats may have a directory without a project.
+            return dispatch(Command(op: "workspace")) && storageError == nil
+        }
+        do {
+            let target = try ChatDestination(url, in: library, project: project)
+            return dispatch(Command(op: "archivechat", id: id, destination: target))
+                && storageError == nil && library.selected == id && library.current.project != nil
+        } catch {
+            commandError = error.localizedDescription
+            return false
+        }
     }
 
     package func setMode(_ mode: ToolMode) { dispatch(Command(op: "mode", mode: mode)) }
@@ -111,6 +135,13 @@ package final class ChatStore {
         if !trusted { UserDefaults.standard.set(true, forKey: key) }
         if dispatch(Command(op: "trustproject", id: id, trusted: trusted)), storageError == nil {
             UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
+
+    package func detachProject(_ id: UUID) {
+        guard creatingWorktree != id else { return }
+        if dispatch(Command(op: "detachproject", id: id)), storageError != nil {
+            UserDefaults.standard.set(true, forKey: revocationKey(id))
         }
     }
 
@@ -152,7 +183,15 @@ package final class ChatStore {
 
     package func createInProject() {
         if let project = library.current.project { projectChat(project) }
-        else { dispatch(Command(op: "project")) }
+        else if let path = library.current.workspace {
+            // Leave legacy records independent until the user explicitly assigns them.
+            do {
+                let destination = try ChatDestination(URL(fileURLWithPath: path), in: library)
+                startChat(in: destination, group: nil)
+            } catch {
+                commandError = error.localizedDescription
+            }
+        } else { create() }
     }
 
     package func newConversation() {
@@ -187,6 +226,11 @@ package final class ChatStore {
     package func pin(_ id: UUID) { dispatch(Command(op: "pin", id: id)) }
     package func rename(_ id: UUID, name: String) { dispatch(Command(op: "rename", id: id, name: name)) }
     @discardableResult
+    package func selectBot(_ id: UUID?, for chat: UUID) -> Bool {
+        dispatch(Command(op: "selectbot", id: chat, bot: id)) && storageError == nil
+    }
+
+    @discardableResult
     package func configure(_ service: Service) -> Bool {
         dispatch(Command(op: "configure", service: service)) && storageError == nil
     }
@@ -210,6 +254,9 @@ package final class ChatStore {
         throw SetupError("验证超时，请检查网络或更换服务。")
     }
     package func stop(_ id: UUID) { dispatch(Command(op: "stop", id: id)) }
+    func dispatchGroup(_ action: GroupAction) -> Bool {
+        dispatch(Command(op: "group", action: action)) && storageError == nil
+    }
     package func retry(key: String) { dispatch(Command(op: "retry", key: key)) }
 
     @discardableResult
@@ -218,7 +265,7 @@ package final class ChatStore {
     }
 
     @discardableResult
-    private func dispatch(_ command: Command) -> Bool {
+    func dispatch(_ command: Command) -> Bool {
         guard !locked else { return false }
         // History stays readable. No keyed operation (including retry, queue
         // resume, delegation and compaction) may reuse a retired provider.
@@ -227,6 +274,16 @@ package final class ChatStore {
             return false
         }
         do {
+            var command = command
+            if ["send", "retry", "compact", "resume"].contains(command.op),
+               let bot = library.current.assistant?.bot {
+                do {
+                    command.documents = try installer.documents(for: bot, project: library.current.project)
+                } catch {
+                    commandError = error.localizedDescription
+                    return false
+                }
+            }
             let response = try backend.call(command)
             if let error = response.error { commandError = error; return false }
             if command.op != "poll" { commandError = nil }
@@ -247,11 +304,18 @@ package final class ChatStore {
                     }
                 }
                 fullAccess = response.fullAccess ?? []
+                positions = Dictionary(uniqueKeysWithValues: snapshot.chats.enumerated().map { ($1.id, $0) })
                 library = snapshot
+                if !unread.isEmpty { unread.formIntersection(snapshot.chats.map(\.id)) }
             }
             if response.library != nil || response.selected != nil { prompts.select(library.current.project) }
+            for update in response.groupUpdates ?? [] {
+                if let index = positions[update.chat] {
+                    library.chats[index].group?.append(update)
+                }
+            }
             for update in updates {
-                guard let index = library.chats.firstIndex(where: { $0.id == update.chat }),
+                guard let index = positions[update.chat],
                       library.chats[index].messages.last?.id == update.reply else { continue }
                 let last = library.chats[index].messages.count - 1
                 library.chats[index].messages[last].text += update.text
@@ -266,10 +330,10 @@ package final class ChatStore {
                 })
             }
             for (id, totals) in byChat(response.meters) {
-                if let i = library.chats.firstIndex(where: { $0.id == id }) { library.chats[i].meter = totals }
+                if let i = positions[id], library.chats[i].meter != totals { library.chats[i].meter = totals }
             }
             for (id, usage) in byChat(response.usage) {
-                if let i = library.chats.firstIndex(where: { $0.id == id }), library.chats[i].usage != usage {
+                if let i = positions[id], library.chats[i].usage != usage {
                     library.chats[i].usage = usage
                 }
             }
@@ -283,6 +347,9 @@ package final class ChatStore {
                     events[id] = ActivityState.notification(previous: approvals[id]?.id, pending: pending[id]?.id,
                         ended: ended.contains(id), failed: mapped[id] != nil, compacting: compacting.contains(id),
                         last: chat.messages.last)
+                    if ended.contains(id), chat.group != nil {
+                        events[id] = ActivityState.resolve(chat, approval: false, running: false, failed: false)
+                    }
                 }
                 approvals = pending
             }
@@ -297,8 +364,12 @@ package final class ChatStore {
             if failures != replies { failures = replies }
             if storageError != response.storageError { storageError = response.storageError }
             if let ids = response.steering, ids != steering { steering = ids }
-            if active != running { active = running }
-            if approvalsChanged || !events.isEmpty { activityChanged?(events) }
+            let runningChanged = active != running
+            if runningChanged { active = running }
+            for id in ended where id != library.selected { unread.insert(id) }
+            if runningChanged || approvalsChanged || !events.isEmpty || (command.op != "poll" && response.library != nil) {
+                activityChanged?(events)
+            }
             if !active.isEmpty && polling == nil { startPolling() }
             return true
         } catch {
@@ -308,12 +379,21 @@ package final class ChatStore {
         }
     }
 
+    static func pollInterval(visible: Bool, lowPower: Bool) -> Duration {
+        .milliseconds(visible ? (lowPower ? 60 : 33) : (lowPower ? 200 : 100))
+    }
+
+    private var nextPoll: Duration? {
+        guard !active.isEmpty else { return nil }
+        return Self.pollInterval(visible: active.contains(library.selected), lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
+    }
+
     private func startPolling() {
         polling = Task { [weak self] in
             defer { self?.polling = nil }
-            while self?.active.isEmpty == false {
-                try? await Task.sleep(nanoseconds: 33_000_000)
-                guard self?.dispatch(Command(op: "poll")) == true else { return }
+            while let interval = self?.nextPoll {
+                do { try await Task.sleep(for: interval) } catch { return }
+                guard self?.active.isEmpty == false, self?.dispatch(Command(op: "poll")) == true else { return }
             }
         }
     }

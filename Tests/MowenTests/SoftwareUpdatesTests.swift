@@ -66,7 +66,7 @@ final class SoftwareUpdatesTests: XCTestCase {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let data = try Data(contentsOf: root.appendingPathComponent("Resources/Info.plist"))
         let info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
-        let version = try XCTUnwrap(info?["CFBundleShortVersionString"] as? String)
+        let version = try XCTUnwrap(ReleaseVersion.installed(info)?.value)
         for compact in [false, true] {
             let width: CGFloat = compact ? 326 : 480
             let settings = AppearanceSettings(compact: compact, reduceTransparency: false, models: {}, pi: {}, updates: {})

@@ -2,9 +2,11 @@
 import SwiftUI
 import ChatCore
 
-enum Panel: String, Identifiable {
-    case unlock, export, notifications, usage, currentUsage, search, appearance, whatsNew, updates, configuration, models, welcome, projectSetup, checkpoints, branches, turnHistory, pi, mcp, compactContext, delegate, fullScreenNotice
-    var id: String { rawValue }
+enum Panel: Hashable, Identifiable {
+    case assistant, editBot(UUID)
+    case groupSettings, bots, firstChat
+    case unlock, export, notifications, usage, currentUsage, search, appearance, whatsNew, updates, configuration, models, welcome, checkpoints, branches, turnHistory, pi, mcp, compactContext, delegate, fullScreenNotice
+    var id: Self { self }
 }
 
 enum ChatWindowRequest { case standard, mini }
@@ -16,6 +18,7 @@ struct MowenApp: App {
     @State private var store = ChatStore(
         directory: URL.applicationSupportDirectory.appending(path: "MowenChat")
     )
+    @State private var newChatRequest = 0
     @State private var panel: Panel?
     @State private var windowRequest: ChatWindowRequest?
     @Environment(\.openWindow) private var openWindow
@@ -24,7 +27,7 @@ struct MowenApp: App {
     var body: some Scene {
         let language = LanguageSettings.shared.resolved
         Window(tr("墨问"), id: "chat") {
-            ChatWindow(store: store, panel: $panel, windowRequest: $windowRequest, windowOwner: quitGuard)
+            ChatWindow(store: store, panel: $panel, windowRequest: $windowRequest, windowOwner: quitGuard, newChatRequest: newChatRequest)
                 .environment(\.locale, Locale(identifier: language.rawValue))
                 .onChange(of: language, initial: true) { store.setReplyLanguage(language) }
                 .preferredColorScheme(theme.scheme)
@@ -56,7 +59,7 @@ struct MowenApp: App {
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button(tr("新对话")) { store.newConversation() }.keyboardShortcut("n")
+                Button(tr("新对话")) { newChatRequest &+= 1 }.keyboardShortcut("n")
                     .disabled(store.locked || panel != nil)
                 Button(tr("任务用量")) { panel = .usage }.keyboardShortcut("j", modifiers: [.command, .shift])
                 Button(tr("搜索对话…")) { panel = .search }.keyboardShortcut("k")
@@ -76,8 +79,21 @@ struct MowenApp: App {
     }
 }
 
+struct CollaborationDraft: Codable, Equatable, Sendable {
+    var goal = ""
+    var paths = ""
+    var supplement = ""
+    var run: UUID?
+    var empty: Bool { goal.isEmpty && paths.isEmpty && supplement.isEmpty }
+    func matches(_ id: UUID?) -> Bool { run == id && !empty }
+}
+
 struct Draft: Codable, Equatable, Sendable {
-    var empty: Bool { text.isEmpty && images.isEmpty && files.isEmpty }
+    var collaboration: CollaborationDraft?
+    var recipients: [UUID]?
+    var quote: UUID?
+    var noHistory: Bool?
+    var empty: Bool { text.isEmpty && images.isEmpty && files.isEmpty && collaboration?.empty != false }
     var text = ""
     var images: [Data] = []
     var files: [Attachment] = []
@@ -90,6 +106,12 @@ struct ChatWindow: View {
     @Binding var panel: Panel?
     var windowRequest: Binding<ChatWindowRequest?> = .constant(nil)
     var windowOwner: QuitGuard?
+    var newChatRequest = 0
+    @State var creation: CreationDraft? = nil
+    @State private var leaveCreation: SidebarAction?
+    @State private var creationCaret: (id: UUID, range: NSRange)?
+    @AppStorage("projectHierarchy") private var projectHierarchy = true
+    private var creating: Bool { !mini && creation != nil }
     var releaseNotice: ReleaseNotice? = .installed
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -212,7 +234,9 @@ struct ChatWindow: View {
             recovery.edits.contains { $0.original.root.path == chat.workspace } ||
             recovery.rules.contains { $0.root.path == chat.workspace }
     }
-    private var groups: [HistorySection] { HistorySection.group(recovery.history(in: store.library)) }
+    @State private var historyOrder = HistoryOrder()
+    @State private var searchTarget: HistoryHit?
+    private var groups: [HistorySection] { historyOrder.groups(recovery.history(in: store.library)) }
     private var ordered: [Conversation] { groups.flatMap(\.chats) }
     private var buttonSize: CGFloat { mini ? 27 : 34 }
 
@@ -271,6 +295,17 @@ struct ChatWindow: View {
                 updateDrawerFocus(modal)
             }
         }
+        .onChange(of: newChatRequest) { navigate(.newConversation) }
+        .alert("放弃未保存的创建内容？", isPresented: Binding(
+            get: { leaveCreation != nil }, set: { if !$0 { leaveCreation = nil } }
+        ), presenting: leaveCreation) { next in
+            Button("继续编辑", role: .cancel) {}
+            Button("放弃并切换", role: .destructive) {
+                creation = nil
+                creationCaret = nil
+                navigate(next)
+            }
+        } message: { _ in Text("已保存的项目和 Bot 资料不会受影响。") }
         .windowViewport(windowChange, layout: layout)
         .windowSurface(mini ? .mini : .main)
         .ignoresSafeArea(.container, edges: .top)
@@ -303,6 +338,8 @@ struct ChatWindow: View {
         .onChange(of: pinned) { if mini { desktop.window?.level = pinned ? .floating : .normal } }
         .onChange(of: chat.id, initial: true) {
             warning = nil
+            store.markRead(chat.id)
+            if searchTarget?.id != chat.id { searchTarget = nil }
             if !drawerOpen && panel == nil { focusComposer() }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -380,6 +417,7 @@ struct ChatWindow: View {
         }
         .environment(\.inkPalette, palette)
         .foregroundStyle(palette.ink)
+        .environment(\.historyDestination, searchTarget?.id == chat.id ? searchTarget?.location : nil)
         .tint(palette.accent)
         .disabled(store.locked)
     }
@@ -389,6 +427,8 @@ struct ChatWindow: View {
             if !mini && !folded {
                 HistorySidebar(store: store, groups: groups, fold: toggleSidebar,
                                search: { panel = .search }, activity: { panel = .usage }, settings: { panel = .appearance },
+                               navigate: navigate, creating: creating,
+                               unsavedChats: Set(recovery.edits.map(\.chat) + recovery.rules.map(\.chat)), manageBots: { panel = .bots },
                                rename: rename, delete: { deleting = $0 })
                     .transition(.move(edge: .leading).combined(with: .opacity))
             }
@@ -406,28 +446,49 @@ struct ChatWindow: View {
                         IconControl(symbol: "xmark", title: tr("关闭"), size: 24, action: store.dismissCommandError)
                     }.padding(.horizontal, 12)
                 }
-                let starting = !mini && chat.messages.isEmpty
-                if starting { Spacer(minLength: 0) }
-                conversation
-                if !turnQueue.messages.isEmpty && !queueInHeader {
-                    queueBar
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                        .padding(.horizontal, mini ? MiniLayout.inputInset : ChatLayout.gutter)
-                        .padding(.top, 4)
-                        .layoutPriority(1)
+                if let creation, !mini {
+                    ConversationSetup(store: store, draft: creation, manageBots: { panel = .bots },
+                                      cancel: cancelCreation, created: finishCreation)
+                } else if let group = chat.group {
+                    groupView(chat, group)
+                } else {
+                    ordinaryConversation
                 }
-                composer(for: chat)
-                    .padding(.horizontal, mini ? MiniLayout.inputInset : ChatLayout.gutter)
-                    .padding(.top, mini ? 6 : (starting ? 24 : 8))
-                    .padding(.bottom, mini ? MiniLayout.inputInset : 20)
-                    .frame(maxWidth: .infinity)
-                    .layoutPriority(1)
-                if starting { Spacer(minLength: 0) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(mini ? Color.clear : palette.canvas.opacity(palette.glass ? 0.81 : 1))
             .clipShape(RoundedRectangle(cornerRadius: mini || folded ? 0 : 12, style: .continuous))
         }
+    }
+
+    private func groupView(_ item: Conversation, _ group: AgentGroup) -> some View {
+        GroupConversation(store: store, chat: item, group: group, compact: mini,
+                          draft: Binding(get: { drafts[item.id] ?? Draft() }, set: { drafts[item.id] = $0 }),
+                          settings: { panel = .groupSettings }, connect: { panel = .models },
+                          editBot: { panel = .editBot($0) })
+            .environment(\.deliveryBusy, workspaceBusy)
+            .environment(\.openStandardProject, { windowRequest.wrappedValue = .standard })
+            .id(item.id)
+    }
+
+    @ViewBuilder private var ordinaryConversation: some View {
+        let starting = !mini && chat.messages.isEmpty
+        if starting { Spacer(minLength: 0) }
+        conversation
+        if !turnQueue.messages.isEmpty && !queueInHeader {
+            queueBar
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.horizontal, mini ? MiniLayout.inputInset : ChatLayout.gutter)
+                .padding(.top, 4)
+                .layoutPriority(1)
+        }
+        composer(for: chat)
+            .padding(.horizontal, mini ? MiniLayout.inputInset : ChatLayout.gutter)
+            .padding(.top, mini ? 6 : (starting ? 24 : 8))
+            .padding(.bottom, mini ? MiniLayout.inputInset : 20)
+            .frame(maxWidth: .infinity)
+            .layoutPriority(1)
+        if starting { Spacer(minLength: 0) }
     }
 
     private func clearDividerDrag() {
@@ -436,7 +497,7 @@ struct ChatWindow: View {
     }
 
     private func inspectorLayout(_ width: CGFloat, preferred: CGFloat) -> InspectorLayout {
-        InspectorLayout(width: width, open: inspectorOpen, mini: mini,
+        InspectorLayout(width: width, open: inspectorOpen && !creating && chat.group == nil, mini: mini,
                         preferredWidth: preferred, historyVisible: !folded)
     }
 
@@ -473,12 +534,13 @@ struct ChatWindow: View {
     }
 
     private func focusComposer(selection range: NSRange? = nil) {
+        guard !creating else { return }
         typing = true
         let id = chat.id
         let expected = drafts[id]?.text ?? ""
         // The editor uses one UTF-16 position per folded paste.
         DispatchQueue.main.async {
-            guard !drawerOpen, typing, panel == nil, chat.id == id,
+            guard !creating, !drawerOpen, typing, panel == nil, chat.id == id,
                   let editor = desktop.window?.firstResponder as? ComposerEditor.Input,
                   editor.messageText == expected, !editor.hasMarkedText() else { return }
             let end = editor.string.utf16.count
@@ -498,6 +560,15 @@ struct ChatWindow: View {
 
     @ViewBuilder private func sheet(_ item: Panel) -> some View {
         switch item {
+        case .firstChat:
+            FirstChatChoice(start: { panel = nil }, team: {
+                panel = nil
+                beginCreation()
+            })
+        case .editBot(let id):
+            GroupSettings(store: store, page: .bots, compact: mini, connect: { panel = .models }, initialBotID: id)
+        case .bots, .groupSettings:
+            GroupSettings(store: store, page: item, compact: mini, connect: { panel = .models })
         case .whatsNew:
             if let notice = releaseNotice {
                 WhatsNew(notice: notice, compact: mini) { panel = nil }
@@ -523,8 +594,6 @@ struct ChatWindow: View {
                 TextField(tr("说明要独立检查的内容"), text: $assignment).inkField().onSubmit(startDelegate)
                 if let error = store.commandError { Text(tr(error)).foregroundStyle(.red) }
             }
-        case .projectSetup:
-            ProjectSetup(store: store)
         case .branches:
             ConversationBranches(store: store, compact: mini) { panel = nil }
         case .turnHistory:
@@ -558,15 +627,24 @@ struct ChatWindow: View {
                 panel = nil
             }
         case .search:
-            HistorySearch(chats: ordered, compact: mini, select: store.select)
+            HistorySearch(chats: ordered, compact: mini, projects: store.library.projects) { hit in
+                DispatchQueue.main.async {
+                    searchTarget = hit
+                    navigate(.select(hit.id))
+                }
+            }.onAppear { searchTarget = nil }
         case .appearance:
             AppearanceSettings(compact: mini, reduceTransparency: reduceTransparency,
                                models: { panel = .models }, pi: { panel = .pi },
-                               updates: { panel = .updates }, notifications: { panel = .notifications })
+                               updates: { panel = .updates }, notifications: { panel = .notifications },
+                               bots: { panel = .bots })
         case .updates:
             SoftwareUpdates(store: store, compact: mini, close: { panel = nil })
         case .pi, .mcp:
             PiSetup(store: store, compact: mini, done: { panel = nil }, openMCP: item == .mcp)
+        case .assistant:
+            AssistantPicker(store: store, compact: mini, configure: { panel = .configuration },
+                            manage: { panel = .bots }, close: { panel = nil })
         case .configuration:
             ModelConfiguration(store: store, compact: mini, more: { connectionSource = $0; panel = .models }) { service in
                 if store.configure(service) { warning = nil }
@@ -578,10 +656,9 @@ struct ChatWindow: View {
                 seenGuide = true
                 let queued = pending
                 pending = nil
-                panel = nil
-                if connected, item == .welcome, queued == nil, store.library.projects.isEmpty {
-                    panel = .projectSetup
-                } else if connected, let queued, queued.chat == chat.id {
+                panel = connected && item == .welcome && !mini && queued == nil && chat.group == nil &&
+                    chat.messages.isEmpty && (store.library.bots ?? []).isEmpty ? .firstChat : nil
+                if connected, let queued, queued.chat == chat.id {
                     submit(retry: queued.retry, suggestion: queued.suggestion)
                 }
             }
@@ -596,7 +673,9 @@ struct ChatWindow: View {
                 if folded {
                     IconControl(symbol: "sidebar.left", title: tr("展开侧栏"), action: toggleSidebar)
                 }
-                if let project = store.library.currentProject {
+                if creating {
+                    Label("新建群聊", systemImage: "person.2").font(.inkTitle(16))
+                } else if let project = store.library.currentProject {
                     Label(project.name, systemImage: chat.worktree != nil ? "arrow.triangle.branch" : project.trusted ? "checkmark.shield" : "folder")
                         .lineLimit(1).truncationMode(.middle).frame(maxWidth: 138, alignment: .leading)
                         .fixedSize(horizontal: true, vertical: false)
@@ -604,14 +683,23 @@ struct ChatWindow: View {
                     if !chat.isEmptyComposer {
                         Image(systemName: "chevron.right").font(.caption2).foregroundStyle(palette.muted)
                     }
+                } else if chat.group == nil && chat.supervisor == nil && (!inspectorOpen || inspectorTab == .browser) {
+                    ConversationDirectory(store: store, sessions: sessions)
+                        .frame(maxWidth: 146, alignment: .leading).fixedSize(horizontal: true, vertical: false)
                 }
-                if !chat.isEmptyComposer {
+                if !creating && !chat.isEmptyComposer {
                     Text(verbatim: chat.title)
                         .font(.inkTitle(16)).lineLimit(1).truncationMode(.middle)
                         .help(chat.title).allowsHitTesting(false)
                 }
                 Spacer(minLength: 18)
-                tools.fixedSize().glassToolbar().foregroundStyle(palette.muted).tint(palette.muted)
+                if creating {
+                    IconControl(symbol: "arrow.down.right.and.arrow.up.left", title: tr("迷你窗口（⇧⌘M）"),
+                                size: buttonSize, action: toggleMode).keyboardShortcut("m", modifiers: [.command, .shift])
+                        .foregroundStyle(palette.muted)
+                } else {
+                    tools.fixedSize().glassToolbar().foregroundStyle(palette.muted).tint(palette.muted)
+                }
             }
             .padding(.leading, folded ? 82 : 24)
             .padding(.trailing, 18)
@@ -651,7 +739,7 @@ struct ChatWindow: View {
         HStack(spacing: 1) {
             if queueInHeader { queueBar }
             if !mini && folded {
-                IconControl(symbol: "square.and.pencil", title: tr("新对话"), size: buttonSize, action: store.newConversation)
+                IconControl(symbol: "square.and.pencil", title: tr("新对话"), size: buttonSize) { navigate(.newConversation) }
             }
             if mini || folded {
                 IconControl(symbol: "magnifyingglass", title: tr("搜索对话"), size: buttonSize) { panel = .search }
@@ -675,7 +763,7 @@ struct ChatWindow: View {
                                  dark: palette.dark, perform: performMore)
                     .id(chat.id)
             }
-            if !mini {
+            if !mini && chat.group == nil {
                 IconControl(symbol: "sidebar.right", title: inspectorOpen ? tr("收起右栏（⇧⌘I）") : tr("展开右栏（⇧⌘I）"),
                             size: buttonSize, action: toggleInspector)
                     .foregroundStyle(inspectorOpen ? palette.accent : palette.muted)
@@ -779,7 +867,7 @@ struct ChatWindow: View {
                             !editor.hasMarkedText() {
                              savedCaret = (item.id, editor.selectedRange())
                          }
-                         panel = .configuration
+                         panel = item.supervisor == nil ? .assistant : .configuration
                      }, send: { submit() },
                      stop: {
                          guard stopping.insert(item.id).inserted else { return }
@@ -848,6 +936,8 @@ struct ChatWindow: View {
                 return
             }
             warning = nil
+            searchTarget = nil
+            following = true
             if retry { store.retry(key: key) }
             else if let suggestion { store.send(text: suggestion, images: [], key: key) }
             else {
@@ -866,6 +956,56 @@ struct ChatWindow: View {
     private func seed(_ text: String) {
         drafts[chat.id, default: Draft()].text += text
         if drawerOpen { savedCaret = nil } else { focusComposer() }
+    }
+
+    private func beginCreation(project: UUID? = nil) {
+        guard !mini else { return }
+        if let creation {
+            if let project { creation.select(project, library: store.library) }
+            return
+        }
+        if let editor = desktop.window?.firstResponder as? ComposerEditor.Input {
+            creationCaret = (chat.id, editor.selectedRange())
+        }
+        typing = false
+        creation = CreationDraft(library: store.library, project: project)
+    }
+
+    private func cancelCreation() {
+        creation = nil
+        let caret = creationCaret?.id == chat.id ? creationCaret?.range : nil
+        creationCaret = nil
+        focusComposer(selection: caret)
+    }
+
+    private func finishCreation() {
+        if chat.project != nil { projectHierarchy = true }
+        creation = nil
+        creationCaret = nil
+        focusComposer()
+    }
+
+    private func navigate(_ action: SidebarAction) {
+        if case .group(let id) = action {
+            beginCreation(project: id)
+            return
+        }
+        if creating {
+            if creation?.dirty == true {
+                leaveCreation = action
+                return
+            }
+            creation = nil
+            creationCaret = nil
+        }
+        switch action {
+        case .select(let id):
+            if chat.id == id { focusComposer() } else { store.select(id) }
+        case .newConversation:
+            if mini { store.newConversation() } else { store.create() }
+        case .projectChat(let id): store.projectChat(id)
+        case .group: break
+        }
     }
 
     private func toggleSidebar() {
@@ -894,6 +1034,9 @@ struct ChatWindow: View {
             reverseAfterResize.toggle()
             return
         }
+        if mini && creation != nil, let editor = desktop.window?.firstResponder as? ComposerEditor.Input {
+            creationCaret = (chat.id, editor.selectedRange())
+        }
         // Capture the user's reading position before SwiftUI reflows the transcript.
         let pinnedChat = following ? chat.id : nil
         var next = layout
@@ -905,7 +1048,7 @@ struct ChatWindow: View {
         withTransaction(transaction) {
             windowChange = change
             layout = next
-            typing = true
+            typing = !creating
         }
         desktop.apply(next, change: change, pinned: pinned) {
             windowChange = nil
@@ -913,6 +1056,9 @@ struct ChatWindow: View {
                 reverseAfterResize = false
                 toggleMode()
                 return
+            }
+            if mini && creation != nil && creationCaret?.id == chat.id {
+                focusComposer(selection: creationCaret?.range)
             }
             if pinnedChat == chat.id { resizeFollowID = UUID() }
         }

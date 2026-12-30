@@ -38,7 +38,7 @@ struct ModelConfiguration: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? 10 : 16) {
-            PanelHeader(title: tr("模型配置"), symbol: "slider.horizontal.3", compact: compact) {
+            PanelHeader(title: chat.assistant == nil ? tr("模型配置") : "仅更换本对话的模型", symbol: "slider.horizontal.3", compact: compact) {
                 IconControl(symbol: "xmark", title: tr("关闭")) { dismiss() }
                     .keyboardShortcut(.cancelAction)
             }
@@ -131,7 +131,12 @@ struct ModelConfiguration: View {
                     return
                 }
                 notice = nil
-                if model != chat.service { configure(model) }
+                if model != chat.service {
+                    configure(model)
+                    if chat.service != model {
+                        notice = store.commandError ?? store.storageError ?? "未能切换模型，请重试。"
+                    }
+                }
             }
         }
         items.append(.divider)

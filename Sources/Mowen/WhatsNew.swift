@@ -4,8 +4,7 @@ import SwiftUI
 
 struct ReleaseNotice {
     let version: ReleaseVersion
-    static let installed = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
-        .flatMap(ReleaseVersion.init).map(ReleaseNotice.init)
+    static let installed = ReleaseVersion.installed(Bundle.main.infoDictionary).map(ReleaseNotice.init)
 
     private var key: String { "whatsNew.seen." + version.value }
 
@@ -29,12 +28,12 @@ struct WhatsNew: View {
             DialogHeading(title: tr("墨问 %@ 新特性", notice.version.value), symbol: "sparkles", compact: compact)
             ScrollView {
                 VStack(alignment: .leading, spacing: compact ? 14 : 18) {
-                    feature("arrow.up.arrow.down", tr("长草稿自由滚动"),
-                            tr("在标准窗口和 Mini 中，输入框写满后可以上下滚动，继续查看和编辑。"))
-                    feature("doc.on.clipboard", tr("长文本折叠粘贴"),
-                            tr("一次粘贴达到 1,000 个字符或 12 行时，点击摘要即可查看和编辑全文。发送时保留完整内容。"))
-                    feature("list.bullet", tr("步骤进度更紧凑"),
-                            tr("等待回复时，加载指示器紧跟步骤耗时，不再另占一行。"))
+                    feature("person.3", tr("让 Bot 组队协作"),
+                            tr("为每位 Bot 配置模型和技能，由主理人拆分任务、安排分工。"))
+                    feature("rectangle.3.group", tr("在看板跟进项目"),
+                            tr("按工作目录归档群聊，查看成员问答、并行任务与自动验证结果。"))
+                    feature("flask", tr("按需接收 Beta 更新"),
+                            tr("在设置的「软件更新」中开启。关闭后只检查正式版，不会降级。"))
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 6)
             }.scrollBounceBehavior(.basedOnSize)
             HStack {

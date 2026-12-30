@@ -43,6 +43,7 @@ struct PiCatalogView: View {
     @State private var removeKey = false
     @State private var saved = false
     @State private var storage: KeyStorage = .keychain
+    @State private var storageCheck: UUID?
     @State private var storagePrompt: KeyStoragePrompt?
     @State private var resumeUnlocked = false
 
@@ -206,6 +207,16 @@ struct PiCatalogView: View {
         }
         .onChange(of: importingPi) { if !importingPi { providers = []; provider = ""; revision += 1 } }
         .task(id: revision) { await reload() }
+        .task(id: storageCheck) { [storageCheck] in
+            guard let request = storageCheck else { return }
+            do {
+                try await Task.detached { try Keychain.requireDefault() }.value
+            } catch {
+                guard !Task.isCancelled, self.storageCheck == request,
+                      storagePrompt == nil, task == nil else { return }
+                showFailure(error)
+            }
+        }
         .onDisappear { cancel(); directory.reset() }
         .inkSheet(item: $storagePrompt, onDismiss: {
             if resumeUnlocked {
@@ -368,6 +379,7 @@ struct PiCatalogView: View {
     }
 
     private func invalidate() {
+        storageCheck = nil
         directory.reset()
         deviceRetry = nil
         search = ""
@@ -412,6 +424,7 @@ struct PiCatalogView: View {
     }
 
     private func selectStorage(_ choice: KeyStorage) {
+        storageCheck = nil
         storage = choice
         status = ""
         saved = false
@@ -421,7 +434,7 @@ struct PiCatalogView: View {
         }
         do {
             saved = try choice == .keychain ? Keychain.check(account) : store.vault.hasKey(account, in: choice)
-            if choice == .keychain && !saved { try Keychain.requireDefault() }
+            if choice == .keychain && !saved { storageCheck = UUID() }
             // Preserve the typed key, model list and pending verification when switching destinations.
             guard key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             directory.reset()

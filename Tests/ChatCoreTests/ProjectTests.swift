@@ -16,7 +16,8 @@ final class ProjectTests: XCTestCase {
         let folder = try directory()
         let store = ChatStore(directory: root)
         let independent = store.library.selected
-        store.setWorkspace(folder)
+        // Reproduce a pre-archive independent workspace, without assigning a project.
+        XCTAssertTrue(store.dispatch(Command(op: "workspace", directory: folder.path)))
         XCTAssertTrue(store.addProject(folder, trusted: false))
         let project = try XCTUnwrap(store.library.currentProject)
         XCTAssertFalse(project.trusted)
@@ -136,7 +137,8 @@ extension ProjectTests {
         let root = try directory()
         let folder = try directory()
         let store = ChatStore(directory: root)
-        store.setWorkspace(folder)
+        // Reproduce a pre-archive independent workspace, without assigning a project.
+        XCTAssertTrue(store.dispatch(Command(op: "workspace", directory: folder.path)))
         let independent = store.library.selected
         XCTAssertTrue(store.addProject(folder, trusted: true))
         let project = try XCTUnwrap(store.library.currentProject)

@@ -27,7 +27,7 @@
 
 ### From the main window to Mini
 
-Press **⇧⌘M** to keep the same chat beside your editor. In the main window, click the model name to switch models, change thinking effort or turn on Fast mode when available.
+Press **⇧⌘M** to keep the same chat beside your editor. Click the avatar in the composer to choose a bot. Open the model controls in the picker to switch models, adjust thinking effort or turn on Fast mode when available.
 
 <p align="center">
   <img src="docs/images/mowen-mini-en.webp" alt="Mini showing the same restock report" width="31%">
@@ -46,6 +46,8 @@ You ask Pi to fix a sign-in issue. Halfway through, you remember that the public
 Turn on checkpoints **before** a task if you want to compare saved versions by turn. Review and confirm each file before restoring it.
 
 ## Install v1.4.1 on macOS 14 or later
+
+Bots and group projects require 2.0. Back up your data and get the universal DMG from the [2.0 beta releases](https://github.com/Yunz93/Mowen/releases). To get subsequent betas, enable **Receive Beta updates** in **Settings → Software Updates**. It is off by default. Turning it off never downgrades the app.
 
 **[Download the universal DMG](https://github.com/Yunz93/Mowen/releases/download/v1.4.1/Mowen-1.4.1-universal.dmg)** · [SHA-256](https://github.com/Yunz93/Mowen/releases/download/v1.4.1/Mowen-1.4.1-universal.dmg.sha256) · Apple silicon and Intel
 
@@ -71,7 +73,7 @@ Mowen does not automatically migrate conversations or credentials from the earli
 ### Connect a model and start a project
 
 1. **Connect a model.** Choose a provider in **Connect a model**, then sign in with OAuth or enter an API key. OpenAI and OpenAI Codex browser sign-in opens the authorization page automatically. Follow the prompts to return to Mowen. After sign-in, choose a model from the list and click **Verify & use**. For a new API key, click **Load models**. Verification sends a short request that may incur a charge. Models saved before credential-specific verification was introduced need to be verified again.
-2. **Open a project.** Choose **New project** and select a local folder. Leave folder trust off while you explore. Use the **+** beside the project to start another conversation in the same folder.
+2. **Choose a working folder.** Select a folder in the chat header or when creating a group. Mowen creates a project for the folder or reuses the existing one. Leave the folder blank for an independent chat. Use **+** beside a project to start another chat there.
 3. **Try a read-only task.** Select **Read only** in the tool menu and ask Pi to find the test entry point and explain how to run one test. Press **⌘ Return** to send. Use **⇧⌘I** to inspect the files it mentions.
 
 ### Connections, usage and extensions
@@ -91,7 +93,7 @@ Under **Pi engine and extensions**, choose **Disabled**, **Selected projects** o
 | --- | --- |
 | Conversations | Search history and branch from a reply. While Pi works, queue a follow-up with ⌘↩ or steer the current turn with ⌥⌘↩. You can also steer with a queued text message on the right. Attach images, text, PDFs and Word documents. |
 | Markdown | Both windows render your messages and Pi’s replies, including lists, quotes, tables and code. Copy a code block on its own or copy the original Markdown for the entire message. |
-| Model controls | Choose a provider, then click the model name to switch between models verified with its current credentials. Adjust the thinking level and Fast mode where supported. Fast may cost more. |
+| Model controls | Open the model controls in the bot picker to switch verified models for this chat. The saved bot keeps its default model. Adjust the thinking level and Fast mode where supported. Fast may cost more. |
 | Prompt templates | Create a template for one project or all chats under **Resources → Prompts**. Type `/` to find it by name, or use **+ → Prompt templates** in either window. Project templates include build, test and start prompts. Inserting a template only updates the draft. |
 | Drafts and files | Open several files in tabs. Unsent messages and unsaved edits are saved locally. When you quit, keep the drafts, save all edits or cancel. |
 | Project sidebar | Preview Markdown, code, tables and documents. Edit UTF-8 files and save with **⌘S**. Reference files with `@`, review staged and unstaged changes side by side, and send line comments back to Pi. Run zsh sessions or preview a local server. |
@@ -130,7 +132,7 @@ Folder trust is opt-in. It lets Pi read, search, edit and write ordinary files w
 | Approval policy | Behavior |
 | --- | --- |
 | Ask for approval · 请求批准 | Default for new standalone chats. Trusted file operations, sandboxed queries and routine sandboxed project builds and tests run directly. You review other actions. |
-| Approve for me · 替我批准 | Default for new projects. In trusted projects, common inline Python and Node queries also run directly in a read-only sandbox. The selected model independently reviews eligible requests, which may cost extra. You approve deletions, access outside the workspace, other network use, transfers, privilege changes and uncertain actions. |
+| Approve for me · 替我批准 | Default for chats started from a project row. In trusted projects, common inline Python and Node queries also run directly in a read-only sandbox. The selected model independently reviews eligible requests, which may cost extra. You approve deletions, access outside the workspace, other network use, transfers, privilege changes and uncertain actions. |
 | Full access · 完全访问 | Requires a second confirmation. Turns off tool approvals and the command sandbox for this chat. The agent can change files outside the project, delete data and use the network. High risk. |
 | Custom · 自定义 | Choose Ask every time, Ask by risk or Disable tools. Existing per-call approval settings remain under Ask every time. |
 

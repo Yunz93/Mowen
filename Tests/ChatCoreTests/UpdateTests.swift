@@ -46,6 +46,42 @@ final class UpdateTests: XCTestCase {
         XCTAssertThrowsError(try parse(api: PiRuntime.api, digest: "invalid"))
     }
 
+    func testBetaChannelAndSignedVersion() throws {
+        let beta = try XCTUnwrap(ReleaseVersion("2.0.0-beta.10"))
+        let stable = try XCTUnwrap(ReleaseVersion("2.0.0"))
+        let prior = try XCTUnwrap(ReleaseVersion("1.4.1"))
+        XCTAssertLessThan(prior, beta)
+        XCTAssertLessThan(try XCTUnwrap(ReleaseVersion("2.0.0-beta.2")), beta)
+        XCTAssertLessThan(beta, stable)
+        XCTAssertEqual(ReleaseVersion.installed(["CFBundleShortVersionString": "2.0.0", "MowenBeta": "10"]), beta)
+        XCTAssertEqual(ReleaseVersion.installed(["CFBundleShortVersionString": "2.0.0"]), stable)
+        XCTAssertNil(ReleaseVersion.installed(["CFBundleShortVersionString": "2.0.0", "MowenBeta": 10]))
+        for bad in ["0","01","1.1","-1","+1","1/","1-beta.2"] {
+            XCTAssertNil(ReleaseVersion("2.0.0-beta." + bad))
+        }
+        XCTAssertThrowsError(try UpdateFeed.releaseTag(XCTUnwrap(URL(
+            string: "https://github.com/Yunz93/Mowen/releases/tag/v2.0.0-beta.10"))))
+        let digest = String(repeating: "a", count: 64)
+        let line = Data("\(digest)  Mowen-2.0.0-beta.10-universal.zip\n".utf8)
+        XCTAssertEqual(try UpdateFeed.parse(line, product: .app, release: beta).version, beta)
+        XCTAssertThrowsError(try UpdateFeed.parse(line, product: .app, release: stable))
+        let engine = try JSONSerialization.data(withJSONObject: [
+            "api": PiRuntime.api, "version": beta.value, "sha256": digest])
+        XCTAssertThrowsError(try UpdateFeed.parse(engine, product: .engine, release: beta))
+        func entry(_ v: String, draft: Bool = false, pre: Bool = true, complete: Bool = true) -> [String: Any] {
+            let zip = "Mowen-\(v)-universal.zip"
+            return ["tag_name": "v" + v, "draft": draft, "prerelease": pre,
+                    "assets": (complete ? [zip, zip + ".sha256"] : [zip]).map { ["name": $0] }]
+        }
+        let rows = [entry("2.0.0-beta.10"), entry("2.0.0-beta.2"), entry("3.0.0"),
+                    entry("4.0.0-beta.1", draft: true), entry("4.0.0-beta.2", pre: false),
+                    entry("4.0.0-beta.3", complete: false)]
+        let data = try JSONSerialization.data(withJSONObject: ["schemaVersion": 1, "releases": rows])
+        XCTAssertEqual(try UpdateFeed.indexedVersion(data, stable: prior), beta)
+        XCTAssertEqual(try UpdateFeed.indexedVersion(data, stable: stable), stable)
+        XCTAssertThrowsError(try UpdateFeed.indexedVersion(Data("{}".utf8), stable: prior))
+    }
+
     func testChecksumAndAtomicReplacement() throws {
         let dir = try folder()
         let old = dir.appendingPathComponent("current"), fresh = dir.appendingPathComponent("candidate")
@@ -85,7 +121,7 @@ final class UpdateTests: XCTestCase {
                                                         product: .engine, version: version))
         let manifest = base.appendingPathComponent("Mowen.app/Contents/Info.plist")
         let info = try PropertyListSerialization.propertyList(from: Data(contentsOf: manifest), format: nil)
-        let app = try XCTUnwrap(ReleaseVersion((info as? [String: Any])?["CFBundleShortVersionString"] as? String ?? ""))
+        let app = try XCTUnwrap(ReleaseVersion.installed(info as? [String: Any]))
         XCTAssertThrowsError(try UpdateInstaller.verify(base.appendingPathComponent("Mowen.app"), product: .app, version: app))
         let signed = base.appendingPathComponent("signed/Mowen.app")
         if FileManager.default.fileExists(atPath: signed.path) {
@@ -105,6 +141,13 @@ final class UpdateTests: XCTestCase {
             throw XCTSkip("Live release check disabled")
         }
         let latest = try await UpdateFeed.latest()
+        if let expected = ProcessInfo.processInfo.environment["MOWEN_CHECK_BETA"] {
+            let selected = try await UpdateFeed.latest(includingBeta: true)
+            XCTAssertEqual(selected.value, expected)
+            let package = try await UpdateFeed.package(for: .app, release: selected)
+            XCTAssertEqual(package?.version, selected)
+            print("Beta", selected.value)
+        }
         let pi = try await UpdateFeed.package(for: .engine, release: latest)
         print("Mowen", latest.value, "Pi", pi?.version.value ?? "no standalone package")
     }

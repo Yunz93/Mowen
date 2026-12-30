@@ -17,6 +17,7 @@ enum ComposerIntent: Equatable {
 }
 
 struct Composer: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var draft: Draft
     @Binding var importing: Bool
     var typing: Binding<Bool>
@@ -88,13 +89,13 @@ struct Composer: View {
             let controls = HStack(spacing: compact ? 6 : 10) {
                 if !compact { attachmentMenu }
                 if compact {
-                    modelButton
+                    assistantButton
                     policyButton(iconOnly: true)
                 } else {
                     // Measure the available row once, not two complete button
                     // trees on every focus or enabled-state change.
                     HStack(spacing: 6) {
-                        modelButton
+                        assistantButton
                         policyButton(iconOnly: shortPolicy)
                         Spacer(minLength: 0)
                     }
@@ -372,37 +373,32 @@ struct Composer: View {
         .help(tr("最多 4 张图片和 4 个文档，文档按正文发送"))
     }
 
-    private var modelButton: some View {
+    private var assistantButton: some View {
         let fast = connected && fastAvailable && chat.fast
         let level = connected && chat.service.levels.count > 1 ? (chat.thinking ?? .off).label : nil
-        let name = connected ? chat.service.displayName : tr("选择模型")
-        let summary = [name, level, fast ? "Fast" : nil]
+        let bot = chat.assistant?.bot
+        let name = bot?.name ?? "通用助手"
+        let summary = [name, connected ? chat.service.displayName : "待连接", level, fast ? "Fast" : nil]
             .compactMap { $0 }.joined(separator: " · ")
         return Button(action: showConfiguration) {
-            HStack(spacing: 6) {
-                if compact {
-                    Image(systemName: fast ? "bolt.fill" : "slider.horizontal.3")
-                        .font(.system(size: 14)).foregroundStyle(fast ? palette.accent : palette.muted)
+            HStack(spacing: 5) {
+                if let bot {
+                    BotAvatar(bot: bot, size: compact ? 23 : 21)
                 } else {
-                    Text(name).fontWeight(.medium).foregroundStyle(palette.ink)
+                    InkMark(size: compact ? 20 : 18)
+                }
+                if !compact {
+                    Text(verbatim: name).fontWeight(.medium).foregroundStyle(palette.ink)
                         .lineLimit(1).truncationMode(.middle)
-                    if let level {
-                        Text("·").fixedSize()
-                        Text(level).fixedSize()
-                    }
-                    if fast {
-                        HStack(spacing: 3) {
-                            Image(systemName: "bolt.fill").font(.caption)
-                            Text("Fast")
-                        }.foregroundStyle(palette.accent).fixedSize()
-                    }
                     ChoiceChevron()
                 }
-            }.font(.system(size: 13)).foregroundStyle(palette.muted)
-                .frame(minWidth: 24, minHeight: 28).contentShape(Rectangle())
+            }
+            .font(.system(size: 13)).foregroundStyle(palette.muted)
+            .frame(minWidth: 24, minHeight: 28).contentShape(Rectangle())
+            .contentTransition(.opacity)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: bot?.id)
         }.buttonStyle(ChoiceButtonStyle(compact: compact, subtle: compact)).disabled(running)
-            .help(tr("模型配置 · ") + summary)
-            .accessibilityLabel(tr("模型配置")).accessibilityValue(summary)
+            .help(summary).accessibilityLabel("选择 Bot").accessibilityValue(summary)
     }
 
     private func policyButton(iconOnly: Bool) -> some View {

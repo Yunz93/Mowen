@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.0-beta.1
+
+- Choose a bot for a conversation and configure each bot's model, skills and role.
+- Start a group project from a working folder. The lead plans the work and coordinates parallel tasks, questions and authorized handoffs.
+- Inspect changes, rerun checks and review candidates before applying them. A blocked check stays visible.
+- Opt in to subsequent beta releases in Software Updates. The default channel still follows stable releases.
+
 ## 1.4.1
 
 - Scroll through long drafts in the main window and Mini without moving the insertion point.

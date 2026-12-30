@@ -87,8 +87,8 @@ package struct WorkspaceTextFile: Sendable, Codable, Equatable {
     }
 }
 
-package struct TurnReport: Decodable, Sendable {
-    package struct Change: Decodable, Identifiable, Sendable {
+package struct TurnReport: Codable, Sendable {
+    package struct Change: Codable, Identifiable, Sendable {
         package let path: String
         package let kind: String
         package let original: String?

@@ -30,6 +30,19 @@ struct Command: Encodable {
     var updated: Date?
     var turns: [[String]]?
     var routes: [String: String]?
+    // Includes the explicit exchange action. replyTo arrives in group snapshots.
+    var action: GroupAction?
+    // selectbot accepts an optional saved bot ID. Skill bodies only travel with a turn.
+    var bot: UUID?
+    var documents: [String: String]?
+    // archivechat commits a directory to an existing chat identified by id.
+    // startchat commits the selected destination and a single first conversation together.
+    var destination: ChatDestination?
+    var group: InitialGroup?
+    // ProjectAction carries transient credentials and skill bodies only on dispatch.
+    // Schema 8 approval options travel with the exact run revision.
+    var dynamic: ProjectAction?
+    var team: TeamAction?
 }
 
 package struct ToolRequest: Decodable, Equatable, Identifiable {
@@ -56,6 +69,7 @@ struct Response: Decodable {
     }
 
     let approvals: [String: ToolRequest]?
+    let groupUpdates: [GroupUpdate]?
     let tools: [String: ToolActivity]?
     let usage: [String: SessionUsage]?
     // Replace per-chat totals, preserving separate currency and legacy rows.
@@ -85,7 +99,7 @@ final class Bridge {
     }
 
     func call(_ command: Command) throws -> Response {
-        if command.key == "oauth" {
+        if command.dynamic?.targets.contains(where: { $0.service.oauth }) == true || command.team?.targets.contains(where: { $0.service.oauth }) == true || command.key == "oauth" || command.action?.targets?.contains(where: { $0.service.oauth }) == true {
             let routing = try execute(Command(op: "openairoutes", routes: OpenAINetwork.routes()))
             if routing.fatal != nil || routing.error != nil { return routing }
         }

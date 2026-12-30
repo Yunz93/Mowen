@@ -125,6 +125,7 @@ package struct Message: Identifiable, Codable, Equatable {
     package var steps: [ToolStep]?
     package var interrupted: Bool
     package let model: String?
+    package var botName: String? = nil
 }
 
 package enum ToolMode: String, CaseIterable, Codable {
@@ -151,7 +152,14 @@ package struct ChatWorktree: Codable, Equatable, Sendable {
     package var initialBranch: String { "mowen/" + id.uuidString.prefix(12).lowercased() }
 }
 
+package struct ChatAssistant: Codable, Equatable {
+    package let bot: BotProfile
+    package let general: Service
+}
+
 package struct Conversation: Identifiable, Codable, Equatable {
+    package var assistant: ChatAssistant?
+    package var group: AgentGroup?
     package let id: UUID
     package var piOrigin: String?
     package var name = ""
@@ -179,7 +187,7 @@ package struct Conversation: Identifiable, Codable, Equatable {
 
     // An empty composer still needs a stable ID for model choices and draft recovery.
     package var isEmptyComposer: Bool {
-        messages.isEmpty && name.isEmpty && !pinned && (queued ?? []).isEmpty
+        group == nil && messages.isEmpty && name.isEmpty && !pinned && (queued ?? []).isEmpty
             && piOrigin == nil && parent == nil && supervisor == nil && worktree == nil
             && (project != nil || workspace == nil) && usage == nil && (meter ?? []).isEmpty
     }
@@ -191,8 +199,7 @@ package struct Conversation: Identifiable, Codable, Equatable {
     }
 
     package func matches(_ query: String) -> Bool {
-        query.isEmpty || title.localizedCaseInsensitiveContains(query)
-            || messages.contains { $0.text.localizedCaseInsensitiveContains(query) }
+        searchHit(query.trimmingCharacters(in: .whitespacesAndNewlines), index: 0) != nil
     }
 }
 
@@ -204,9 +211,11 @@ package struct LocalProject: Identifiable, Codable, Equatable {
     package let mode: ToolMode?
     package var name: String { URL(fileURLWithPath: directory).lastPathComponent }
     package var trusted: Bool { identity != nil }
+    package func trusts(_ folder: ProjectFolder) -> Bool { directory == folder.directory && identity == folder.fingerprint }
 }
 
 package struct Library: Codable, Equatable {
+    package var bots: [BotProfile]?
     package var projects: [LocalProject] = []
     package var currentProject: LocalProject? {
         projects.first { $0.id == current.project }

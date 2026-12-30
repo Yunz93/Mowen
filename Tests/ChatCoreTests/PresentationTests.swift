@@ -72,6 +72,54 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(Service(endpoint: "https://example.com", model: "my-model").displayName, "my-model")
     }
 
+    func testHistorySearchIncludesGroupSnippetsAndCancelsStaleQueries() async throws {
+        var chat = Conversation()
+        chat.name = "评审组"
+        let bot = BotProfile(name: "南星", service: Service.presets[0])
+        let reply = GroupReply(id: UUID(), bot: bot, task: "", text: "累计金额用整数分",
+                               summary: false, stale: false, error: nil, state: .done)
+        let turn = GroupTurn(id: UUID(), question: "如何避免溢出", replies: [reply], tasks: [])
+        var config = GroupConfig(members: [bot.id])
+        config.goal = "开发离线账本"
+        chat.group = AgentGroup(config: config, turns: [turn])
+        for term in ["离线", "溢出", "整数分", "南星"] {
+            let hits = try await HistoryHit.search([Conversation(), chat], query: " \(term) ")
+            XCTAssertEqual(hits.map(\.id), [chat.id])
+            XCTAssertEqual(hits.first?.index, 0)
+            XCTAssertTrue(hits.first?.snippet?.contains(term) == true)
+            if term == "溢出" { XCTAssertEqual(hits.first?.location, .group(turn.id)) }
+            if term == "整数分" { XCTAssertEqual(hits.first?.location, .group(reply.id)) }
+        }
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await HistoryHit.search([chat], query: "溢出")
+        }
+        do { _ = try await task.value; XCTFail("已取消的搜索不能替换当前结果") }
+        catch is CancellationError {}
+    }
+
+    func testHistorySearchPrioritizesRecentMessagesAndChecksCancellationInsideAChat() throws {
+        var chat = Conversation()
+        chat.name = "开发计划"
+        let first = Message(id: UUID(), role: .user, text: "上周进度", images: [], interrupted: false, model: nil)
+        let last = Message(id: UUID(), role: .assistant, text: "本周进度", images: [],
+                           files: [try Attachment(name: "需求清单.txt", text: "不应搜索附件正文")],
+                           interrupted: false, model: nil, botName: "南星")
+        chat.messages = [first, last]
+        XCTAssertEqual(chat.searchPreview("进度"), "本周进度")
+        XCTAssertEqual(chat.searchPreview("南星"), "南星")
+        XCTAssertEqual(chat.searchPreview("需求"), "需求清单.txt")
+        XCTAssertFalse(chat.matches("附件正文"))
+        chat.messages = [first] + Array(repeating: last, count: 10000)
+        var scanned = 0
+        let cancelled = chat.searchHit("上周", index: 0) {
+            scanned += 1
+            return scanned > 10
+        }
+        XCTAssertNil(cancelled)
+        XCTAssertEqual(scanned, 11)
+    }
+
     func testHeadingsAndCodeRemainSeparate() {
         let reply = "## 海边的一天\n\n早上\n\n下午\n```swift\n# heading in code\n  let a = 1\n```\n最后"
         XCTAssertEqual(ReplyBlock.parse(reply).map(\.content), [

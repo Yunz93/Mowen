@@ -12,7 +12,23 @@ extension Binding where Value == Bool {
     }
 }
 
+private struct HistoryDestinationKey: EnvironmentKey {
+    static let defaultValue: HistoryHit.Location? = nil
+}
+extension EnvironmentValues {
+    var historyDestination: HistoryHit.Location? {
+        get { self[HistoryDestinationKey.self] }
+        set { self[HistoryDestinationKey.self] = newValue }
+    }
+}
+
 struct Transcript: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.historyDestination) private var destination
+    @State private var pageEnd: Int?
+    @State private var marked: UUID?
+    private var end: Int { min(pageEnd ?? chat.messages.count, chat.messages.count) }
+    private var start: Int { max(0, end - pageSize) }
     let chat: Conversation
     let running: Bool
     let palette: Palette
@@ -47,20 +63,37 @@ struct Transcript: View {
                     // A lazy stack can move the end offscreen as tall replies replace its estimates.
                     // Measure the loaded page so the scroll target and text share the same layout.
                     VStack(alignment: .leading, spacing: 0) {
-                        if chat.messages.count > pageSize {
-                            Button(tr("加载更早消息")) { pageSize += 60 }.buttonStyle(.link)
+                        if start > 0 {
+                            Button(tr("加载更早消息")) {
+                                let anchor = chat.messages[start].id
+                                pageSize = 120
+                                pageEnd = min(chat.messages.count, start + 60)
+                                following = false
+                                DispatchQueue.main.async { reader.scrollTo(anchor, anchor: .top) }
+                            }.buttonStyle(.link)
                         }
-                        ForEach(chat.messages.suffix(pageSize)) { message in
+                        ForEach(chat.messages[start..<end]) { message in
                             let last = chat.messages.last?.id == message.id
                             TranscriptEntry(message: message, palette: palette, compact: compact,
                                             fontSize: fontSize, recoveredOffsets: recoveredOffsets[message.id],
                                             streaming: last && running, failure: last ? failure : nil,
                                             canRetry: last && !running, actions: actions)
                                 .equatable()
+                                .background(marked == message.id ? palette.accent.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 10))
+                                .transition(.asymmetric(insertion: .opacity, removal: .identity))
+                                .id(message.id)
                                 .padding(.top, message.role == .user ? (compact ? 22 : 26) : (compact ? 12 : 14))
+                        }
+                        if end < chat.messages.count {
+                            Button("加载较新消息") {
+                                let anchor = chat.messages[end-1].id
+                                pageEnd = end + 60 >= chat.messages.count ? nil : end + 60
+                                DispatchQueue.main.async { reader.scrollTo(anchor, anchor: .bottom) }
+                            }.buttonStyle(.link)
                         }
                         Color.clear.frame(height: compact ? 14 : 20).id("end")
                     }
+                    .animation(reduceMotion || !following ? nil : .easeOut(duration: 0.14), value: chat.messages.last?.id)
                     .frame(maxWidth: compact ? .infinity : ChatLayout.column)
                     .padding(.leading, compact ? MiniLayout.inset : ChatLayout.gutter)
                     .padding(.trailing, compact ? 2 : ChatLayout.gutter)
@@ -73,7 +106,7 @@ struct Transcript: View {
                         let previous = tracking.previous
                         tracking.previous = position
                         // Reflow (including asynchronous Markdown) is not a user scroll.
-                        if position.atEnd {
+                        if position.atEnd && pageEnd == nil && marked == nil {
                             if !following { following = true }
                         } else if previous?.height != position.height || previous?.viewport.size != position.viewport.size {
                             if following { reader.scrollTo("end", anchor: .bottom) }
@@ -82,9 +115,22 @@ struct Transcript: View {
                         }
                     }
                 }
-                .onChange(of: chat.messages.last?.id, initial: true) {
+                .onChange(of: chat.messages.last?.id, initial: true) { before, _ in
+                    guard before != nil || destination == nil else { return }
+                    if before != nil && !following { return }
+                    pageEnd = nil
+                    marked = nil
                     following = true
                     reader.scrollTo("end", anchor: .bottom)
+                }
+                .task(id: destination) {
+                    guard case let .message(id) = destination, let index = chat.messages.firstIndex(where: { $0.id == id }) else { return }
+                    following = false
+                    marked = id
+                    pageSize = 60
+                    pageEnd = index + 30 < chat.messages.count ? index + 30 : nil
+                    await Task.yield()
+                    if !Task.isCancelled { reader.scrollTo(id, anchor: .center) }
                 }
                 .onChange(of: resizeFollowID) {
                     if following { reader.scrollTo("end", anchor: .bottom) }
@@ -92,8 +138,10 @@ struct Transcript: View {
                 .overlay(alignment: .bottom) {
                     if !following {
                         IconControl(symbol: "arrow.down", title: tr("回到最新消息")) {
+                            pageEnd = nil
+                            marked = nil
                             following = true
-                            reader.scrollTo("end", anchor: .bottom)
+                            DispatchQueue.main.async { reader.scrollTo("end", anchor: .bottom) }
                         }.floatingSurface(18).padding(8)
                     }
                 }
@@ -233,6 +281,10 @@ struct MessageRow: View {
                         .inkContextMenu { [.init(tr("复制消息"), symbol: "doc.on.doc", action: copyText)] }
                 }
             } else {
+                if let name = message.botName {
+                    Text(verbatim: name).font(.caption.weight(.semibold)).foregroundStyle(palette.muted)
+                        .help(message.model ?? name)
+                }
                 replyContent
                 if !streaming && (message.interrupted || failure != nil) {
                     HStack {

@@ -100,7 +100,6 @@
 "墨问" = "Mowen";
 "收起侧栏" = "Collapse sidebar";
 "新对话" = "New chat";
-"新建项目" = "New project";
 "搜索对话" = "Search chats";
 "项目" = "Projects";
 "历史记录" = "History";
@@ -111,6 +110,7 @@
 "新建独立对话" = "New standalone chat";
 "等待审批" = "Awaiting approval";
 "对话选项" = "Chat options";
+"搜索对话、Bot 或文件名" = "Search chats, bots or filenames";
 "搜索标题或正文" = "Search titles or messages";
 "没有匹配的对话" = "No matching chats";
 "返回" = "Back";
@@ -1020,7 +1020,7 @@
 "暂无价格" = "No pricing";
 "更改从下一轮生效。范围仅决定是否加载，工具审批不变。扩展可以执行本机代码或联网，仅启用可信来源。" = "Changes take effect on the next turn. Scope controls loading only. Tool approvals still apply. Enable only trusted extensions as they can run code or connect to the network.";
 "范围" = "Scope";
-"请先新建项目。" = "Create a project first.";
+"请先在对话中选择工作目录。" = "Choose a working folder in a conversation first.";
 "输入" = "Input";
 "输出" = "Output";
 "缓存" = "Cache";
@@ -1159,3 +1159,16 @@
 "一次粘贴达到 1,000 个字符或 12 行时，点击摘要即可查看和编辑全文。发送时保留完整内容。" = "Paste 1,000 characters or 12 lines at once, then click the preview to review or edit the full text. Your message includes the entire text.";
 "步骤进度更紧凑" = "Compact progress indicator";
 "等待回复时，加载指示器紧跟步骤耗时，不再另占一行。" = "While you wait for a reply, the spinner appears next to the elapsed time for tool steps.";
+"搜索范围" = "Search scope";
+"全部对话" = "All chats";
+"群聊" = "Groups";
+"含附件" = "With attachments";
+"接收 Beta 更新" = "Receive Beta updates";
+"当前为 Beta，仅检查正式版，不会降级。" = "Running a beta. Only checking for stable upgrades.";
+"此版本未提供应用更新包。" = "This release has no in-app update package.";
+"让 Bot 组队协作" = "Build a team of bots";
+"为每位 Bot 配置模型和技能，由主理人拆分任务、安排分工。" = "Give each bot a model and skills. The lead breaks down your project and assigns the work.";
+"在看板跟进项目" = "Follow your project on the board";
+"按工作目录归档群聊，查看成员问答、并行任务与自动验证结果。" = "Group chats by folder and review team discussions, parallel tasks and automated checks.";
+"按需接收 Beta 更新" = "Try beta releases";
+"在设置的「软件更新」中开启。关闭后只检查正式版，不会降级。" = "Opt in under Software Updates. Turning this off checks only for stable upgrades and never downgrades your app.";

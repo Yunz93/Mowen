@@ -17,13 +17,16 @@ final class TaskNotifications: NSObject, UNUserNotificationCenterDelegate {
         store.activityChanged = { [weak self, weak store] events in
             guard let store else { return }
             self?.updateBadge(store)
-            for (id, state) in events { self?.notify(id, state: state, selected: store.library.selected) }
+            for (id, state) in events {
+                let status = store.library.chats.first { $0.id == id }.flatMap { store.attention($0) } ?? state
+                self?.notify(id, state: status, selected: store.library.selected)
+            }
         }
         updateBadge(store)
     }
 
     func updateBadge(_ store: ChatStore) {
-        let count = store.approvals.count
+        let count = store.attentionCount
         NSApp.dockTile.badgeLabel = UserDefaults.standard.bool(forKey: "taskBadge") && count > 0 ? String(count) : nil
     }
 

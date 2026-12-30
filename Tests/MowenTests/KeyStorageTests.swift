@@ -61,6 +61,15 @@ final class KeyStorageTests: XCTestCase {
         XCTAssertFalse(VerifiedModels(reopened).allows(service))
     }
 
+    func testMissingDefaultKeychainIsDetectedBeforeAddingCredentials() async throws {
+        let home = try folder()
+        let environment = ["HOME": home.path, "CFFIXED_USER_HOME": home.path]
+        XCTAssertThrowsError(try Keychain.requireDefault(environment: environment)) { error in
+            XCTAssertEqual((error as? SetupError)?.keychainStatus, errSecNoDefaultKeychain)
+            XCTAssertFalse(error.localizedDescription.contains(home.path))
+        }
+    }
+
     func testRejectedKeychainCanSaveTemporaryWithoutSecondVerification() async throws {
         let root = try folder()
         let store = ChatStore(directory: root)

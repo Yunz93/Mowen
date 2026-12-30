@@ -19,6 +19,10 @@ struct ConversationActions {
     }
 }
 
+enum SidebarAction: Equatable {
+    case group(UUID?), select(UUID), newConversation, projectChat(UUID)
+}
+
 @MainActor
 struct HistorySidebar: View {
     let store: ChatStore
@@ -27,12 +31,18 @@ struct HistorySidebar: View {
     let search: () -> Void
     let activity: () -> Void
     let settings: () -> Void
+    let navigate: (SidebarAction) -> Void
+    var creating = false
+    var unsavedChats: Set<UUID> = []
+    let manageBots: () -> Void
     let rename: (Conversation) -> Void
     let delete: (Conversation) -> Void
     @Environment(\.inkPalette) private var palette
     @AppStorage("projectHierarchy") private var byProject = true
+    @AppStorage("archivedProjectIDs") private var archive = ""
+    @State private var showArchive = false
+    private var archived: Set<UUID> { Set(archive.split(separator: ",").compactMap { UUID(uuidString: String($0)) }) }
     @State private var collapsed: Set<UUID> = []
-    @State private var addingProject = false
     @State private var hovered: UUID?
 
     var body: some View {
@@ -41,17 +51,16 @@ struct HistorySidebar: View {
                 InkMark(size: 24)
                 Text(tr("墨问")).font(.inkTitle(18))
                 Spacer()
-                IconControl(symbol: "sidebar.left", title: tr("收起侧栏"), action: fold)
-                    .foregroundStyle(palette.muted)
+                HStack(spacing: 2) {
+                    IconControl(symbol: "magnifyingglass", title: tr("搜索对话") + " (⌘K)", action: search)
+                    IconControl(symbol: "sidebar.left", title: tr("收起侧栏"), action: fold)
+                }.foregroundStyle(palette.muted)
             }
             .padding(.leading, 10).padding(.top, 30).padding(.bottom, 10)
             .background(WindowDragArea())
-            link(tr("新对话"), symbol: "square.and.pencil", hint: "⌘N", primary: true, action: store.newConversation)
-            link(tr("新建项目"), symbol: "folder.badge.plus", hint: "") {
-                byProject = true
-                addingProject = true
-            }
-            link(tr("搜索对话"), symbol: "magnifyingglass", hint: "⌘K", action: search)
+            link(tr("新对话"), symbol: "square.and.pencil", hint: "⌘N", primary: true) { navigate(.newConversation) }
+            link("新建群聊", symbol: "person.2", hint: "", selected: creating) { navigate(.group(nil)) }
+            link("Bot 管理", symbol: "person.crop.square", hint: "", action: manageBots)
             HStack {
                 Text(byProject ? tr("项目") : tr("历史记录")).fontWeight(.medium)
                 Spacer()
@@ -75,6 +84,9 @@ struct HistorySidebar: View {
                     }
                 }
                 .scrollIndicators(.hidden)
+                .onChange(of: store.library.current.project) {
+                    if let id = store.library.current.project { collapsed.remove(id) }
+                }
                 .onChange(of: store.library.selected, initial: true) {
                     if let id = store.library.current.project { collapsed.remove(id) }
                     let selected = store.library.selected
@@ -88,15 +100,20 @@ struct HistorySidebar: View {
         .font(.system(size: 13))
         .padding(.horizontal, 12).padding(.bottom, 12)
         .frame(width: 224)
-        .inkSheet(isPresented: $addingProject) { ProjectSetup(store: store) }
         .background(palette.glass ? Color.clear : palette.sidebar)
     }
 
     @ViewBuilder private var projectTree: some View {
         let chats = groups.flatMap(\.chats)
         let grouped = Dictionary(grouping: chats, by: \.project)
-        ForEach(store.library.projects) { project in
-            ProjectHeading(project: project, store: store, collapsed: collapsed.contains(project.id)) {
+        let hidden = archived
+        let projects = store.library.projects
+        ForEach(projects.filter { !hidden.contains($0.id) }) { project in
+            ProjectHeading(project: project, store: store, collapsed: collapsed.contains(project.id),
+                           unsaved: (grouped[project.id] ?? []).contains { unsavedChats.contains($0.id) },
+                           navigate: navigate, archive: {
+                archive = hidden.union([project.id]).map(\.uuidString).sorted().joined(separator: ",")
+            }) {
                 if !collapsed.insert(project.id).inserted { collapsed.remove(project.id) }
             }
             if !collapsed.contains(project.id) {
@@ -108,7 +125,7 @@ struct HistorySidebar: View {
         HStack {
             Text(tr("独立对话")).font(.system(size: 12, weight: .medium))
             Spacer()
-            IconControl(symbol: "plus", title: tr("新建独立对话"), size: 24, action: store.create)
+            IconControl(symbol: "plus", title: tr("新建独立对话"), size: 24) { navigate(.newConversation) }
         }.foregroundStyle(palette.muted).padding(.leading, 12).padding(.trailing, 4).padding(.top, 8)
         ForEach(ProjectGroup.group(grouped[nil] ?? [])) { group in
             if !group.id.isEmpty {
@@ -117,37 +134,67 @@ struct HistorySidebar: View {
             }
             ForEach(group.chats) { chat in row(chat).id(chat.id) }
         }
+        let saved = projects.filter { hidden.contains($0.id) }
+        if !saved.isEmpty {
+            let pending = saved.filter { item in
+                (grouped[item.id] ?? []).contains { store.attention($0) == .approval || store.unread.contains($0.id) }
+            }
+            DisclosureGroup("已归档项目 · \(saved.count)" + (pending.isEmpty ? "" : " · 有更新"), isExpanded: $showArchive) {
+                ForEach(saved) { project in
+                    HStack {
+                        if pending.contains(project) {
+                            Circle().fill(palette.accent).frame(width: 6, height: 6).accessibilityLabel("有更新")
+                        }
+                        Text(project.name).lineLimit(1).help(project.directory)
+                        Spacer()
+                        Button("恢复") { archive = hidden.subtracting([project.id]).map(\.uuidString).sorted().joined(separator: ",") }
+                    }.padding(.vertical, 5)
+                }
+            }.padding(12)
+        }
     }
 
-    private func link(_ title: String, symbol: String, hint: String, primary: Bool = false, action: @escaping () -> Void) -> some View {
+    private func link(_ title: String, symbol: String, hint: String, primary: Bool = false, selected: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: symbol).frame(width: 18).foregroundStyle(primary ? palette.accent : palette.muted)
                 Text(title).fontWeight(.medium)
                 Spacer()
                 Text(hint).font(.caption).foregroundStyle(palette.muted)
-            }.padding(.horizontal, 12).frame(height: 36).contentShape(Rectangle()).navigationHighlight()
+            }.padding(.horizontal, 12).frame(height: 36).contentShape(Rectangle()).navigationHighlight(selected: selected)
         }.buttonStyle(.plain)
     }
 
     private func row(_ chat: Conversation) -> some View {
-        let selected = chat.id == store.library.selected
+        let selected = !creating && chat.id == store.library.selected
         let highlighted = hovered == chat.id
         let actions = ConversationActions(store: store, chat: chat, rename: rename, delete: delete)
         return HStack(spacing: 2) {
-            Button { store.select(chat.id) } label: {
+            Button { navigate(.select(chat.id)) } label: {
                 HStack(spacing: 10) {
                     if chat.pinned { Image(systemName: "pin.fill").font(.caption).foregroundStyle(palette.muted) }
+                    if chat.group != nil { Image(systemName: "person.2.fill").foregroundStyle(palette.accent) }
                     if let tree = chat.worktree {
                         Image(systemName: "arrow.triangle.branch").foregroundStyle(palette.accent)
                             .help(chat.workspace ?? tree.initialBranch)
                     }
                     Text(chat.title).lineLimit(1).fontWeight(selected ? .semibold : .regular)
                     Spacer(minLength: 0)
-                    if store.approvals[chat.id] != nil {
-                        Image(systemName: "hand.raised.fill").foregroundStyle(palette.accent).help(tr("等待审批"))
-                    } else if store.running(chat.id) { ProgressView().controlSize(.small) }
-                    else if let count = chat.queued?.count, count > 0 { Text("\(count)").font(.caption) }
+                    switch store.attention(chat) {
+                    case .approval:
+                        let ready = chat.group?.projects?.last?.phase == "ready"
+                        let title = ready ? "等待验收" : tr("等待审批")
+                        Image(systemName: ready ? "shippingbox.fill" : "hand.raised.fill")
+                            .foregroundStyle(.purple).help(title).accessibilityLabel(title)
+                    case .running: ProgressView().controlSize(.small).tint(.blue)
+                    case .failed: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red).accessibilityLabel("任务失败")
+                    case .interrupted: Image(systemName: "pause.circle").accessibilityLabel("已暂停")
+                    case .queued: Text("\(chat.queued?.count ?? 0)").font(.caption)
+                    default:
+                        if store.unread.contains(chat.id) && !selected {
+                            Circle().fill(palette.accent).frame(width: 7, height: 7).accessibilityLabel("有新回复")
+                        }
+                    }
                 }
                 .padding(.leading, 12).frame(height: 34).contentShape(Rectangle())
             }.buttonStyle(.plain)
@@ -171,47 +218,73 @@ struct HistorySidebar: View {
 struct HistorySearch: View {
     let chats: [Conversation]
     let compact: Bool
-    let select: (UUID) -> Void
+    var projects: [LocalProject] = []
+    let select: (HistoryHit) -> Void
+    private struct Request: Hashable {
+        let query: String
+        let scope: HistoryHit.Scope
+    }
+    @State private var scope = HistoryHit.Scope.all
+    private var request: Request { Request(query: query, scope: scope) }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.inkPalette) private var palette
     @State private var query = ""
     @State private var cursor = ChoiceCursor()
     @FocusState private var focused: Bool
 
-    private var matches: [Conversation] {
-        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return chats.filter { $0.matches(term) }
-    }
+    @State private var completedQuery: Request?
+    @State private var hits: [HistoryHit] = []
+    @State private var pendingSubmit: Request?
 
     var body: some View {
-        let results = matches
+        let searching = completedQuery != request
+        let results = searching ? [] : hits
         VStack(spacing: 12) {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .medium)).foregroundStyle(palette.accent)
-                TextField(tr("搜索标题或正文"), text: $query).textFieldStyle(.plain).focused($focused)
+                TextField(tr("搜索对话、Bot 或文件名"), text: $query).textFieldStyle(.plain).focused($focused)
                     .font(.system(size: 15))
-                    .onChange(of: query) { cursor = ChoiceCursor() }
+                    .onChange(of: request) { cursor = ChoiceCursor() }
                     .onKeyPress(keys: [.upArrow, .downArrow]) { key in
                         guard !ChoiceCursor.composing else { return .ignored }
                         return cursor.move(key.key, count: results.count) ? .handled : .ignored
                     }
                     .onSubmit {
-                        if !ChoiceCursor.composing, results.indices.contains(cursor.index) { choose(results[cursor.index].id) }
+                        guard !ChoiceCursor.composing else { return }
+                        if searching { pendingSubmit = request }
+                        else if results.indices.contains(cursor.index) { choose(results[cursor.index].id) }
                     }
+                if !compact {
+                    let names = Dictionary(grouping: projects, by: \.name)
+                    Picker(tr("搜索范围"), selection: $scope) {
+                        Text(tr("全部对话")).tag(HistoryHit.Scope.all)
+                        Text(tr("群聊")).tag(HistoryHit.Scope.groups)
+                        Text(tr("含附件")).tag(HistoryHit.Scope.attachments)
+                        Text(tr("最近七天")).tag(HistoryHit.Scope.week)
+                        if !projects.isEmpty {
+                            Divider()
+                            ForEach(projects) { item in
+                                Text(verbatim: (names[item.name]?.count ?? 0) > 1 ? item.directory : item.name)
+                                    .tag(HistoryHit.Scope.project(item.id))
+                            }
+                        }
+                    }.labelsHidden().frame(width: 116)
+                }
                 IconControl(symbol: "xmark", title: tr("关闭")) { dismiss() }.keyboardShortcut(.cancelAction)
             }.padding(.leading, 12).padding(.trailing, 4).padding(.vertical, 4).inkSurface()
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 2) {
-                        ForEach(Array(results.enumerated()), id: \.element.id) { index, chat in
+                        ForEach(results) { chat in
+                            let index = chat.index
                             Button { choose(chat.id) } label: {
                                 HStack(spacing: 10) {
-                                    Image(systemName: chat.pinned ? "pin.fill" : "bubble.left")
+                                    Image(systemName: chat.pinned ? "pin.fill" : (chat.group ? "person.2" : "bubble.left"))
                                         .foregroundStyle(chat.pinned ? palette.accent : palette.muted).frame(width: 18)
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text(chat.title).lineLimit(1).fontWeight(.medium)
-                                        if let snippet = chat.searchPreview(query) {
-                                            Text(verbatim: snippet).lineLimit(1).font(.callout)
+                                        if let snippet = chat.snippet {
+                                            Text(highlight(snippet)).lineLimit(1).font(.callout)
                                                 .foregroundStyle(palette.muted)
                                         }
                                     }
@@ -229,13 +302,42 @@ struct HistorySearch: View {
                 .onChange(of: cursor.index) {
                     if results.indices.contains(cursor.index) { proxy.scrollTo(results[cursor.index].id) }
                 }
-                .id(query)
-            }.overlay { if results.isEmpty { Text(tr("没有匹配的对话")).foregroundStyle(palette.muted) } }
+                .id(request)
+            }.overlay {
+                if searching { ProgressView().controlSize(.small) }
+                else if results.isEmpty { Text(tr("没有匹配的对话")).foregroundStyle(palette.muted) }
+            }
         }
         .padding(16).frame(width: compact ? ChatLayout.compactWidth : ChatLayout.panelWidth,
                            height: compact ? 296 : 370)
         .onAppear { focused = true }
+        .task(id: request) {
+            let requested = request
+            if pendingSubmit != requested { pendingSubmit = nil }
+            guard let found = try? await HistoryHit.search(chats, query: requested.query, scope: requested.scope),
+                  !Task.isCancelled, requested == request else { return }
+            hits = found
+            completedQuery = requested
+            if pendingSubmit == requested {
+                pendingSubmit = nil
+                if let first = found.first { choose(first.id) }
+            }
+        }
     }
 
-    private func choose(_ id: UUID) { select(id); dismiss() }
+    private func highlight(_ snippet: String) -> AttributedString {
+        var text = AttributedString(snippet)
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !term.isEmpty, let range = text.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) {
+            text[range].foregroundColor = palette.accent
+            text[range].font = .callout.bold()
+        }
+        return text
+    }
+
+    private func choose(_ id: UUID) {
+        guard let hit = hits.first(where: { $0.id == id }) else { return }
+        select(hit)
+        dismiss()
+    }
 }

@@ -26,6 +26,49 @@ final class GitOriginTests: XCTestCase {
         return String(decoding: result, as: UTF8.self).trimmingCharacters(in: .newlines)
     }
 
+    func testDeliveryIsBoundToAcceptedPlanProjectAndGitHead() throws {
+        let git = try repository()
+        try run(git, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Base")
+        let base = try run(git, "rev-parse", "HEAD")
+        let folder = try ProjectFolder(git.root)
+        let id = UUID().uuidString
+        let target = try JSONDecoder().decode(LocalProject.self, from: JSONSerialization.data(withJSONObject:
+            ["id": id, "directory": folder.directory, "identity": folder.fingerprint]))
+        let spec: [String: Any] = ["id":"T1", "title":"说明", "skill":"写作", "instruction":"描述", "check":"核对",
+                                   "op":"write", "path":"memo.txt", "source":"", "deps":[], "independent":false]
+        let work: [String: Any] = ["spec":spec, "version":1, "reason":"", "state":"done", "locked":false, "moved":false]
+        let candidate: [String: Any] = ["id":UUID().uuidString, "plan":1, "folder":"", "digest":"test", "command":"",
+                                        "log":"", "identity":"", "files":["memo.txt":"分支内容", "extra.txt":"不应写入"]]
+        func make(_ phase: String, _ rev: String) throws -> Delivery {
+            let run: [String: Any] = [
+                "id":UUID().uuidString, "lead":UUID().uuidString, "project":id, "schema":8, "revision":1,
+                "plan":1, "requests":1, "tools":0, "moves":0, "goal":"交付", "phase":phase, "summary":"", "test":"",
+                "paused":false, "auto":false, "repair":false, "corrected":false, "approved":1, "bots":[], "away":[],
+                "tasks":[work], "history":[], "events":[], "attempts":[], "candidates":[candidate],
+                "input":["directory":folder.directory, "identity":folder.fingerprint, "base":rev, "paths":[], "files":[:]],
+                "speeches":[:], "questions":[], "brief":[]
+            ]
+            return try Delivery(run: JSONDecoder().decode(ProjectRun.self, from: JSONSerialization.data(withJSONObject: run)))
+        }
+        let outside = git.root.deletingLastPathComponent().appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: outside) }
+        let report = outside.appendingPathComponent("undo.json")
+        let tree = outside.appendingPathComponent("branch")
+        let ready = try make("ready", base)
+        XCTAssertThrowsError(try ready.apply(["T1"], to: target, checkpoint: report))
+        let stale = try make("accepted", "old")
+        XCTAssertThrowsError(try stale.apply(["T1"], to: target, checkpoint: report))
+        let approved = try make("accepted", base)
+        try approved.apply(["T1"], to: target, checkpoint: report, branch: tree)
+        XCTAssertEqual(try String(contentsOf: tree.appendingPathComponent("memo.txt")), "分支内容")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tree.appendingPathComponent("extra.txt").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: git.root.appendingPathComponent("memo.txt").path))
+        XCTAssertEqual(try run(git, "rev-parse", "HEAD"), base)
+        try approved.apply(["T1"], to: target, checkpoint: outside.appendingPathComponent("direct.json"))
+        XCTAssertEqual(try String(contentsOf: git.root.appendingPathComponent("memo.txt")), "分支内容")
+    }
+
     func testAddThenEditDoesNotTouchUpstreamOrPushURL() throws {
         let git = try repository()
         let upstream = "https://example.invalid/team/project.git"

@@ -43,7 +43,7 @@ struct ExtensionScopeEditor: View {
                 }
             }
             if mode == .projects {
-                if projects.isEmpty { Text(tr("请先新建项目。")) }
+                if projects.isEmpty { Text(tr("请先在对话中选择工作目录。")) }
                 ForEach(projects) { project in
                     Toggle(isOn: Binding(get: { selected.contains(project.id) }, set: {
                         if $0 { selected.insert(project.id) } else { selected.remove(project.id) }

@@ -102,3 +102,15 @@ bash scripts/package-macos.sh
 运行 `bash scripts/test-bundle-notices.sh` 检查授权文件和源码链接。发布前从已推送的干净提交构建，确认公开仓库可访问该提交。应用和独立引擎包的 `Contents/Resources/` 应包含 `LICENSE`、`NOTICE`、`BRANDING.md` 和 `SOURCE.txt`。检查源码链接能打开，并与构建提交对应。若包含未提交改动或没有 Git 元数据，脚本会标记为本地构建。分发者须另行提供实际对应的源码和获取方式。衍生版本请改用自己的源码地址和品牌。
 
 独立打包 Pi 时，使用该提交中的 `backend/pi-admin.mjs`。保留 `Pi/LICENSE`、`Pi/PI-LICENSE`、终端组件及其他依赖的许可证。不得用墨问的授权文件覆盖第三方声明。
+
+## Beta 预发布
+
+在 Info.plist 中保留三段数字版本，递增构建号，用字符串 MowenBeta 标记正整数序号。正式版必须移除该键。用 `bash scripts/release-version.sh Resources/Info.plist` 核对版本。Beta 只能从 main 运行未勾选 publish 的签名工作流，禁止走正式发布。下载该提交的六件套，检查签名、公证、架构、版本和摘要后，用对应提交创建 GitHub 预发布。使用全新标签 `vX.Y.Z-beta.N` 和 `--prerelease --latest=false`，不得替换已发布素材。
+
+核对公开资产及其 SHA-256 后执行下列命令。仅将生成的 releases.json 以普通快进提交发布到独立 updater-index 分支。撤回版本后使用留存的已验证标签重新生成。核对公开索引、正式版 latest 和两条应用内更新路径。
+
+```bash
+gh api --paginate --slurp 'repos/Yunz93/Mowen/releases?per_page=100' | node scripts/update-index.mjs v2.0.0-beta.1 > dist/releases.json
+```
+
+首次安装 Beta 从对应预发布页下载已公证的 DMG。正式版安装脚本保留原规则。应用内「接收 Beta 更新」默认关闭，开启后额外比较索引中的正式版及 Beta，只从原仓库的对应标签下载并核对签名。关闭后不降级。Pi 引擎继续使用独立的正式版本号。

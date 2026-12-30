@@ -7,7 +7,8 @@ struct SoftwareUpdates: View {
     let store: ChatStore
     let compact: Bool
     let close: () -> Void
-    var appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
+    var appVersion: String = ReleaseVersion.installed(Bundle.main.infoDictionary)?.value ?? "—"
+    @AppStorage("updates.receiveBeta") private var receiveBeta = false
     @Environment(\.inkPalette) private var palette
     @State private var appUpdate: UpdatePackage?
     @State private var engineUpdate: UpdatePackage?
@@ -38,6 +39,10 @@ struct SoftwareUpdates: View {
                 IconControl(symbol: "xmark", title: tr("关闭")) { task?.cancel(); close() }
                     .keyboardShortcut(.cancelAction).disabled(installing)
             }
+            Toggle(tr("接收 Beta 更新"), isOn: $receiveBeta)
+                .toggleStyle(.switch).controlSize(.small)
+                .disabled(task != nil || update.required)
+                .onChange(of: receiveBeta) { _, _ in check() }
             PanelGroup {
                 row(tr("墨问"), symbol: "macwindow", version: appVersion, status: appStatus, offer: appUpdate)
                 InkRule()
@@ -123,7 +128,7 @@ struct SoftwareUpdates: View {
         task = Task {
             defer { task = nil }
             do {
-                let release = try await UpdateFeed.latest()
+                let release = try await UpdateFeed.latest(includingBeta: receiveBeta)
                 try Task.checkCancellation()
                 guard let current = ReleaseVersion(appVersion) else {
                     throw SetupError("无法读取墨问版本。")
@@ -131,8 +136,10 @@ struct SoftwareUpdates: View {
                 if release > current {
                     do {
                         appUpdate = try await UpdateFeed.package(for: .app, release: release)
-                        appStatus = appUpdate == nil ? tr("正式版未提供应用更新包。") : tr("可更新到 %@", release.value)
+                        appStatus = appUpdate == nil ? tr("此版本未提供应用更新包。") : tr("可更新到 %@", release.value)
                     } catch { appStatus = error.localizedDescription }
+                } else if current.beta != nil && !receiveBeta {
+                    appStatus = tr("当前为 Beta，仅检查正式版，不会降级。")
                 } else { appStatus = tr("已是最新版本。") }
                 try Task.checkCancellation()
                 if let engine = try await UpdateFeed.package(for: .engine, release: release) {

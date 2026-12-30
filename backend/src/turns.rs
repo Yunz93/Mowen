@@ -81,6 +81,7 @@ impl Backend {
         prompt: Option<Message>,
         key: String,
         compact: bool,
+        documents: HashMap<String, String>,
     ) -> Result<()> {
         if self.runs.contains_key(&id) {
             return Err("正在生成，请先停止。");
@@ -118,6 +119,11 @@ impl Backend {
         }
         let chat = self.library.chat(id)?;
         chat.service.validate()?;
+        let assistant = chat
+            .assistant
+            .as_ref()
+            .map(|a| a.bot.conversation_prompt(&documents))
+            .transpose()?;
         if let Some(path) = chat.workspace.as_deref().map(std::path::Path::new) {
             if !path.is_dir() || path.canonicalize().ok().as_deref() != Some(path) {
                 return Err("工作目录已失效，请重新选择。");
@@ -137,11 +143,15 @@ impl Backend {
             } else {
                 chat.messages.pop().ok_or("没有可重新生成的消息。")?;
             }
-            chat.messages
-                .push(Message::reply(chat.service.model.clone()));
+            let mut reply = Message::reply(chat.service.model.clone());
+            reply.bot_name = chat.assistant.as_ref().map(|a| a.bot.name.clone());
+            chat.messages.push(reply);
             chat.updated = model::now();
         }
         let mut body = transport::body(chat, compact);
+        if let Some(prompt) = assistant {
+            body["assistantPrompt"] = json!(prompt);
+        }
         self.apply_openai_routes(&mut body);
         if self.full_access.contains(&id) {
             body["policy"] = json!("unrestricted");
@@ -156,6 +166,7 @@ impl Backend {
         let (tx, rx) = mpsc::channel(128);
         let (control, controls) = mpsc::channel(1);
         let flow = Flow {
+            documents,
             key: key.clone(),
             control,
             steering: None,
@@ -191,7 +202,12 @@ impl Backend {
         Ok(())
     }
 
-    pub(super) fn resume(&mut self, id: Uuid, key: String) -> Result<()> {
+    pub(super) fn resume(
+        &mut self,
+        id: Uuid,
+        key: String,
+        documents: HashMap<String, String>,
+    ) -> Result<()> {
         let prompt = self
             .library
             .chat(id)?
@@ -199,7 +215,7 @@ impl Backend {
             .first()
             .cloned()
             .ok_or("队列已空。")?;
-        self.start(id, Some(prompt), key, false)?;
+        self.start(id, Some(prompt), key, false, documents)?;
         self.library.chat(id)?.queued.remove(0);
         self.runs.get_mut(&id).unwrap().flow.as_mut().unwrap().drain = true;
         Ok(())

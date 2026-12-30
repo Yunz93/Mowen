@@ -51,12 +51,36 @@ enum Keychain {
         (try? check(endpoint)) == true
     }
 
-    // Generic passwords in older installations use the file-based default
-    // keychain. SecItemAdd can block in macOS account setup if it is absent.
-    static func requireDefault() throws {
-        var item: SecKeychain?
-        let status = SecKeychainCopyDefault(&item)
-        guard status == errSecSuccess else { throw failure(status, operation: .check) }
+    // SecItem reports "item not found" even when there is no default file
+    // keychain. Check before adding so macOS doesn't start account setup.
+    static func requireDefault(environment: [String: String] = ProcessInfo.processInfo.environment) throws {
+        let probe = Process()
+        probe.executableURL = URL(fileURLWithPath: "/usr/bin/security")
+        probe.arguments = ["default-keychain"]
+        probe.environment = environment.filter { $0.key == "HOME" || $0.key == "CFFIXED_USER_HOME" }
+        probe.standardInput = FileHandle.nullDevice
+        probe.standardOutput = FileHandle.nullDevice
+        let errors = Pipe()
+        probe.standardError = errors
+        let finished = DispatchSemaphore(value: 0)
+        probe.terminationHandler = { _ in finished.signal() }
+        do { try probe.run() }
+        catch { throw failure(errSecNotAvailable, operation: .check) }
+        guard finished.wait(timeout: .now() + .milliseconds(500)) == .success else {
+            if probe.isRunning { probe.terminate() }
+            throw failure(errSecNotAvailable, operation: .check)
+        }
+        guard probe.terminationReason == .exit else { throw failure(errSecNotAvailable, operation: .check) }
+        if probe.terminationStatus == 0 { return }
+        // The command can report English even when Security.framework is localized.
+        // Unknown failures must not be misreported as a missing keychain.
+        let diagnostic = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        let missing = SecCopyErrorMessageString(errSecNoDefaultKeychain, nil) as String?
+        if diagnostic.contains("A default keychain could not be found.") ||
+            missing.map({ diagnostic.contains($0) }) == true {
+            throw failure(errSecNoDefaultKeychain, operation: .check)
+        }
+        throw failure(errSecNotAvailable, operation: .check)
     }
 
     static func check(_ endpoint: String) throws -> Bool {

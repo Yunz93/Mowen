@@ -108,12 +108,14 @@ pub fn body(chat: &Chat, compact: bool) -> Value {
            "compact":compact,"completed":completed,"parent":chat.parent,"reply":chat.messages.last().map(|m|m.id),"messages":messages})
 }
 
+pub(crate) const UNSENT: &str = "请求尚未发送，临时连接不可用。";
 fn reason(code: &str) -> &'static str {
     match code {
         "compact_short" => "对话较短，暂无需要压缩的历史。",
         "compact_done" => "当前上下文已经压缩。",
         "compact" => "无法压缩当前上下文，请检查可用历史和模型连接。",
         "session" => "无法读取 Pi 会话，已保留原文件。",
+        "EAI_AGAIN" | "ECONNREFUSED" | "ENETUNREACH" => UNSENT,
         "auth" => "请重新登录 Pi 模型服务。",
         "401" => "认证失败，请检查 API 密钥。",
         "402" => "账户余额不足，请查看计费。",
@@ -162,6 +164,18 @@ pub struct Slot(std::sync::Arc<tokio::sync::Mutex<Option<Worker>>>);
 // Selected once by the native host. Never take executable paths from a
 // conversation, project, extension or inherited environment.
 static RUNTIME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+pub fn team_node() -> Result<PathBuf> {
+    #[cfg(test)]
+    let runtime = std::env::var_os("MOWEN_PI_RUNTIME").map(PathBuf::from);
+    #[cfg(not(test))]
+    let runtime = RUNTIME.get().cloned();
+    runtime
+        .ok_or(MISSING)?
+        .join("bin/node")
+        .canonicalize()
+        .map_err(|_| MISSING)
+}
 
 pub fn select_runtime(path: PathBuf) -> bool {
     path.is_absolute() && RUNTIME.get_or_init(|| path.clone()) == &path
@@ -255,7 +269,13 @@ impl Worker {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|_| MISSING)?;
+            .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::WouldBlock {
+                    UNSENT
+                } else {
+                    MISSING
+                }
+            })?;
         let input = child.stdin.take().ok_or(INVALID)?;
         let output = BufReader::new(child.stdout.take().ok_or(INVALID)?).lines();
         Ok(Self {
@@ -391,7 +411,7 @@ pub async fn run(
     tx: Sender<Event>,
     controls: tokio::sync::mpsc::Receiver<Value>,
 ) {
-    let watch = if request["project"] == true {
+    let watch = if request["project"] == true && request["botPrompt"].is_null() {
         let base = root.clone();
         let descriptor = json!({"projectID":request["projectID"],"worktreeID":request["worktreeID"],"reply":request["reply"],
             "workspace":request["workspace"],"mode":request["mode"],"compact":request["compact"],"policy":request["policy"]});

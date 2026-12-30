@@ -169,3 +169,22 @@ package extension PiRuntime {
         return try Attachment(name: tr("技能 · ") + skill.name, text: text)
     }
 }
+
+extension PiRuntime {
+    func documents(for bot: BotProfile, project: UUID?, home: URL = FileManager.default.homeDirectoryForCurrentUser) throws -> [String: String] {
+        guard let pins = bot.capability?.bindings, !pins.isEmpty else { return [:] }
+        let catalog = try agentSkills(home: home, project: project)
+        var result = [String: String]()
+        for pin in pins {
+            guard let skill = catalog.first(where: { $0.name == pin.name }) else {
+                throw SetupError("「\(bot.name)」的技能「\(pin.name)」在当前范围不可用。请重新绑定或切换 Bot。")
+            }
+            let text = try skillReference(skill, project: project).text
+            guard try SkillBinding(skill: skill, text: text).digest == pin.digest else {
+                throw SetupError("技能「\(pin.name)」已变化，请在 Bot 管理中重新绑定，再重新选择 Bot。")
+            }
+            result[pin.name] = text
+        }
+        return result
+    }
+}

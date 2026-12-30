@@ -48,7 +48,7 @@ package enum UpdateInstaller {
         let data = try Data(contentsOf: url.appendingPathComponent("Contents/Info.plist"))
         guard let info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               info["CFBundleIdentifier"] as? String == product.identifier,
-              info["CFBundleShortVersionString"] as? String == version.value else { throw invalid }
+              ReleaseVersion.installed(info) == version else { throw invalid }
         if product == .engine {
             guard info["MowenEngineAPI"] as? Int == PiRuntime.api else { throw invalid }
             let pi = url.appendingPathComponent("Contents/Resources/Pi")
@@ -76,7 +76,7 @@ package enum UpdateInstaller {
     static func activeEngine(in parent: URL) -> (url: URL, version: ReleaseVersion)? {
         let directory = engines(parent)
         guard let selection = try? String(contentsOf: directory.appendingPathComponent("selected"), encoding: .utf8),
-              let version = ReleaseVersion(selection), let bundled = ReleaseVersion(PiRuntime.version),
+              let version = ReleaseVersion(selection), version.beta == nil, let bundled = ReleaseVersion(PiRuntime.version),
               version > bundled else { return nil }
         let package = directory.appendingPathComponent(version.value + ".bundle")
         guard (try? verify(package, product: .engine, version: version)) != nil else { return nil }
@@ -108,8 +108,8 @@ package enum UpdateInstaller {
                                 progress: @MainActor @Sendable (InstallPhase) -> Void) async throws {
         let app = Bundle.main.bundleURL
         let isApp = package.product == .app
-        let local = isApp ? Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String : runtime.activeVersion
-        guard let local, let current = ReleaseVersion(local), package.version > current else { throw invalid }
+        let local = isApp ? ReleaseVersion.installed(Bundle.main.infoDictionary) : ReleaseVersion(runtime.activeVersion)
+        guard let current = local, package.version > current else { throw invalid }
         if isApp {
             guard app.pathExtension == "app", Bundle.main.bundleIdentifier == package.product.identifier,
                   files.isWritableFile(atPath: app.deletingLastPathComponent().path),
@@ -133,7 +133,7 @@ package enum UpdateInstaller {
             let info = try Data(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
             guard let disk = try PropertyListSerialization.propertyList(from: info, format: nil) as? [String: Any],
                   disk["CFBundleIdentifier"] as? String == package.product.identifier,
-                  disk["CFBundleShortVersionString"] as? String == current.value,
+                  ReleaseVersion.installed(disk) == current,
                   try app.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false else { throw blocked }
             try exchange(candidate, with: app)
         } else {
