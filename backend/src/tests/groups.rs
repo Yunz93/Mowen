@@ -546,8 +546,14 @@ fn dynamic_op(app: &mut Backend, kind: &str, targets: &[Value], text: &str) -> V
 }
 fn dynamic_wait(app: &mut Backend, op: Value, phase: &str) -> Value {
     perform(app, op.clone()).unwrap();
+    let polls = if op["dynamic"]["options"]["ios"] == true {
+        // Wait for the bounded compiler and linker, without racing the step deadline.
+        24_000
+    } else {
+        5600
+    };
     perform(app, op).unwrap();
-    for _ in 0..5600 {
+    for _ in 0..polls {
         if app.dynamic.is_empty() {
             break;
         }

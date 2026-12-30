@@ -291,9 +291,31 @@ pub(in crate::groups) async fn bounded(cmd: Command, dir: &Path) -> Result<(i32,
     run_limited(cmd, dir, 12, 20).await
 }
 
-// The iOS SDK has to rebuild its module cache inside every fresh sandbox.
+// Cold SDK module builds can exceed two minutes on Intel hosts. Do not
+// extend the time available to the linker or the candidate executable.
+fn compiler_limits(intel: bool) -> (libc::rlim_t, u64) {
+    if intel {
+        (240, 360)
+    } else {
+        (90, 120)
+    }
+}
+
 pub(in crate::groups) async fn compile(cmd: Command, dir: &Path) -> Result<(i32, String)> {
+    let (cpu, wall) = compiler_limits(cfg!(target_arch = "x86_64"));
+    run_limited(cmd, dir, cpu, wall).await
+}
+
+pub(in crate::groups) async fn link(cmd: Command, dir: &Path) -> Result<(i32, String)> {
     run_limited(cmd, dir, 90, 120).await
+}
+
+#[test]
+fn cold_sdk_budget_fits_within_the_step_deadline() {
+    assert_eq!(compiler_limits(false), (90, 120));
+    let (cpu, wall) = compiler_limits(true);
+    assert!(cpu > 120 && cpu < wall);
+    assert!(wall + 120 + 20 < 600);
 }
 async fn run_limited(
     mut cmd: Command,

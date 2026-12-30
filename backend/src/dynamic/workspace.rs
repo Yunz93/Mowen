@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-use super::super::team::workspace::{bounded, compile, git, tap_passed, PROFILE};
+use super::super::team::workspace::{bounded, compile, git, link, tap_passed, PROFILE};
 use super::*;
 use std::{
     fs,
@@ -844,7 +844,7 @@ async fn link_object(
             .ok_or(ENV)?;
         cmd.arg(rt.1);
     }
-    let (exit, log) = compile(cmd, dir).await.map_err(|_| ENV)?;
+    let (exit, log) = link(cmd, dir).await.map_err(|_| ENV)?;
     if exit != 0 {
         if log.contains("Undefined symbols") || log.contains("duplicate symbol") {
             return Ok((exit, log, false));
