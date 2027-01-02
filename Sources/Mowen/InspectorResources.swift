@@ -170,6 +170,7 @@ struct AgentSkillsList: View {
     let changed: () -> Void
     @Environment(\.inkPalette) private var palette
     @State private var query = ""
+    @AppStorage(MoziSkill.disabledKey) private var moziDisabled = false
     @State private var skills: [AgentSkill] = []
     @State private var loading = true
     @State private var refresh = UUID()
@@ -201,6 +202,12 @@ struct AgentSkillsList: View {
         }
         .padding(.horizontal, 10).padding(.vertical, 5).inkSurface()
 
+        if moziDisabled || skills.contains(where: \.isBuiltInMozi) {
+            Toggle(tr("检测到墨知 2.5 及以上时启用内置 @mozi"), isOn: Binding(
+                get: { !moziDisabled }, set: { moziDisabled = !$0 }
+            ))
+            .font(.caption).toggleStyle(.switch).controlSize(.small)
+        }
         updateControls
         if let error { Text(error).font(.callout).foregroundStyle(palette.warning) }
         if !status.isEmpty { Text(status).font(.callout).foregroundStyle(palette.muted) }
@@ -227,6 +234,7 @@ struct AgentSkillsList: View {
             .font(.caption).foregroundStyle(palette.muted)
             .onChange(of: panelPresented) { if !panelPresented { reset(); refresh = UUID() } }
             .onChange(of: project) { skills = []; pending = nil; syncing = nil; reset(); refresh = UUID() }
+            .onChange(of: moziDisabled) { reset(); reloadSkills() }
             .task(id: refresh) { await load() }
             .inkSheet(item: $syncing, onDismiss: reloadSkills) { skill in
                 if let source = skill.resource?.piSource {
@@ -375,7 +383,9 @@ struct AgentSkillsList: View {
 
     @ViewBuilder
     private func updateAction(for skill: AgentSkill, info: SkillUpdateTool.Row?) -> some View {
-        if updating == skill.id {
+        if skill.isBuiltInMozi {
+            EmptyView()
+        } else if updating == skill.id {
             ProgressView().controlSize(.small)
         } else if let resource = skill.resource {
             Button(resource.piSource == nil ? tr("更新") : tr("同步")) {

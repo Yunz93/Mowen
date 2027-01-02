@@ -24,7 +24,7 @@ jobs:
       - name: Verify embedded Pi
         run: |
           export MOWEN_PI_RUNTIME="$PWD/dist/Mowen.app/Contents/Resources/Pi"
-          "$MOWEN_PI_RUNTIME/bin/node" --test backend/fixtures/tool-policy.test.mjs backend/fixtures/oauth.test.mjs backend/fixtures/catalog.test.mjs
+          "$MOWEN_PI_RUNTIME/bin/node" --test backend/fixtures/tool-policy.test.mjs backend/fixtures/oauth.test.mjs backend/fixtures/catalog.test.mjs backend/fixtures/mozi.test.mjs
           swift test --filter 'testEmbeddedCatalogAndPackages|testEmbeddedSkillsCLI'
           # Give the cold Swift SDK cache and simulator boot exclusive use of this runner.
           cargo test --release --locked --manifest-path backend/Cargo.toml -- --ignored --test-threads=1 --skip trusted_simulator_smoke

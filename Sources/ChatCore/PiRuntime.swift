@@ -19,6 +19,7 @@ package struct PiRuntime {
     package static let api = 1
     package let activeVersion: String
     package var isBundled: Bool { activeVersion == Self.version }
+    var moziSkill: MoziSkill? = .bundled
     package let parent: URL
     let destination: URL
     package var agent: URL { parent.appendingPathComponent("Agent") }

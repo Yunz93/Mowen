@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+"墨问内置 · 墨知 " = "Bundled · Mozi ";
+"检测到墨知 2.5 及以上时启用内置 @mozi" = "Enable built-in @mozi when Mozi 2.5 or later is installed";
 "跟随系统" = "System";
 "浅色" = "Light";
 "深色" = "Dark";

@@ -21,6 +21,8 @@ package struct AgentSkill: Identifiable, Sendable {
         }
     }
 
+    fileprivate var mozi: MoziSkill.Installation?
+    package var isBuiltInMozi: Bool { mozi != nil }
     fileprivate let root: URL
     fileprivate let localDirectory: URL?
 
@@ -124,6 +126,14 @@ package extension PiRuntime {
             try Task.checkCancellation()
             include(file, root: managed, source: "Pi", resource: item)
         }
+        // Explicit installations (including Pi packages) retain priority.
+        if skills["mozi"] == nil, let installation = moziSkill?.detect(),
+           var skill = AgentSkill(file: installation.file, root: installation.resources,
+                                  source: tr("墨问内置 · 墨知 ") + installation.version.value),
+           skill.name == "mozi" {
+            skill.mozi = installation
+            skills[skill.id] = skill
+        }
         return skills.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
@@ -154,7 +164,11 @@ package extension PiRuntime {
     }
 
     func skillReference(_ skill: AgentSkill, project: UUID? = nil) throws -> Attachment {
-        if let entry = skill.localDirectory {
+        if let installation = skill.mozi {
+            guard moziSkill?.detect() == installation, skill.file == installation.file else {
+                throw SetupError("技能已停用或更新。")
+            }
+        } else if let entry = skill.localDirectory {
             guard entry.resolvingSymlinksInPath().path == skill.file.deletingLastPathComponent().path,
                   skill.root.resolvingSymlinksInPath().path == skill.root.path else {
                 throw SetupError("技能已停用或更新。")
@@ -166,7 +180,7 @@ package extension PiRuntime {
         let bytes = try WorkspaceFiles.data(skill.file, root: skill.root, limit: 128 * 1024)
         guard AgentSkill.header(bytes)["name"] == skill.name else { throw SetupError("技能已停用或更新。") }
         guard let text = String(data: bytes, encoding: .utf8) else { throw SetupError("技能内容无效。") }
-        return try Attachment(name: tr("技能 · ") + skill.name, text: text)
+        return try Attachment(name: tr("技能 · ") + skill.name, text: skill.mozi?.render(text) ?? text)
     }
 }
 
